@@ -50,7 +50,7 @@
                         </UniformGrid>
                     </Border>
                     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" VerticalContentAlignment="Center">
-                        <ScrollViewer.Style><Style TargetType="ScrollViewer"><Setter Property="Margin" Value="0,16"/><Style.Triggers><DataTrigger Binding="{Binding IsCompactHeight}" Value="True"><Setter Property="Margin" Value="0,8"/></DataTrigger></Style.Triggers></Style></ScrollViewer.Style>
+                        <ScrollViewer.Style><Style TargetType="ScrollViewer" BasedOn="{StaticResource {x:Type ScrollViewer}}"><Setter Property="Margin" Value="0,16"/><Style.Triggers><DataTrigger Binding="{Binding IsCompactHeight}" Value="True"><Setter Property="Margin" Value="0,8"/></DataTrigger></Style.Triggers></Style></ScrollViewer.Style>
                         <StackPanel VerticalAlignment="Center">
                             <Button x:Name="ClassicAvatar" Style="{StaticResource AvatarAction}" Click="OpenClassicAccountActions" HorizontalAlignment="Center" ToolTip="{Binding PlayerName}" AutomationProperties.Name="玩家头像与账号操作">
                                 <ui:PlayerHead Width="{Binding AvatarSize}" Height="{Binding AvatarSize}" Source="{Binding Session.CurrentAccount.HeadImage}"/>

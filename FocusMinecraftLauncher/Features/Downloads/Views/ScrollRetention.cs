@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
 using FocusMinecraftLauncher.Features.Downloads.Models;
+using FocusMinecraftLauncher.Presentation.Controls;
 namespace FocusMinecraftLauncher.Features.Downloads.Views;
 
 /// <summary>为下载分类和详情保留一个主滚动位置；导航恢复期间不让初始零偏移覆盖缓存。</summary>
@@ -43,6 +44,7 @@ public static class ScrollRetention
             _viewer.Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(() =>
             {
                 if(expected != _revision || !_viewer.IsLoaded || !_viewer.IsVisible) return;
+                ScrollMotion.Cancel(_viewer);
                 _viewer.ScrollToVerticalOffset(position.Offset); _ready = true;
             }));
         }

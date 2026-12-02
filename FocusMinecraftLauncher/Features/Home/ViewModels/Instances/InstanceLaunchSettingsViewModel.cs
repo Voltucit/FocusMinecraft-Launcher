@@ -3,6 +3,7 @@ using System.IO;
 using System.Runtime.CompilerServices;
 using Microsoft.Win32;
 using FocusMinecraftLauncher.Common;
+using FocusMinecraftLauncher.Infrastructure.Runtime;
 using FocusMinecraftLauncher.Preview;
 using FocusMinecraftLauncher.Presentation.ViewModels;
 namespace FocusMinecraftLauncher.Features.Home.ViewModels.Instances;
@@ -18,6 +19,8 @@ public sealed class InstanceLaunchSettingsViewModel : ObservableObject, IDisposa
     private bool _saving;
     private readonly HashSet<string> _pendingFields = [];
     private bool _initializing = true;
+    private bool _disposed;
+    private int _modCountRevision;
     public PreviewInstance Instance { get; }
     public bool UseGlobalJava
     {
@@ -78,9 +81,18 @@ public sealed class InstanceLaunchSettingsViewModel : ObservableObject, IDisposa
         MemoryAllocation.PropertyChanged += MemoryChanged;
         session.PropertyChanged+=GlobalChanged;
         RecommendedJavaVersion = instance.RequiredJava?.ToString();
-        MemoryAllocation.ModCount = Infrastructure.Runtime.RuntimeSupport.ModCount(instance);
         LoadStored(); RestoreSaved(); JavaDetection.UpdateSelection(JavaPath); Notice = "";
         _initializing = false;
+    }
+
+    internal async Task RefreshModCountAsync()
+    {
+        var revision = ++_modCountRevision;
+        var directory = Instance.GameDirectory;
+        var count = await Task.Run(() => RuntimeSupport.ModCount(Instance));
+        if (!_disposed && revision == _modCountRevision &&
+            string.Equals(directory, Instance.GameDirectory, StringComparison.OrdinalIgnoreCase))
+            MemoryAllocation.ModCount = count;
     }
 
     /// <summary>每项只保存最后一次修改；写入期间的新修改排队，不覆盖其他入口维护的配置。</summary>
@@ -169,7 +181,7 @@ public sealed class InstanceLaunchSettingsViewModel : ObservableObject, IDisposa
     }
     private void LoadStored()
     {
-        var o=Infrastructure.Runtime.InstanceStore.Read(Instance);
+        var o=Instance.Options;
         _saved=new(o.GlobalJava,o.GlobalMemory,o.GlobalWindow,o.GlobalArguments,o.JavaPath,o.MemoryMb,o.Width.ToString(),o.Height.ToString(),o.Fullscreen,o.JvmArguments,o.GameArguments,o.AutomaticMemory,o.OptimizeMemory,FormatPlaceholderOverrides(o.PlaceholderOverrides));
     }
     private void RestoreSaved()
@@ -220,6 +232,11 @@ public sealed class InstanceLaunchSettingsViewModel : ObservableObject, IDisposa
         }
         return values;
     }
-    public void Dispose() { _session.PropertyChanged-=GlobalChanged;MemoryAllocation.PropertyChanged-=MemoryChanged; }
+    public void Dispose()
+    {
+        _disposed = true;
+        _session.PropertyChanged -= GlobalChanged;
+        MemoryAllocation.PropertyChanged -= MemoryChanged;
+    }
     private sealed record SettingsDraft(bool GlobalJava=true,bool GlobalMemory=true,bool GlobalWindow=true,bool GlobalArguments=true,string Java="",int MemoryMb=4096,string Width="1280",string Height="720",bool Fullscreen=false,string Jvm="",string Game="",bool AutomaticMemory=true,bool OptimizeMemory=false,string Placeholder="");
 }

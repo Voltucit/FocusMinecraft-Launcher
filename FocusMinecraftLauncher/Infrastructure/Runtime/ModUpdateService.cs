@@ -39,22 +39,79 @@ public static class ModUpdateService
 
     private const int BatchSize = 100;
     private const int ProjectParallelism = 4;
+    private const int HashCacheLimit = 1024;
+    private const int HashBufferSize = 64 * 1024;
+    private static readonly SemaphoreSlim HashGate = new(1, 1);
+    private static readonly Dictionary<string, LocalHash> HashCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Queue<string> HashCacheOrder = new();
+
+    private readonly record struct FileStamp(long Length, DateTime LastWriteTimeUtc, DateTime CreationTimeUtc)
+    {
+        public static FileStamp Read(string path)
+        {
+            var file = new FileInfo(path);
+            return new(file.Length, file.LastWriteTimeUtc, file.CreationTimeUtc);
+        }
+    }
+
+    private sealed record LocalHash(string Path, FileStamp Stamp, string Sha1);
+
+    // 调用方在线程池读取文件；封面、详情和更新共用同一份哈希，避免同时读取同一个大文件。
+    private static async Task<LocalHash> ReadLocalHashAsync(string path, CancellationToken token)
+    {
+        path = Path.GetFullPath(path);
+        await HashGate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            var stamp = FileStamp.Read(path);
+            if (HashCache.TryGetValue(path, out var cached) && cached.Stamp == stamp) return cached;
+
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+                HashBufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            var hash = await SHA1.HashDataAsync(stream, token).ConfigureAwait(false);
+            if (FileStamp.Read(path) != stamp)
+                throw new IOException("读取期间文件发生变化，请重新检查。");
+
+            if (cached is null)
+            {
+                if (HashCache.Count >= HashCacheLimit) HashCache.Remove(HashCacheOrder.Dequeue());
+                HashCacheOrder.Enqueue(path);
+            }
+            return HashCache[path] = new(path, stamp, Convert.ToHexString(hash).ToLowerInvariant());
+        }
+        finally { HashGate.Release(); }
+    }
+
+    private static async Task<Dictionary<string, LocalHash>> ReadLocalHashesAsync(IEnumerable<string> paths, CancellationToken token)
+    {
+        var hashes = new Dictionary<string, LocalHash>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in paths)
+        {
+            token.ThrowIfCancellationRequested();
+            try
+            {
+                var file = await ReadLocalHashAsync(path, token).ConfigureAwait(false);
+                hashes[file.Sha1] = file;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        }
+        return hashes;
+    }
 
     /// <summary>按本地文件内容精确匹配资源项目；优先 Modrinth，再匹配 CurseForge 指纹，不以名称猜测项目。</summary>
     public static async Task<string?> FindProjectAsync(string path,CancellationToken token)
     {
-        var bytes=await File.ReadAllBytesAsync(path,token).ConfigureAwait(false);
-        var hash=await Task.Run(()=>Convert.ToHexString(SHA1.HashData(bytes)).ToLowerInvariant(),token).ConfigureAwait(false);
+        var file = await Task.Run(() => ReadLocalHashAsync(path, token), token).ConfigureAwait(false);
         Exception? modrinthError=null;
         try
         {
-            var matches=await MatchInstalledAsync(new(StringComparer.OrdinalIgnoreCase){{hash,path}},null,token).ConfigureAwait(false);
+            var matches = await MatchInstalledAsync(new(StringComparer.OrdinalIgnoreCase) { [file.Sha1] = file }, null, token).ConfigureAwait(false);
             if(matches.FirstOrDefault() is {ProjectId.Length:>0} match)return match.ProjectId;
         }
         catch(Exception error) when(!token.IsCancellationRequested&&error is HttpRequestException or TaskCanceledException or InvalidOperationException or JsonException)
         { modrinthError=error; }
         token.ThrowIfCancellationRequested();
-        var fingerprint=await Task.Run(()=>Murmur2(bytes),token).ConfigureAwait(false);
+        var fingerprint = await Task.Run(() => ReadFingerprint(file, new byte[HashBufferSize], token), token).ConfigureAwait(false);
         var projects=await CurseForge.MatchFingerprintsAsync([fingerprint],token,requireSuccess:true).ConfigureAwait(false);
         if(projects.TryGetValue(fingerprint,out var projectId)&&projectId>0)return "cf-"+projectId;
         if(modrinthError!=null)throw new IOException("Modrinth 暂时无法查询，请稍后重试。",modrinthError);
@@ -65,31 +122,25 @@ public static class ModUpdateService
     public static async Task<IReadOnlyList<ModUpdate>> CheckAsync(PreviewInstance instance, string folder, string extension, string label, IProgress<string>? progress, CancellationToken token)
     {
         var directory = Path.Combine(instance.GameDirectory, folder);
-        if (!Directory.Exists(directory)) return [];
         var filterLoader = extension == ".jar";
-
-        var hashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var fingerprints = new Dictionary<uint, string>();
-        foreach (var file in Directory.EnumerateFiles(directory, "*" + extension))
-        {
-            token.ThrowIfCancellationRequested();
-            try
-            {
-                var bytes = await File.ReadAllBytesAsync(file, token);
-                hashes[Convert.ToHexString(SHA1.HashData(bytes)).ToLowerInvariant()] = file;
-                fingerprints[Murmur2(bytes)] = file;
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-        }
+        var hashes = await Task.Run(() => ReadLocalHashesAsync(
+            Directory.Exists(directory) ? Directory.EnumerateFiles(directory, "*" + extension) : [], token), token)
+            .ConfigureAwait(false);
         if (hashes.Count == 0) return [];
 
         var results = new List<ModUpdate>();
-        var installed = await MatchInstalledAsync(hashes, progress, token);
-        if (installed.Count > 0) results.AddRange(await CheckModrinthAsync(instance, installed, filterLoader, progress, token));
+        var installed = await MatchInstalledAsync(hashes, progress, token).ConfigureAwait(false);
+        if (installed.Count > 0)
+            results.AddRange(await CheckModrinthAsync(instance, installed, filterLoader, progress, token).ConfigureAwait(false));
 
         var matched = installed.Select(item => item.FileName).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var remaining = fingerprints.Where(pair => !matched.Contains(Path.GetFileName(pair.Value))).ToDictionary(pair => pair.Key, pair => pair.Value);
-        if (remaining.Count > 0) results.AddRange(await CheckCurseForgeAsync(instance, remaining, filterLoader, progress, token));
+        var unmatched = hashes.Values.Where(file => !matched.Contains(Path.GetFileName(file.Path))).ToArray();
+        if (unmatched.Length > 0)
+        {
+            var fingerprints = await Task.Run(() => ReadFingerprints(unmatched, token), token).ConfigureAwait(false);
+            if (fingerprints.Count > 0)
+                results.AddRange(await CheckCurseForgeAsync(instance, fingerprints, filterLoader, progress, token).ConfigureAwait(false));
+        }
 
         progress?.Report($"检查完成：{results.Count(update=>update.HasUpdate)} 个{label}有可用更新。");
         return results.OrderBy(update => update.FileName, StringComparer.OrdinalIgnoreCase).ToArray();
@@ -158,33 +209,67 @@ public static class ModUpdateService
         return results;
     }
 
-    /// <summary>CurseForge 指纹：忽略制表、换行、回车和空格字节后计算 seed 为 1 的 MurmurHash2。</summary>
-    private static uint Murmur2(byte[] data)
+    private static Dictionary<uint, string> ReadFingerprints(IEnumerable<LocalHash> files, CancellationToken token)
     {
-        const uint m = 0x5bd1e995;
-        const int r = 24;
-        var length = 0;
-        foreach(var value in data)if(value is not (9 or 10 or 13 or 32))length++;
-        var hash = 1u ^ (uint)length;
-        uint chunk=0;
-        var shift=0;
-        foreach(var value in data)
+        var fingerprints = new Dictionary<uint, string>();
+        var buffer = new byte[HashBufferSize];
+        foreach (var file in files)
         {
-            if(value is 9 or 10 or 13 or 32)continue;
-            chunk|=(uint)value<<shift;shift+=8;
-            if(shift<32)continue;
-            chunk *= m; chunk ^= chunk >> r; chunk *= m;
-            hash *= m; hash ^= chunk;
-            chunk=0;shift=0;
+            token.ThrowIfCancellationRequested();
+            try { fingerprints[ReadFingerprint(file, buffer, token)] = file.Path; }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         }
-        if(shift>0){hash^=chunk;hash*=m;}
-        hash ^= hash >> 13; hash *= m; hash ^= hash >> 15;
-        return hash;
+        return fingerprints;
+    }
+
+    /// <summary>CurseForge 指纹使用去掉空白字节后的长度作为种子的一部分，先数长度，再计算 MurmurHash2。</summary>
+    private static uint ReadFingerprint(LocalHash file, byte[] buffer, CancellationToken token)
+    {
+        const uint multiplier = 0x5bd1e995;
+        using var stream = new FileStream(file.Path, FileMode.Open, FileAccess.Read, FileShare.Read,
+            bufferSize: 1, options: FileOptions.SequentialScan);
+        if (FileStamp.Read(file.Path) != file.Stamp)
+            throw new IOException("读取期间文件发生变化，请重新检查。");
+
+        uint length = 0;
+        int read;
+        while ((read = stream.Read(buffer)) > 0)
+        {
+            token.ThrowIfCancellationRequested();
+            foreach (var value in buffer.AsSpan(0, read))
+                if (value is not (9 or 10 or 13 or 32)) length++;
+        }
+
+        stream.Position = 0;
+        var hash = 1u ^ length;
+        uint chunk = 0;
+        var shift = 0;
+        while ((read = stream.Read(buffer)) > 0)
+        {
+            token.ThrowIfCancellationRequested();
+            foreach (var value in buffer.AsSpan(0, read))
+            {
+                if (value is 9 or 10 or 13 or 32) continue;
+                chunk |= (uint)value << shift;
+                shift += 8;
+                if (shift < 32) continue;
+                chunk *= multiplier;
+                chunk ^= chunk >> 24;
+                chunk *= multiplier;
+                hash = (hash * multiplier) ^ chunk;
+                chunk = 0;
+                shift = 0;
+            }
+        }
+        if (shift > 0) hash = (hash ^ chunk) * multiplier;
+        hash ^= hash >> 13;
+        hash *= multiplier;
+        return hash ^ (hash >> 15);
     }
 
     /// <summary>批量把 SHA-1 换成本地文件对应的版本信息（项目 id、版本 id、版本号）。</summary>
     private static async Task<List<(string FileName, string ProjectId, string VersionId, string Version, DateTimeOffset? PublishedAt)>> MatchInstalledAsync(
-        Dictionary<string, string> hashes, IProgress<string>? progress, CancellationToken token)
+        Dictionary<string, LocalHash> hashes, IProgress<string>? progress, CancellationToken token)
     {
         var found = new List<(string, string, string, string, DateTimeOffset?)>();
         var keys = hashes.Keys.ToArray();
@@ -202,7 +287,7 @@ public static class ModUpdateService
                 var projectId = Text(version, "project_id");
                 var versionId = Text(version, "id");
                 if (projectId is null || versionId is null) continue;
-                found.Add((Path.GetFileName(file), projectId, versionId, Text(version, "version_number") ?? versionId,PublishedAt(version,"date_published")));
+                found.Add((Path.GetFileName(file.Path), projectId, versionId, Text(version, "version_number") ?? versionId,PublishedAt(version,"date_published")));
             }
         }
         return found;
@@ -244,17 +329,7 @@ public static class ModUpdateService
     public static async Task<Dictionary<string, string>> FindIconsAsync(IEnumerable<string> paths, CancellationToken token)
     {
         var icons = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var hashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var path in paths)
-        {
-            token.ThrowIfCancellationRequested();
-            try
-            {
-                var bytes = await File.ReadAllBytesAsync(path, token);
-                hashes[Convert.ToHexString(SHA1.HashData(bytes)).ToLowerInvariant()] = path;
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-        }
+        var hashes = await Task.Run(() => ReadLocalHashesAsync(paths, token), token).ConfigureAwait(false);
         if (hashes.Count == 0) return icons;
 
         List<(string FileName, string ProjectId, string VersionId, string Version, DateTimeOffset? PublishedAt)> matches;

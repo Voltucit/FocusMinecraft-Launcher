@@ -811,7 +811,13 @@ public sealed partial class PreviewSession
             task.RecoveryInstance = instance;
             task.DiagnosticJava = null;
             Report(task, "验证账号");
-            if (account.IsMicrosoft) { await AuthenticateMicrosoftAsync(account, false); if (!account.IsValid) throw new InvalidOperationException("登录已过期，请重新登录。"); }
+            if (account.IsMicrosoft)
+            {
+                if (!account.CanReuseMicrosoftSession(DateTimeOffset.UtcNow))
+                    await AuthenticateMicrosoftAsync(account, false).WaitAsync(token);
+                if (!account.IsValid) throw new InvalidOperationException("登录已过期，请重新登录。");
+            }
+            token.ThrowIfCancellationRequested();
             if (account.RuntimeAccount == null) throw new InvalidOperationException("账号不可用，请重新登录。");
             timing.Enter("启动设置");
             Report(task, "读取启动设置");

@@ -102,8 +102,6 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
     private void SetSection(DownloadSection section)
     {
         _navigationRevision++;
-        // 离开的分类不再继续预读，把请求名额留给当前页。
-        if(_categories.TryGetValue(_section,out var leaving))leaving.SetActive(false);
         if(section != DownloadSection.Tasks) _lastBrowse = section;
         _section = section; _detail = null; _installation = null; _detailTrail.Clear(); _state = "正常";
         _syncing = true; Session.DownloadTab = (int)section; _syncing = false;
@@ -113,7 +111,6 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
     /// <summary>添加新 Mod 的入口条件先同步到列表控件，再加载资料；后续用户选择不被旧条件覆盖。</summary>
     private async Task EnterCategoryAsync(CommunityCatalogViewModel category)
     {
-        category.SetActive(true);
         if(category.Category==DownloadSection.Mods&&Session.PendingResourceFilter is {} pending)
         {
             Session.PendingResourceFilter=null;
@@ -149,9 +146,10 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
     {
         var revision=++_navigationRevision;
         var entry=EnsureEntry(id,name);
-        // 上次可能只拿到了项目正文、版本接口失败并留下空文件列表；重新打开时强制补取一次。
         var applyMergedFilter = entry.IsCrossPlatform && !entry.HasFiles;
-        if(!entry.IsCrossPlatform&&entry.Project.Files.Count==0)_catalog.Invalidate(id);
+        // 允许重试已完成的空列表，保留展开卡片时已经发出的同一项目请求。
+        if (!entry.IsCrossPlatform && _catalog.IsLoaded(id) && _catalog.Find(id) is { Files.Count: 0 })
+            _catalog.Invalidate(id);
         try
         {
             Preview=null;

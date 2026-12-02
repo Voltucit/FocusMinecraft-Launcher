@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using FocusMinecraftLauncher.Presentation.Controls;
 
 namespace FocusMinecraftLauncher.Features.Settings.Views;
 
@@ -22,6 +23,7 @@ public partial class ThemeSettingsPage : UserControl
         ScrollViewer? outer = FindAncestor<ScrollViewer>(list);
         if (outer is null) return;
         e.Handled = true;
+        if (Keyboard.Modifiers == ModifierKeys.None && ScrollMotion.TryScroll(outer, e.Delta)) return;
         outer.RaiseEvent(new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta)
         {
             RoutedEvent = MouseWheelEvent,

@@ -49,11 +49,7 @@
             </Grid>
         </Grid>
         <Grid Grid.Row="2" Margin="0,12,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-            <StackPanel VerticalAlignment="Center">
-                <TextBlock Text="{Binding PageText}" Style="{StaticResource ResourceBody}"/>
-                <ProgressBar Value="{Binding DetailProgress, Mode=OneWay}" Maximum="100" Height="4" Margin="0,6,0,0" Visibility="{Binding IsDetailLoading, Converter={StaticResource BoolVisibility}}" AutomationProperties.Name="资源详情加载进度"/>
-                <TextBlock Text="{Binding DetailProgressText}" Style="{StaticResource DownloadMeta}" Margin="0,4,0,0" Visibility="{Binding IsDetailLoading, Converter={StaticResource BoolVisibility}}"/>
-            </StackPanel>
+            <TextBlock Text="{Binding PageText}" Style="{StaticResource ResourceBody}" VerticalAlignment="Center"/>
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"><fluent:Button Content="上一页" Command="{Binding PreviousPage}" MinWidth="88" Margin="0,0,8,0"/><fluent:Button Content="下一页" Command="{Binding NextPage}" MinWidth="88"/></StackPanel>
         </Grid>
     </Grid>

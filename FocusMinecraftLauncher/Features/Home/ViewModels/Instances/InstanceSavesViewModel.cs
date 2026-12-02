@@ -17,6 +17,7 @@ public sealed class InstanceSavesViewModel : ObservableObject, IDisposable
     private string _notice="",_query="";
     private bool _busy,_confirm,_disposed;
     public PreviewInstance Instance { get; }
+    internal Guid? CurrentPlayerId => _session.CurrentAccount?.Uuid;
     public string SavesDirectory=>Path.Combine(Instance.GameDirectory,"saves");
     public ObservableCollection<PreviewSaveRow> Items { get; }=[];
     public ICollectionView FilteredItems { get; }
@@ -47,7 +48,6 @@ public sealed class InstanceSavesViewModel : ObservableObject, IDisposable
         CancelRemove=new(_=>ConfirmRemove=false);
         RemoveSelected=new(async _=>await RemoveAsync(),_=>CanEdit&&HasSelection&&ConfirmRemove);
         ClearSelection=new(_=>{foreach(var item in Items)item.IsSelected=false;});
-        _ = LoadAsync();
     }
     public async Task LoadAsync()
     {
@@ -59,6 +59,7 @@ public sealed class InstanceSavesViewModel : ObservableObject, IDisposable
         {
             var directory=SavesDirectory;
             var rows=await Task.Run(()=>Read(directory));
+            if (_disposed) return;
             foreach(var item in Items)item.PropertyChanged-=RowChanged;Items.Clear();
             foreach(var row in rows){row.IsSelected=selected.Contains(row.Name);Items.Add(row);row.PropertyChanged+=RowChanged;}
             FilteredItems.Refresh();

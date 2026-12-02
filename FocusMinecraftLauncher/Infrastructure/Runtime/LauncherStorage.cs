@@ -1,4 +1,5 @@
 using System.IO;
+using FocusMinecraftLauncher.Infrastructure.Runtime.WorldMaps;
 
 namespace FocusMinecraftLauncher.Infrastructure.Runtime;
 
@@ -12,6 +13,7 @@ internal sealed class LauncherStorage(string configDirectory, IReadOnlyList<Stor
     HashSet<string> pendingArchives, bool archivesInUse, string? affectedRoot)
 {
     private readonly string _downloads = Path.Combine(configDirectory, "Downloads");
+    private readonly string _mapCache = WorldMapDocument.CacheRoot(configDirectory);
     private static readonly string[] GameDirectories =
         ["versions", "assets", "libraries", "saves", "mods", "resourcepacks", "shaderpacks", "config", "defaultconfigs",
          "natives", "logs", "crash-reports", "screenshots", "datapacks", "server-resource-packs"];
@@ -22,7 +24,8 @@ internal sealed class LauncherStorage(string configDirectory, IReadOnlyList<Stor
             new StorageLocation("启动器管理的 Java", Path.Combine(configDirectory, "Java")),
             new StorageLocation("游戏备份", Path.Combine(configDirectory, "Backups")),
             new StorageLocation("整合包下载缓存", _downloads),
-            new StorageLocation("社区资源缓存", CommunityCache.Root)
+            new StorageLocation("社区资源缓存", CommunityCache.Root),
+            new StorageLocation("存档地图缓存", _mapCache)
         ]).ToArray();
         var scanned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         // 小计共享资源的实际目录时，同一路径只计算一次。
@@ -50,7 +53,8 @@ internal sealed class LauncherStorage(string configDirectory, IReadOnlyList<Stor
                     cleanup.Add(new(file.FullName, file.Length, file.LastWriteTimeUtc));
                 }, () => partial = true);
             }
-            var isCache = SamePath(location.Path, _downloads) || SamePath(location.Path, CommunityCache.Root);
+            var isCache = SamePath(location.Path, _downloads) || SamePath(location.Path, CommunityCache.Root)
+                || SamePath(location.Path, _mapCache);
             rows.Add(new(location.Name, location.Path, RuntimeSupport.FormatSize(bytes),
                 isCache ? RuntimeSupport.FormatSize(reclaimable) : "—"));
         }
@@ -94,7 +98,7 @@ internal sealed class LauncherStorage(string configDirectory, IReadOnlyList<Stor
     private bool CanClean(string path)
     {
         if (pendingArchives.Contains(path)) return false;
-        if (IsCommunityCache(path)) return true;
+        if (IsCommunityCache(path) || IsMapCache(path)) return true;
         if (archivesInUse) return false;
         var pack = Path.GetRelativePath(_downloads, path).Split(Path.DirectorySeparatorChar);
         if (pack.Length == 5 && SamePath(pack[0], "InstallQueue"))
@@ -105,6 +109,14 @@ internal sealed class LauncherStorage(string configDirectory, IReadOnlyList<Stor
         return (SamePath(pack[0], "curseforge") && HasExtension(path, ".zip")) ||
                (HasExtension(path, ".mrpack") && (IsHex(pack[0], 40)
                     || (pack[0].Length == 8 && pack[0].All(char.IsAsciiLetterOrDigit))));
+    }
+
+    private bool IsMapCache(string path)
+    {
+        var parts = Path.GetRelativePath(_mapCache, path).Split(Path.DirectorySeparatorChar);
+        return parts.Length == 2 && IsHex(parts[0], 64) && HasExtension(parts[1], ".tile")
+            && (WorldMapTileKey.IsCacheFile(parts[1])
+                || WorldMapRegion.TryParse(Path.ChangeExtension(parts[1], ".mca"), out _));
     }
 
     private static bool IsCommunityCache(string path)

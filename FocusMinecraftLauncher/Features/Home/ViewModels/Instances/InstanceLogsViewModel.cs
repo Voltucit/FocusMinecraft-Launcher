@@ -7,11 +7,11 @@ using FocusMinecraftLauncher.Preview;
 namespace FocusMinecraftLauncher.Features.Home.ViewModels.Instances;
 
 /// <summary>游戏日志与崩溃报告：读末尾日志、按签名给出可能原因，并列出崩溃报告。</summary>
-public sealed class InstanceLogsViewModel : ObservableObject
+public sealed class InstanceLogsViewModel : ObservableObject, IDisposable
 {
     private readonly PreviewInstance _instance;
     private string _notice="",_text="";
-    private bool _busy;
+    private bool _busy, _disposed;
     private LogFinding? _selectedFinding;
     private CrashRow? _selectedCrash;
     public ObservableCollection<LogFinding> Findings { get; }=[];
@@ -43,7 +43,6 @@ public sealed class InstanceLogsViewModel : ObservableObject
         OpenFolder=new(_=>{try{RuntimeSupport.OpenFolder(Path.GetDirectoryName(GameLogs.LogPath(instance))!);}catch(Exception error){Notice=RuntimeSupport.Error(error);}});
         CopyReport=new(_=>{if(_text.Length==0)return;try{System.Windows.Clipboard.SetText(BuildReport());Notice="已把日志与诊断结果复制到剪贴板。";}catch(Exception error){Notice=RuntimeSupport.Error(error);}},_=>HasText);
         OpenCrash=new(_=>{if(SelectedCrash is not {} row)return;try{RuntimeSupport.OpenFolder(Path.GetDirectoryName(row.Path)!);}catch(Exception error){Notice=RuntimeSupport.Error(error);}},_=>SelectedCrash is not null);
-        _ = RefreshAsync();
     }
     private string BuildReport()
     {
@@ -59,25 +58,31 @@ public sealed class InstanceLogsViewModel : ObservableObject
         builder.Append(_text);
         return builder.ToString();
     }
-    private async Task RefreshAsync()
+    internal async Task RefreshAsync()
     {
-        if(_busy)return;
+        if (_busy || _disposed) return;
         IsBusy=true;Notice="";
         try
         {
+            var (crashes, text, findings) = await Task.Run(async () =>
+            {
+                var crashes = GameLogs.Crashes(_instance).Select(file => new CrashRow(file)).ToArray();
+                var text = await GameLogs.ReadLatestAsync(_instance, CancellationToken.None);
+                return (crashes, text, GameLogs.Analyze(text));
+            });
+            if (_disposed) return;
             Crashes.Clear();
-            foreach(var crash in GameLogs.Crashes(_instance))Crashes.Add(new CrashRow(crash));
-            var text=await GameLogs.ReadLatestAsync(_instance,CancellationToken.None);
+            foreach (var crash in crashes) Crashes.Add(crash);
             Text=text;
             Findings.Clear();
-            foreach(var finding in GameLogs.Analyze(text))Findings.Add(finding);
+            foreach (var finding in findings) Findings.Add(finding);
             SelectedFinding=Findings.FirstOrDefault();
             if(!HasText&&!HasCrashes)Notice="这个游戏还没有日志，先启动一次游戏。";
         }
         catch(Exception error){Notice=RuntimeSupport.Error(error);}
         finally{IsBusy=false;Changed(nameof(HasFindings));Changed(nameof(HasCrashes));Changed(nameof(HasAdvice));CommandManager.InvalidateRequerySuggested();}
     }
-    public void Dispose(){}
+    public void Dispose() => _disposed = true;
 }
 public sealed class CrashRow(FileInfo file):ObservableObject
 {

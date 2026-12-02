@@ -18,8 +18,18 @@ public sealed class ExportSelectionNode : ObservableObject
     public bool? IsChecked { get => _checked; set => Apply(value ?? true); }
     public ExportSelectionNode(string key, string title, bool selected = false, string hint = "", bool canToggle = true, bool sensitive = false)
     { Key=key;Title=title;_checked=selected;Hint=hint;CanToggle=canToggle;Sensitive=sensitive; }
-    public ExportSelectionNode Add(ExportSelectionNode node)
-    { node.Parent=this;Children.Add(node);Recalculate();return this; }
+    internal void AppendChild(ExportSelectionNode node)
+    {
+        node.Parent = this;
+        Children.Add(node);
+    }
+
+    // 先装好整棵树，再自底向上汇总选中状态，避免每加入一个文件都重扫兄弟节点。
+    internal void InitializeSelection()
+    {
+        foreach (var child in Children) child.InitializeSelection();
+        if (Children.Count > 0) _checked = ChildSelection();
+    }
     public IEnumerable<ExportSelectionNode> Walk()
     { yield return this; foreach(var child in Children) foreach(var item in child.Walk()) yield return item; }
     private void Apply(bool value)
@@ -33,7 +43,10 @@ public sealed class ExportSelectionNode : ObservableObject
     private void Recalculate()
     {
         if(_updating || Children.Count==0)return;
-        bool? value=Children.All(n=>n.IsChecked==true) ? true : Children.All(n=>n.IsChecked==false) ? false : null;
-        Set(ref _checked,value,nameof(IsChecked));Parent?.Recalculate();
+        Set(ref _checked, ChildSelection(), nameof(IsChecked));
+        Parent?.Recalculate();
     }
+
+    private bool? ChildSelection() =>
+        Children.All(n => n.IsChecked == true) ? true : Children.All(n => n.IsChecked == false) ? false : null;
 }

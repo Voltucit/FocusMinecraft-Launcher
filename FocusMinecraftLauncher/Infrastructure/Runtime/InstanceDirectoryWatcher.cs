@@ -8,15 +8,18 @@ public sealed class InstanceDirectoryWatcher : IDisposable
     private readonly FileSystemWatcher _watcher;
     private readonly Timer _timer;
     private readonly Action _changed;
-    private readonly string _root;
+    private readonly string _versionsDirectory;
+    private readonly string _versionsPrefix;
     private int _pending;
 
     public InstanceDirectoryWatcher(string root, Action changed)
     {
-        _root = Path.GetFullPath(root);
+        root = Path.GetFullPath(root);
+        _versionsDirectory = Path.Combine(root, "versions");
+        _versionsPrefix = _versionsDirectory + Path.DirectorySeparatorChar;
         _changed = changed;
         _timer = new Timer(_ => Flush(), null, Timeout.Infinite, Timeout.Infinite);
-        _watcher = new FileSystemWatcher(_root)
+        _watcher = new FileSystemWatcher(root)
         {
             IncludeSubdirectories = true,
             NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
@@ -32,28 +35,35 @@ public sealed class InstanceDirectoryWatcher : IDisposable
 
     private void OnChanged(object sender, FileSystemEventArgs e)
     {
-        if (!IsVersionPath(e.FullPath)) return;
-        Schedule();
+        if (AffectsInstanceList(e.FullPath, e.ChangeType != WatcherChangeTypes.Changed)) Schedule();
     }
 
     private void OnRenamed(object sender, RenamedEventArgs e)
     {
-        if (!IsVersionPath(e.FullPath) && !IsVersionPath(e.OldFullPath)) return;
-        Schedule();
+        if (AffectsInstanceList(e.FullPath, true) || AffectsInstanceList(e.OldFullPath, true)) Schedule();
     }
 
-    private bool IsVersionPath(string path)
+    private bool AffectsInstanceList(string path, bool entryChanged)
     {
-        try
-        {
-            string relative = Path.GetRelativePath(_root, path);
-            return relative.StartsWith("versions" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(relative, "versions", StringComparison.OrdinalIgnoreCase);
-        }
-        catch (Exception)
-        {
-            return false;
-        }
+        if (!path.StartsWith(_versionsPrefix, StringComparison.OrdinalIgnoreCase))
+            return entryChanged && path.Equals(_versionsDirectory, StringComparison.OrdinalIgnoreCase);
+
+        var relative = path.AsSpan(_versionsPrefix.Length);
+        var separator = Path.DirectorySeparatorChar;
+        var index = relative.IndexOf(separator);
+        if (index < 0) return entryChanged;
+        var id = relative[..index];
+        var file = relative[(index + 1)..];
+        if (file.Contains(separator)) return false;
+
+        // 存档和日志更新无需重新读取版本元数据。
+        return file.Equals(InstanceStore.FileName, StringComparison.OrdinalIgnoreCase)
+            || file.Equals(InstanceStore.DependencyMarker, StringComparison.OrdinalIgnoreCase)
+            || file.Equals("icon.png", StringComparison.OrdinalIgnoreCase)
+            || file.Equals("fmlauncher.pack-icon.png", StringComparison.OrdinalIgnoreCase)
+            || file.StartsWith("fmlauncher.icon.", StringComparison.OrdinalIgnoreCase)
+            || (file.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+                && file[..^5].Equals(id, StringComparison.OrdinalIgnoreCase));
     }
 
     private void Schedule()

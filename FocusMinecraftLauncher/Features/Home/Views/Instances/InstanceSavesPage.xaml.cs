@@ -1,16 +1,57 @@
+using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Media;
 using FocusMinecraftLauncher.Features.Home.ViewModels.Instances;
 using FocusMinecraftLauncher.Infrastructure.Runtime;
+
 namespace FocusMinecraftLauncher.Features.Home.Views.Instances;
 
-/// <summary>存档管理只做查看与删除，双击一行直接在资源管理器里打开那个世界。</summary>
 public partial class InstanceSavesPage : UserControl
 {
-    public InstanceSavesPage()=>InitializeComponent();
-    private void ListDoubleClick(object sender,MouseButtonEventArgs e)
+    private FrameworkElement? _mapButton;
+
+    public InstanceSavesPage()
     {
-        if((e.OriginalSource as System.Windows.FrameworkElement)?.DataContext is not PreviewSaveRow row)return;
-        try{RuntimeSupport.OpenFolder(row.Path);}catch(System.Exception){}
+        InitializeComponent();
+        WorldMap.BackRequested += CloseMap;
+        Unloaded += (_, _) => CloseMap();
+        DataContextChanged += (_, _) => CloseMap();
+    }
+
+    private async void OpenMapClicked(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: PreviewSaveRow row } button
+            || Application.Current is not App app) return;
+        _mapButton = button;
+        SaveList.Visibility = Visibility.Collapsed;
+        WorldMap.Visibility = Visibility.Visible;
+        var profileId = (DataContext as InstanceSavesViewModel)?.CurrentPlayerId;
+        await WorldMap.OpenWorldAsync(row, app.Configuration.ConfigDirectory, profileId);
+    }
+
+    private void CloseMap()
+    {
+        if (WorldMap.Visibility != Visibility.Visible) return;
+        WorldMap.CloseWorld();
+        WorldMap.Visibility = Visibility.Collapsed;
+        SaveList.Visibility = Visibility.Visible;
+        if (IsLoaded) _mapButton?.Focus();
+        _mapButton = null;
+    }
+
+    private void ListDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (!SaveList.IsVisible || e.OriginalSource is not FrameworkElement { DataContext: PreviewSaveRow row } element)
+            return;
+        for (DependencyObject? current = element; current is not null && current != sender;
+            current = VisualTreeHelper.GetParent(current))
+        {
+            if (current is ButtonBase) return;
+        }
+
+        try { RuntimeSupport.OpenFolder(row.Path); }
+        catch (Exception) { }
     }
 }

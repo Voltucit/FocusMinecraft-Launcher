@@ -1,0 +1,91 @@
+<UserControl x:Class="FocusMinecraftLauncher.Features.Home.Views.Instances.SaveMapView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:fluent="http://schemas.lepo.co/wpfui/2022/xaml"
+             xmlns:local="clr-namespace:FocusMinecraftLauncher.Features.Home.Views.Instances">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <DockPanel Margin="0,0,0,12" LastChildFill="True">
+            <fluent:Button DockPanel.Dock="Left" Content="返回存档" Click="BackClicked"
+                           Style="{StaticResource QuietButton}" Margin="0,0,12,0"/>
+            <WrapPanel DockPanel.Dock="Right" Margin="12,0,0,0">
+                <fluent:Button x:Name="ZoomOutButton" Content="缩小" Click="ZoomOutClicked" Style="{StaticResource QuietButton}"/>
+                <fluent:Button x:Name="ZoomInButton" Content="放大" Click="ZoomInClicked" Style="{StaticResource QuietButton}"/>
+                <fluent:Button x:Name="RerenderButton" Content="重新渲染" Click="RerenderClicked"
+                               Style="{StaticResource QuietButton}" ToolTip="重新读取存档并绘制当前视野"/>
+                <fluent:Button x:Name="PlayerLocationButton" Content="最后位置" Click="PlayerLocationClicked"
+                               Style="{StaticResource QuietButton}" ToolTipService.ShowOnDisabled="True"/>
+            </WrapPanel>
+            <TextBlock x:Name="WorldName" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+        </DockPanel>
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource SubtleBorder}"
+                    BorderThickness="1" CornerRadius="{DynamicResource Radius8}">
+                <Grid>
+                    <local:SaveMapSurface x:Name="Map" AutomationProperties.Name="主世界地图"
+                        AutomationProperties.HelpText="方向键移动，加号和减号缩放，右键添加标记。"/>
+                    <ProgressBar x:Name="MapLoading" IsIndeterminate="True" Height="3" Margin="8,8,8,0"
+                                 VerticalAlignment="Top" IsHitTestVisible="False" Visibility="Collapsed"
+                                 AutomationProperties.Name="正在读取地图"/>
+                </Grid>
+            </Border>
+            <Grid Grid.Column="1" Margin="14,0,0,0" Width="196">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <TextBlock Text="地图标记" Style="{StaticResource SectionTitle}"/>
+                <Grid Grid.Row="1" Margin="0,8,0,8">
+                    <TextBlock x:Name="MarkerEmpty" Text="右键地图添加标记" Style="{StaticResource Caption}"
+                               TextWrapping="Wrap" IsHitTestVisible="False"/>
+                    <ListBox x:Name="MarkerList" SelectionChanged="MarkerSelected" AutomationProperties.Name="保存的地图标记"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Margin="4,2">
+                                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"/>
+                                    <TextBlock Text="{Binding Coordinates}" Style="{StaticResource Caption}"/>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </Grid>
+                <WrapPanel Grid.Row="2">
+                    <fluent:Button x:Name="AddMarkerButton" Content="添加标记" Click="AddMarkerClicked" Margin="0,0,4,4"
+                                   ToolTip="在地图中心添加标记"/>
+                    <fluent:Button x:Name="RemoveMarkerButton" Content="删除" Click="RemoveMarkerClicked"
+                                   Style="{StaticResource QuietButton}" Margin="0,0,0,4" AutomationProperties.Name="删除所选标记"/>
+                </WrapPanel>
+                <StackPanel x:Name="MarkerEditor" Grid.Row="3" Margin="0,6,0,0" Visibility="Collapsed">
+                    <TextBlock x:Name="MarkerPosition" Style="{StaticResource Caption}" Margin="0,0,0,4"/>
+                    <fluent:TextBox x:Name="MarkerName" Tag="标记名称" MaxLength="40" KeyDown="MarkerNameKeyDown"
+                                    AutomationProperties.Name="标记名称"/>
+                    <WrapPanel Margin="0,4,0,0">
+                        <fluent:Button Content="保存" Click="SaveMarkerClicked" Margin="0,0,4,0"/>
+                        <fluent:Button Content="取消" Click="CancelMarkerClicked" Style="{StaticResource QuietButton}"/>
+                    </WrapPanel>
+                </StackPanel>
+            </Grid>
+        </Grid>
+        <DockPanel Grid.Row="2" Margin="0,8,0,0">
+            <TextBlock x:Name="Coordinates" DockPanel.Dock="Right" Style="{StaticResource Caption}" Margin="12,0,0,0"
+                       AutomationProperties.Name="地图坐标"/>
+            <StackPanel>
+                <TextBlock x:Name="PlayerLocationNotice" Style="{StaticResource Caption}" TextWrapping="Wrap"
+                           Visibility="{Binding Text, RelativeSource={RelativeSource Self}, Converter={StaticResource TextVisibility}}"/>
+                <TextBlock x:Name="MapNotice" Style="{StaticResource Caption}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+            </StackPanel>
+        </DockPanel>
+    </Grid>
+</UserControl>

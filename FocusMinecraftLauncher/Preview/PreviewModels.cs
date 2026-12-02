@@ -35,6 +35,13 @@ public sealed class PreviewAccount : ObservableObject
     public bool IsOnline => IsMicrosoft || IsYggdrasil;
     public bool IsValid => _valid && (RuntimeAccount is not FMCore.Accounts.MicrosoftAccount microsoft || microsoft.ExpiresAt > DateTimeOffset.UtcNow);
     public bool IsRestoring => _restoring;
+
+    internal bool CanReuseMicrosoftSession(DateTimeOffset now) =>
+        IsMicrosoft && _valid && !_restoring && _warning.Length == 0
+        && RuntimeAccount is FMCore.Accounts.MicrosoftAccount microsoft
+        && microsoft.ExpiresAt - now > TimeSpan.FromMinutes(5)
+        && Stored.LastAuthenticatedAt is { } verified
+        && now - verified >= TimeSpan.Zero && now - verified < TimeSpan.FromMinutes(30);
     public ImageSource? HeadImage { get => _headImage; set => Set(ref _headImage, value); }
     public string Initial => Name.Length > 0 ? Name[..1].ToUpperInvariant() : "?";
     public string LoginState => IsRestoring ? "正在恢复登录" : IsMicrosoft ? IsValid ? "已登录" : _loginFailure : IsYggdrasil ? IsValid ? "已登录" : _loginFailure : IsValid ? "离线账号" : "账户资料不可用";

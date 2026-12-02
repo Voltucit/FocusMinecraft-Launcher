@@ -34,6 +34,7 @@
     <!-- 滚动容器自己不该抢焦点环：内容区一旦拿到焦点，整块页面会被描上一圈边框。 -->
     <Style TargetType="ScrollViewer">
         <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+        <Setter Property="visual:ScrollMotion.Enabled" Value="True"/>
     </Style>
     <Style TargetType="TextBlock">
         <Setter Property="FontSize" Value="14"/>
@@ -265,6 +266,7 @@
         <Setter Property="ScrollViewer.CanContentScroll" Value="True"/>
         <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True"/>
         <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling"/>
+        <Setter Property="VirtualizingPanel.ScrollUnit" Value="Pixel"/>
     </Style>
     <Style TargetType="ListBoxItem">
         <Setter Property="Foreground" Value="{DynamicResource AppText}"/><Setter Property="Padding" Value="12"/>
@@ -296,13 +298,26 @@
     <ControlTemplate x:Key="StaticIndeterminateProgress" TargetType="ProgressBar">
         <Border Background="{TemplateBinding Background}" CornerRadius="{DynamicResource Radius2}"><Border Width="48" HorizontalAlignment="Center" Background="{TemplateBinding Foreground}" CornerRadius="{DynamicResource Radius2}"/></Border>
     </ControlTemplate>
+    <ControlTemplate x:Key="VerticalScrollThumb" TargetType="Thumb">
+        <visual:ScrollThumbChrome x:Name="Bar" Background="{DynamicResource MutedText}"
+                                  TargetOpacity="{DynamicResource ScrollThumbOpacity}"
+                                  CornerRadius="{DynamicResource Radius3}" Margin="{TemplateBinding Padding}"/>
+        <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Bar" Property="TargetOpacity" Value="{DynamicResource ScrollThumbHoverOpacity}"/>
+            </Trigger>
+            <Trigger Property="IsDragging" Value="True">
+                <Setter TargetName="Bar" Property="TargetOpacity" Value="{DynamicResource ScrollThumbDragOpacity}"/>
+            </Trigger>
+        </ControlTemplate.Triggers>
+    </ControlTemplate>
     <Style TargetType="ScrollBar">
         <Style.Triggers><Trigger Property="Orientation" Value="Vertical">
             <Setter Property="Width" Value="14"/>
             <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ScrollBar">
                 <Track x:Name="PART_Track" IsDirectionReversed="True" Orientation="Vertical">
                     <Track.DecreaseRepeatButton><RepeatButton Command="ScrollBar.PageUpCommand" Focusable="False"><RepeatButton.Template><ControlTemplate><Border Background="Transparent"/></ControlTemplate></RepeatButton.Template></RepeatButton></Track.DecreaseRepeatButton>
-                    <Track.Thumb><Thumb MinHeight="24"><Thumb.Template><ControlTemplate TargetType="Thumb"><Border x:Name="Bar" Background="{DynamicResource MutedText}" Opacity="{DynamicResource ScrollThumbOpacity}" CornerRadius="{DynamicResource Radius3}" Margin="4,2"/><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bar" Property="Opacity" Value="{DynamicResource ScrollThumbHoverOpacity}"/></Trigger><Trigger Property="IsDragging" Value="True"><Setter TargetName="Bar" Property="Opacity" Value="{DynamicResource ScrollThumbDragOpacity}"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+                    <Track.Thumb><Thumb MinHeight="24" Padding="4,2" Template="{StaticResource VerticalScrollThumb}"/></Track.Thumb>
                     <Track.IncreaseRepeatButton><RepeatButton Command="ScrollBar.PageDownCommand" Focusable="False"><RepeatButton.Template><ControlTemplate><Border Background="Transparent"/></ControlTemplate></RepeatButton.Template></RepeatButton></Track.IncreaseRepeatButton>
                 </Track>
             </ControlTemplate></Setter.Value></Setter>

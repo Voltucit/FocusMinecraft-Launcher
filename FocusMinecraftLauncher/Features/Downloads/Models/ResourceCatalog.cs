@@ -36,7 +36,7 @@ public sealed class ResourceCatalog : IDisposable
         { IconUrl = hit.IconUrl, Slug = hit.Slug };
         _projects[project.Id] = project; return project;
     }
-    /// <summary>同一资源的详情请求只发一次：页面预读与用户打开详情共用结果，后到的调用直接等同一个任务。</summary>
+    /// <summary>同一资源的详情和文件列表由卡片展开与详情页共用。</summary>
     public Task<ResourceProject> LoadAsync(string id, CancellationToken token = default)
     {
         var key=Normalize(id);
@@ -107,26 +107,14 @@ public sealed class ResourceCatalog : IDisposable
         try
         {
             if(id.StartsWith("cf-",StringComparison.Ordinal))
-                return await LoadCurseForgeAsync(long.Parse(id[3..],CultureInfo.InvariantCulture),null,CancellationToken.None);
+                return await LoadCurseForgeAsync(id);
             if(_projects.TryGetValue(id,out var alias))id=alias.Id;
             if(_projects.TryGetValue(id,out var cached)&&_loaded.Contains(id))return cached;
-            _projects.TryGetValue(id,out var previous);
-            var hasProject=_projectLoaded.Contains(id)&&previous is not null;
-            Task<ModrinthProject>? detailTask=hasProject?null:MirrorGate.RunAsync(()=>Client.GetProjectAsync(id,CancellationToken.None));
-            var versionsTask=MirrorGate.RunAsync(()=>Client.GetVersionsAsync(id,cancellationToken:CancellationToken.None));
-            ResourceProject result;
-            if(hasProject) result=previous!;
-            else
-            {
-                var detail=await detailTask!;
-                result=new ResourceProject(detail.Id, detail.Loaders.Contains("datapack")?DownloadSection.Datapacks:Section(detail.ProjectType), detail.Title, [], detail.Description, detail.Tags.Select(t => t.DisplayName).ToArray(), detail.GameVersions.ToArray(), detail.Loaders.ToArray(),
-                    string.Join(" / ", detail.Authors.Select(a => a.DisplayName)), "Modrinth", detail.Downloads, DateOnly.FromDateTime(detail.UpdatedAt.Date), null)
-                { Body = detail.Body, Gallery = detail.Gallery.Select(g => g.Url).ToArray(), IconUrl = detail.IconUrl, Slug = detail.Slug };
-                result.Files=previous?.Files??[];
-                _projects[id]=result;
-                _projectLoaded.Add(id);
-            }
-            var versions=await versionsTask;
+            var projectTask = LoadProjectAsync(id);
+            var versionsTask = MirrorGate.RunAsync(() => Client.GetVersionsAsync(id, cancellationToken: CancellationToken.None));
+            await Task.WhenAll(projectTask, versionsTask);
+            var result = await projectTask;
+            var versions = await versionsTask;
             if(versions.Count>0||result.Files.Count==0)AttachFiles(result,versions);
             // 版本请求与详情请求可能同时完成；若详情对象已被替换，把文件补到当前对象上。
             if(_projects.TryGetValue(id,out var current)&&!ReferenceEquals(current,result))
@@ -174,7 +162,7 @@ public sealed class ResourceCatalog : IDisposable
         return project;
     }
 
-    /// <summary>打开合并版本时补齐 CurseForge 的所有分页，普通列表预读继续读取首批。</summary>
+    /// <summary>打开合并版本时补齐 CurseForge 的所有分页，单平台按现有方式读取首批。</summary>
     internal Task<ResourceProject> LoadAllVersionsAsync(string id, CancellationToken token)
     {
         if (!id.StartsWith("cf-", StringComparison.Ordinal)) return LoadAsync(id, token);
@@ -201,30 +189,22 @@ public sealed class ResourceCatalog : IDisposable
         finally { _detailLoads.TryRemove(loadKey, out _); }
     }
 
-    /// <summary>用项目资料和首批文件补齐列表预读。</summary>
-    public async Task<ResourceProject> LoadCurseForgeAsync(long id, DownloadSection? section, CancellationToken token)
+    /// <summary>加载项目资料和首批文件。</summary>
+    private async Task<ResourceProject> LoadCurseForgeAsync(string key)
     {
-        var key = "cf-" + id.ToString(CultureInfo.InvariantCulture);
-        if(_projects.TryGetValue(key,out var known)&&_loaded.Contains(key))return known;
-        _projects.TryGetValue(key,out var project);
-        var hasProject=_projectLoaded.Contains(key)&&project is not null;
-        Task<CurseForgeMod>? modTask=hasProject?null:CurseForge.GetModAsync(id, token);
-        var filesTask=CurseForge.GetFilesAsync(id, null, null, token);
-        CurseForgeMod? mod=null;
-        if(!hasProject)
-        {
-            mod=await modTask!;
-            project=FromCurseForge(mod, section??_projects.GetValueOrDefault(key)?.Category??DownloadSection.Mods);
-        }
-        var category=section??project!.Category;
-        var files = new List<CurseForgeFile>(mod?.LatestFiles??[]);
-        var loadedFiles = await filesTask;
+        var id = long.Parse(key[3..], CultureInfo.InvariantCulture);
+        var projectTask = LoadProjectAsync(key);
+        var filesTask = CurseForge.GetFilesAsync(id, null, null, CancellationToken.None);
+        await Task.WhenAll(projectTask, filesTask);
+
         if (_completeCurseForgeFiles.Contains(key) && Find(key) is { } complete) return complete;
-        foreach (var file in loadedFiles)
-            if (files.All(existing => existing.Id != file.Id)) files.Add(file);
-        project!.Files = files.Where(Installable).OrderByDescending(file => file.Date).Select(file => FileItem(key, file, category)).ToArray();
-        _projects[key] = project; _projectLoaded.Add(key); _loaded.Add(key);
-        if(await RemoteArtwork.LoadAsync(project.IconUrl, token) is {} image)project.LoadedImage=image;
+        var project = await projectTask;
+        var files = await filesTask;
+        project.Files = project.Files.Concat(files.Where(Installable).Select(file => FileItem(key, file, project.Category)))
+            .DistinctBy(file => file.Id).OrderByDescending(file => file.Date).ToArray();
+        _projects[key] = project;
+        _loaded.Add(key);
+        if (await RemoteArtwork.LoadAsync(project.IconUrl) is { } image) project.LoadedImage = image;
         return project;
     }
 
@@ -281,8 +261,9 @@ public sealed class ResourceCatalog : IDisposable
             var key = "cf-" + dependency.ModId;
             try
             {
-                // 走统一入口，和页面预读共用同一个在途请求。
-                await LoadAsync(key);
+                // 前置卡片只读取项目资料和图标，打开详情后再读取文件列表。
+                var project = await LoadProjectAsync(key);
+                project.LoadedImage ??= await RemoteArtwork.LoadAsync(project.IconUrl);
             }
             catch (Exception error) when (error is HttpRequestException or InvalidDataException or IOException or System.Threading.Tasks.TaskCanceledException)
             {

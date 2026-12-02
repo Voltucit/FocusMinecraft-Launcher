@@ -1,10 +1,12 @@
 <UserControl x:Class="FocusMinecraftLauncher.Features.Home.Views.Instances.InstanceSavesPage"
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:fluent="http://schemas.lepo.co/wpfui/2022/xaml"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
- xmlns:ui="clr-namespace:FocusMinecraftLauncher.Presentation.Controls" Focusable="False">
+ xmlns:ui="clr-namespace:FocusMinecraftLauncher.Presentation.Controls"
+ xmlns:local="clr-namespace:FocusMinecraftLauncher.Features.Home.Views.Instances" Focusable="False">
 
 
-<Grid Background="Transparent">
+<Grid>
+<Grid x:Name="SaveList" Background="Transparent">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <fluent:TextBox Text="{Binding Query, UpdateSourceTrigger=PropertyChanged}" Tag="搜索存档名称" AutomationProperties.Name="搜索存档"/>
     <StackPanel Grid.Row="1" Margin="0,12,0,16">
@@ -17,7 +19,7 @@
         <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}"><Setter Property="Padding" Value="0"/><Setter Property="Focusable" Value="False"/></Style></ListBox.ItemContainerStyle>
         <ListBox.ItemTemplate><DataTemplate>
             <Border BorderBrush="{DynamicResource SubtleBorder}" BorderThickness="0,0,0,1" Padding="4,12">
-                <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="32"/><ColumnDefinition Width="72"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="32"/><ColumnDefinition Width="72"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                     <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}" VerticalAlignment="Center" AutomationProperties.Name="{Binding Name}"/>
                     <!-- 图片就是存档自己的 icon.png，进入游戏后拍的那张，与实际存档一致。 -->
                     <Border Grid.Column="1" Width="56" Height="56" Background="{DynamicResource ControlHover}" CornerRadius="{DynamicResource Radius8}" HorizontalAlignment="Left" VerticalAlignment="Center">
@@ -27,6 +29,7 @@
                         <TextBlock Text="{Binding Name}" FontWeight="Medium" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"/>
                         <TextBlock Text="{Binding Detail}" Style="{StaticResource Caption}" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
                     </StackPanel>
+                    <fluent:Button Grid.Column="3" Content="查看地图" Click="OpenMapClicked" Style="{StaticResource QuietButton}" VerticalAlignment="Center"/>
                 </Grid>
             </Border>
         </DataTemplate></ListBox.ItemTemplate>
@@ -38,6 +41,8 @@
             <StackPanel Visibility="{Binding ConfirmRemove, Converter={StaticResource BoolVisibility}}" Margin="0,8,0,8"><TextBlock Text="所选存档会移入回收站，世界数据随之删除。" TextWrapping="Wrap"/><WrapPanel Margin="0,8,0,0"><fluent:Button Content="确认删除" Command="{Binding RemoveSelected}" Foreground="{DynamicResource ErrorText}" Margin="0,0,8,8"/><fluent:Button Content="保留" Command="{Binding CancelRemove}" Style="{StaticResource QuietButton}" Margin="0,0,0,8"/></WrapPanel></StackPanel>
         </StackPanel>
     </Border>
+</Grid>
+<local:SaveMapView x:Name="WorldMap" Visibility="Collapsed"/>
 </Grid>
 
 </UserControl>

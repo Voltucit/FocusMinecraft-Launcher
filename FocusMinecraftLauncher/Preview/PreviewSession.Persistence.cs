@@ -20,7 +20,7 @@ public sealed partial class PreviewSession
 {
     private readonly LauncherConfiguration _configuration = ((App)Application.Current).Configuration;
     private readonly CancellationTokenSource _lifetime = new();
-    private readonly Dictionary<Guid, CancellationTokenSource> _accountAttempts = [];
+    private readonly Dictionary<Guid, (CancellationTokenSource Cancellation, TaskCompletionSource Completion)> _accountAttempts = [];
     private readonly List<JsonNode?> _unreadableAccounts = [];
     private bool _restoringConfiguration = true, _authenticating;
     private string _loginCode = "", _loginProgress = "", _loginError = "", _loginHint = "";
@@ -164,7 +164,7 @@ public sealed partial class PreviewSession
         {
             account.PropertyChanged -= AccountChanged;
             CancelSkinRequest(account.Id);
-            if (_accountAttempts.Remove(account.Id, out var cancellation)) { cancellation.Cancel(); }
+            if (_accountAttempts.Remove(account.Id, out var attempt)) attempt.Cancellation.Cancel();
         }
         if (e.NewItems != null) foreach (PreviewAccount account in e.NewItems) account.PropertyChanged += AccountChanged;
         if (_lastMicrosoftAccount != null && !Accounts.Contains(_lastMicrosoftAccount)) _lastMicrosoftAccount = null;
@@ -339,15 +339,20 @@ public sealed partial class PreviewSession
     }
 
     public Task LoginMicrosoftAsync(PreviewAccount? account = null) => AuthenticateMicrosoftAsync(account, true);    public void CancelMicrosoftLogin()
-    { foreach (var cancellation in _accountAttempts.Values.ToArray()) cancellation.Cancel(); }
+    { foreach (var attempt in _accountAttempts.Values.ToArray()) attempt.Cancellation.Cancel(); }
 
     private async Task AuthenticateMicrosoftAsync(PreviewAccount? existing, bool interactive)
     {
         if (interactive && IsAuthenticating) return;
         var attemptId = existing?.Id ?? Guid.NewGuid();
-        if (_accountAttempts.ContainsKey(attemptId)) return;
+        if (_accountAttempts.TryGetValue(attemptId, out var pending))
+        {
+            if (!interactive) await pending.Completion.Task;
+            return;
+        }
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-        _accountAttempts[attemptId] = cancellation;
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _accountAttempts[attemptId] = (cancellation, completion);
         if (interactive) { IsAuthenticating = true; LoginCode = ""; LoginError = ""; LoginHint = ""; LoginUri = null; LoginProgress = "正在恢复 Microsoft 授权"; }
         existing?.SetRestoring(true);
         try
@@ -390,7 +395,9 @@ public sealed partial class PreviewSession
         }
         finally
         {
-            _accountAttempts.Remove(attemptId);
+            if (_accountAttempts.TryGetValue(attemptId, out var active) && active.Completion == completion)
+                _accountAttempts.Remove(attemptId);
+            completion.TrySetResult();
             existing?.SetRestoring(false);
             if (interactive) { IsAuthenticating = false; LoginCode = ""; LoginUri = null; LoginHint = ""; }
             Signal();
@@ -437,6 +444,6 @@ public sealed partial class PreviewSession
         _configuration.StatusChanged -= ConfigurationChanged;
         Accounts.CollectionChanged -= PersistentAccountsChanged;
         foreach (var account in Accounts) account.PropertyChanged -= AccountChanged;
-        foreach (var cancellation in _accountAttempts.Values.ToArray()) cancellation.Cancel();
+        foreach (var attempt in _accountAttempts.Values.ToArray()) attempt.Cancellation.Cancel();
     }
 }

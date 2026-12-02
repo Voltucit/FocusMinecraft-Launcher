@@ -32,7 +32,19 @@
         <TextBlock Text="{Binding StateText}" Style="{StaticResource Muted}" AutomationProperties.LiveSetting="Polite"/>
         <ProgressBar IsIndeterminate="True" Visibility="{Binding IsLoading, Converter={StaticResource BoolVisibility}}" Margin="0,12,0,0" AutomationProperties.Name="读取内容列表"/>
         <TextBlock Text="{Binding Notice}" Style="{StaticResource Caption}" Margin="0,8,0,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Visibility="{Binding Notice, Converter={StaticResource TextVisibility}}"/>
-        <TextBlock Text="{Binding UpdateSummary}" Style="{StaticResource Caption}" Margin="0,8,0,0" TextWrapping="Wrap" Visibility="{Binding UpdateSummary, Converter={StaticResource TextVisibility}}"/>
+        <TextBlock Text="{Binding UpdateSummary}" Margin="0,8,0,0" TextWrapping="Wrap"
+                   Visibility="{Binding UpdateSummary, Converter={StaticResource TextVisibility}}">
+            <TextBlock.Style>
+                <Style TargetType="TextBlock" BasedOn="{StaticResource Caption}">
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding HasAvailableUpdates}" Value="True">
+                            <Setter Property="Foreground" Value="{DynamicResource AccentText}"/>
+                            <Setter Property="FontWeight" Value="SemiBold"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </TextBlock.Style>
+        </TextBlock>
         <TextBlock Text="{Binding DropNotice}" Style="{StaticResource Caption}" Margin="0,8,0,0" Visibility="{Binding DropNotice, Converter={StaticResource TextVisibility}}" AutomationProperties.LiveSetting="Polite"/>
     </StackPanel>
     <ListBox Grid.Row="3" ItemsSource="{Binding FilteredItems}" Visibility="{Binding ShowList, Converter={StaticResource BoolVisibility}}" KeyboardNavigation.TabNavigation="Continue" AutomationProperties.Name="当前游戏的内容列表">

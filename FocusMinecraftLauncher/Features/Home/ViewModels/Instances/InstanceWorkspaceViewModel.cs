@@ -11,7 +11,7 @@ public sealed class InstanceWorkspaceViewModel : ObservableObject, IDisposable
     private string _gameDirectory = "";
     public PreviewInstance Instance { get; }
     public InstanceOverviewViewModel Overview { get; }
-    public InstanceLaunchSettingsViewModel Settings { get; }
+    public InstanceLaunchSettingsViewModel? Settings { get; private set; }
     public InstanceSavesViewModel Saves { get; }
     public InstanceContentViewModel ResourcePacks { get; }
     public InstanceContentViewModel Shaders { get; }
@@ -27,33 +27,48 @@ public sealed class InstanceWorkspaceViewModel : ObservableObject, IDisposable
         set
         {
             if(!Set(ref _tab,value))return;
-            // 每次进入列表页都重读目录：游戏里可能刚改过 Mod 或新建过存档。
-            if(value==2)_ = Saves.LoadAsync();
-            else if(value==3)_ = ResourcePacks.LoadAsync();
-            else if(value==4)_ = Shaders.LoadAsync();
-            else if(value==5)_ = Mods.LoadAsync();
-            else if(value==8)_ = Export.RefreshFilesAsync();
+            switch (value)
+            {
+                case 1:
+                    if (Settings is null)
+                    {
+                        Settings = new(_session, Instance);
+                        Changed(nameof(Settings));
+                    }
+                    _ = Settings.RefreshModCountAsync();
+                    break;
+                case 2: _ = Saves.LoadAsync(); break;
+                case 3: _ = ResourcePacks.LoadAsync(); break;
+                case 4: _ = Shaders.LoadAsync(); break;
+                case 5: _ = Mods.LoadAsync(); break;
+                case 6: _ = Backups.RefreshAsync(); break;
+                case 7: _ = Logs.RefreshAsync(); break;
+                case 8: _ = Export.RefreshFilesAsync(); break;
+            }
         }
     }
     public string Metadata => Instance.VersionText + " / " + Instance.ComponentsText;
     public InstanceWorkspaceViewModel(PreviewSession session, PreviewInstance instance, Action back)
     {
         _session=session;Instance=instance;_gameDirectory=instance.GameDirectory;ReturnHome=new(_=>back());
-        Overview=new(session,instance,back);Settings=new(session,instance);
+        Overview=new(session,instance,back);
         Saves=new(session,instance);
         ResourcePacks=new(session,instance,InstanceContentKind.ResourcePack);
         Shaders=new(session,instance,InstanceContentKind.Shader);
         Mods=new(session,instance,InstanceContentKind.Mod);
         Backups=new(session,instance);Logs=new(instance);
-        Export=new(session,instance,Mods);session.PropertyChanged+=SessionChanged;
+        Export=new(session,instance);session.PropertyChanged+=SessionChanged;
     }
     private void SessionChanged(object? sender,PropertyChangedEventArgs e)
     {
         Changed(nameof(IsAvailable));Changed(nameof(Metadata));
         if (!_gameDirectory.Equals(Instance.GameDirectory, StringComparison.OrdinalIgnoreCase))
-        { _gameDirectory = Instance.GameDirectory; _ = Export.RefreshFilesAsync(); }
+        {
+            _gameDirectory = Instance.GameDirectory;
+            if (SelectedTab == 8) _ = Export.RefreshFilesAsync();
+        }
         if(!IsAvailable && Export.IsBusy)Export.Cancel.Execute(null);
     }
     public void Dispose()
-    { _session.PropertyChanged-=SessionChanged;Settings.Dispose();Saves.Dispose();ResourcePacks.Dispose();Shaders.Dispose();Mods.Dispose();Backups.Dispose();Logs.Dispose();Export.Dispose(); }
+    { _session.PropertyChanged-=SessionChanged;Settings?.Dispose();Saves.Dispose();ResourcePacks.Dispose();Shaders.Dispose();Mods.Dispose();Backups.Dispose();Logs.Dispose();Export.Dispose(); }
 }

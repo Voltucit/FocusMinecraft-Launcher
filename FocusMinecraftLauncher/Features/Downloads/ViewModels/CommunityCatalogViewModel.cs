@@ -50,11 +50,6 @@ public sealed class CommunityCatalogViewModel : ObservableObject
     /// <summary>列表页落盘三小时，启动后第一次打开下载页直接有内容，不必再等网络。</summary>
     private static readonly TimeSpan DiskPageLifetime=TimeSpan.FromHours(3);
     private const int CacheLimit=120;
-    /// <summary>详情与前置资源预读的并发上限；给搜索、翻译等当前操作留出请求名额。</summary>
-    private static readonly SemaphoreSlim DetailSlots=new(4,4);
-    private readonly HashSet<string> _detailPrefetching=[];
-    private bool _active=true;
-    private int _detailDone,_detailTotal,_detailProgressRevision;
     private sealed record SourcePage(IReadOnlyList<(ResourceProject Project,string? Icon)> Items,long Total);
     private sealed record SourceResult(string Source,SourcePage? Page,string Error);
     public string Notice { get=>_notice;private set=>Set(ref _notice,value); }
@@ -66,9 +61,6 @@ public sealed class CommunityCatalogViewModel : ObservableObject
         : Category == DownloadSection.Mods && Source == AllSources
             ? $"第 {_page} / {_pageCount} 页，本页 {PageItems.Count} 项"
             : $"第 {_page} / {_pageCount} 页，{(_partialFailure ? "已获取" : "共")} {_total} 项";
-    public bool IsDetailLoading=>_detailTotal>0&&_detailDone<_detailTotal;
-    public double DetailProgress=>_detailTotal==0?0:Math.Clamp(100d*_detailDone/_detailTotal,0,100);
-    public string DetailProgressText=>IsDetailLoading?$"正在加载资源详情 {_detailDone} / {_detailTotal}（{DetailProgress:0}%）":"";
     public UiCommand Search { get; }
     public UiCommand Reset { get; }
     public UiCommand Reload { get; }
@@ -101,14 +93,6 @@ public sealed class CommunityCatalogViewModel : ObservableObject
         if(_filterTask==null||(_filterTask.IsCompleted&&(!_versionsLoaded||!_tagsLoaded)))
             _filterTask=Task.WhenAll(LoadVersionsAsync(),LoadModrinthTagsAsync());
         return _loadTask??Task.CompletedTask;
-    }
-    /// <summary>离开分类时停止继续预读；重新进入时补齐当前页尚未加载的详情。</summary>
-    public void SetActive(bool active)
-    {
-        if(_active==active)return;
-        _active=active;
-        if(active)QueueDetailPrefetch(PageItems);
-        else ResetDetailProgress();
     }
     private async Task LoadVersionsAsync()
     {
@@ -226,7 +210,6 @@ public sealed class CommunityCatalogViewModel : ObservableObject
         if(_summary.Length==0)_summary="全部条件";
         Changed(nameof(SearchSummary));
         _busy=true;_queryFailed=false;_partialFailure=false;_total=0;_pageCount=1;
-        ResetDetailProgress();
         // 翻页只显示当前页的结果：清空旧页并回到列表顶部，不再把新页追加到旧内容后面。
         PageItems.Clear();Scroll.Reset();
         Notice="正在加载资源";
@@ -268,7 +251,7 @@ public sealed class CommunityCatalogViewModel : ObservableObject
         }
         finally
         {
-            if(revision==_revision){_busy=false;Refresh();CommandManager.InvalidateRequerySuggested();QueueDetailPrefetch(PageItems);}
+            if(revision==_revision){_busy=false;Refresh();CommandManager.InvalidateRequerySuggested();}
         }
     }
     private async Task<SourcePage> QuerySourceAsync(string source, string keyword, string? version, string? loader,
@@ -384,58 +367,6 @@ public sealed class CommunityCatalogViewModel : ObservableObject
         var result=await MirrorGate.RunAsync(()=>client.SearchAsync(new()
             {Query=keyword,ResourceType=ResourceCatalog.Type(section),GameVersion=version,Loader=loader,Categories=categories,Offset=offset,Limit=limit}),background:background);
         return new(result.Hits.Select(hit=>(catalog.FromHit(hit,section),(string?)hit.IconUrl)).ToArray(),result.TotalHits);
-    }
-    /// <summary>页面列出后，在后台按顺序补齐每行的文件、详情与默认版本的前置资源；用户展开时直接复用。</summary>
-    private void QueueDetailPrefetch(IEnumerable<ResourceEntryViewModel> entries)
-    {
-        if(!_active||_busy)return;
-        var revision=_revision;
-        var pending=new List<ResourceEntryViewModel>();
-        foreach(var entry in entries)
-            if(!entry.IsCrossPlatform && _detailPrefetching.Add(entry.Project.Id))pending.Add(entry);
-        if(pending.Count==0)return;
-        var progressRevision=++_detailProgressRevision;
-        _detailDone=0;_detailTotal=pending.Count;
-        NotifyDetailProgress();
-        foreach(var entry in pending)_ = PrefetchDetailAsync(entry,revision,progressRevision);
-    }
-    private void ResetDetailProgress()
-    {
-        _detailProgressRevision++;
-        _detailDone=0;_detailTotal=0;
-        NotifyDetailProgress();
-    }
-    private void NotifyDetailProgress()
-    {
-        Changed(nameof(IsDetailLoading));Changed(nameof(DetailProgress));Changed(nameof(DetailProgressText));
-    }
-    /// <summary>预读文件、详情与默认版本的前置资源；用户改选其它版本时仍按需查询。</summary>
-    private async Task PrefetchDetailAsync(ResourceEntryViewModel entry,int revision,int progressRevision)
-    {
-        var id=entry.Project.Id;
-        try
-        {
-            await DetailSlots.WaitAsync();
-            try
-            {
-                if(!_active||revision!=_revision)return;
-                var project=_catalog.IsLoaded(id)?_catalog.Find(id):await _catalog.LoadAsync(id);
-                if(project is null)return;
-                if(!_active||revision!=_revision)return;
-                if(!ReferenceEquals(entry.Project,project))entry.UpdateProject(project);
-                if(entry.SelectedFile is {} file)await _catalog.EnsureDependenciesAsync(file);
-            }
-            finally{DetailSlots.Release();}
-        }
-        catch(Exception error)
-        {
-            System.Diagnostics.Trace.TraceWarning("资源详情预读失败：{0}",error.GetType().Name);
-        }
-        finally
-        {
-            _detailPrefetching.Remove(id);
-            if(progressRevision==_detailProgressRevision){_detailDone++;NotifyDetailProgress();}
-        }
     }
     /// <summary>全部来源下只合并同一项目，名称相同的独立模组继续单独显示。</summary>
     private void Present(IReadOnlyList<(ResourceProject Project, string? Icon)> items)
@@ -600,8 +531,9 @@ public sealed class ResourceEntryViewModel : ObservableObject
         _loadingDetails=true;Changed(nameof(DependencyStatus));
         try
         {
-            // 展开时才补详情与前置，列表阶段只显示搜索返回的摘要，避免一页几十次网络请求。
-            if(!HasFiles)UpdateProject(await LoadVersionsAsync());
+            // CurseForge 的搜索摘要可能已包含部分文件，仍需统一走详情缓存补齐。
+            if (!IsCrossPlatform || !HasFiles)
+                UpdateProject(await LoadVersionsAsync());
             await ResolveDependenciesAsync();
         }
         catch(Exception error){_dependencyError=FocusMinecraftLauncher.Infrastructure.Runtime.RuntimeSupport.Error(error);}

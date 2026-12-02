@@ -21,7 +21,7 @@ public sealed class InstanceExportViewModel : ObservableObject, IDisposable
     private readonly PreviewSession _session;
     private PreviewTask? _exportTask;
     private string _name,_version="1.0.0",_author="",_description="",_destinationPath="",_includes="",_excludes="",_notice="",_nameError="",_versionError="",_includesError="",_excludesError="",_state="",_format=MrpackFormat;
-    private bool _onlyModrinth,_busy,_advanced,_bundle,_completed,_loading=true;
+    private bool _onlyModrinth,_busy,_advanced,_bundle,_completed,_loading;
     private string[] _allFiles=[];
     private bool _reloadRequested, _disposed;
     private string _listedDirectory = "";
@@ -64,7 +64,7 @@ public sealed class InstanceExportViewModel : ObservableObject, IDisposable
     public UiCommand LoadConfiguration { get; }
     public UiCommand SaveConfiguration { get; }
     public UiCommand Guide { get; }
-    public InstanceExportViewModel(PreviewSession session,PreviewInstance instance,InstanceContentViewModel mods)
+    public InstanceExportViewModel(PreviewSession session,PreviewInstance instance)
     {
         _session=session;Instance=instance;_name=instance.Name;
         SelectAll=new(_=>{foreach(var node in Content)node.IsChecked=true;},_=>!IsBusy&&!_loading);
@@ -76,7 +76,6 @@ public sealed class InstanceExportViewModel : ObservableObject, IDisposable
         SaveConfiguration=new(async _=>await ConfigurationAsync(true),_=>!IsBusy&&!_loading);
         Guide=new(_=>System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://support.modrinth.com/en/articles/8802351-modrinth-modpack-format-mrpack"){UseShellExecute=true}));
         session.PropertyChanged+=TaskStateChanged;
-        _ = ReadFilesAsync();
     }
     public Task RefreshFilesAsync()
     {
@@ -94,51 +93,124 @@ public sealed class InstanceExportViewModel : ObservableObject, IDisposable
         _loading=true;CommandManager.InvalidateRequerySuggested();
         try
         {
-            Stage="扫描游戏文件";
-            Instance.Options=InstanceStore.Read(Instance);
-            var files=await Task.Run(()=>ModpackArchive.Files(gameDirectory, !isolated).Select(f=>Path.GetRelativePath(gameDirectory,f).Replace('\\','/')).Where(f=>!ModpackArchive.Private(f)&&f!=InstanceStore.FileName&&f!=Instance.Id+".json"&&f!=Instance.Id+".jar"&&!f.StartsWith("natives/")&&!f.StartsWith(".fmcore")).Order(StringComparer.OrdinalIgnoreCase).ToArray());
-            if (_disposed) return;
-            if (!gameDirectory.Equals(Instance.GameDirectory, StringComparison.OrdinalIgnoreCase)) { _reloadRequested = true; return; }
-            _allFiles = files; _listedDirectory = gameDirectory;
-            foreach(var old in Content.SelectMany(node=>node.Walk()))old.PropertyChanged-=NodeChanged;
-            Content.Clear();
-            Content.Add(new("manifest","游戏版本与加载器信息",true,"仅声明版本，不复制游戏本体。",false));
-            bool ShaderConfig(string path)=>path is "optionsshaders.txt" or "optionsof.txt" or "config/iris.properties" or "config/oculus.properties"
-                ||path.StartsWith("config/iris/",StringComparison.OrdinalIgnoreCase)||path.StartsWith("config/oculus/",StringComparison.OrdinalIgnoreCase);
-            var assigned=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            ExportSelectionNode Group(string key,string title)=>new(key,title){IsExpanded=expanded.GetValueOrDefault(key,false)};
-            void AddFiles(ExportSelectionNode parent,IEnumerable<string> paths,string prefix,bool selected)
+            Stage = "扫描游戏文件";
+            var initialOptions = Instance.Options;
+            var (options, files, content) = await Task.Run(() =>
             {
-                foreach(var path in paths)
-                {
-                    assigned.Add(path);var local=path.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)?path[prefix.Length..]:path;
-                    var parts=local.Split('/');var folder=parent;var relative=prefix.TrimEnd('/');
-                    for(var index=0;index<parts.Length-1;index++)
-                    {
-                        relative+=(relative.Length>0?"/":"")+parts[index];var key="folder:"+relative;
-                        var child=folder.Children.FirstOrDefault(node=>node.Key==key);
-                        if(child==null){child=Group(key,parts[index]);folder.Add(child);}folder=child;
-                    }
-                    folder.Add(new(path,parts[^1],previous.TryGetValue(path,out var wasSelected)?wasSelected==true:selected,path,
-                        sensitive:path.StartsWith("saves/",StringComparison.OrdinalIgnoreCase)||path.Equals("servers.dat",StringComparison.OrdinalIgnoreCase)));
-                }
+                var options = InstanceStore.Read(Instance);
+                var files = ModpackArchive.Files(gameDirectory, !isolated)
+                    .Select(file => Path.GetRelativePath(gameDirectory, file).Replace('\\', '/'))
+                    .Where(path => !ModpackArchive.Private(path) && path != InstanceStore.FileName &&
+                        path != Instance.Id + ".json" && path != Instance.Id + ".jar" &&
+                        !path.StartsWith("natives/") && !path.StartsWith(".fmcore"))
+                    .Order(StringComparer.OrdinalIgnoreCase).ToArray();
+                return (options, files, BuildContent(files, previous, expanded));
+            });
+            if (_disposed) return;
+            if (!gameDirectory.Equals(Instance.GameDirectory, StringComparison.OrdinalIgnoreCase))
+            {
+                _reloadRequested = true;
+                return;
             }
-            var game=Group("section:game","游戏设置");AddFiles(game,_allFiles.Where(path=>path.Equals("options.txt",StringComparison.OrdinalIgnoreCase)),"",true);if(game.Children.Count>0)Content.Add(game);
-            var mods=Group("section:mods","Mod");AddFiles(mods,_allFiles.Where(path=>path.StartsWith("mods/",StringComparison.OrdinalIgnoreCase)),"mods/",true);
-            var modConfig=Group("section:mod-config","Mod 配置");AddFiles(modConfig,_allFiles.Where(path=>path.StartsWith("config/",StringComparison.OrdinalIgnoreCase)&&!ShaderConfig(path)),"config/",true);
-            if(modConfig.Children.Count>0)mods.Add(modConfig);if(mods.Children.Count>0)Content.Add(mods);
-            var resources=Group("section:resourcepacks","资源包");AddFiles(resources,_allFiles.Where(path=>path.StartsWith("resourcepacks/",StringComparison.OrdinalIgnoreCase)),"resourcepacks/",true);if(resources.Children.Count>0)Content.Add(resources);
-            var shaders=Group("section:shaders","光影包");AddFiles(shaders,_allFiles.Where(path=>path.StartsWith("shaderpacks/",StringComparison.OrdinalIgnoreCase)),"shaderpacks/",false);
-            var shaderConfig=Group("section:shader-config","光影配置");AddFiles(shaderConfig,_allFiles.Where(ShaderConfig),"",false);
-            if(shaderConfig.Children.Count>0)shaders.Add(shaderConfig);if(shaders.Children.Count>0)Content.Add(shaders);
-            var saves=Group("section:saves","单人存档");AddFiles(saves,_allFiles.Where(path=>path.StartsWith("saves/",StringComparison.OrdinalIgnoreCase)),"saves/",false);if(saves.Children.Count>0)Content.Add(saves);
-            var other=Group("section:other","其他游戏文件");AddFiles(other,_allFiles.Where(path=>!assigned.Contains(path)),"",false);if(other.Children.Count>0)Content.Add(other);
-            foreach(var node in Content.SelectMany(n=>n.Walk()))node.PropertyChanged+=NodeChanged;
-            Stage="";UpdateConflicts();Refresh();
+
+            if (ReferenceEquals(Instance.Options, initialOptions)) Instance.Options = options;
+            _allFiles = files;
+            _listedDirectory = gameDirectory;
+            foreach (var old in Content.SelectMany(node => node.Walk())) old.PropertyChanged -= NodeChanged;
+            Content.Clear();
+            foreach (var group in content)
+            {
+                foreach (var node in group.Walk()) node.PropertyChanged += NodeChanged;
+                Content.Add(group);
+            }
+            Stage = "";
+            UpdateConflicts();
+            Refresh();
         }
         catch(Exception error){Stage=RuntimeSupport.Error(error);}
         finally{_loading=false;CommandManager.InvalidateRequerySuggested();if(_reloadRequested&&!_disposed){_reloadRequested=false;_ = ReadFilesAsync();}}
     }
+
+    private static List<ExportSelectionNode> BuildContent(string[] files,
+        IReadOnlyDictionary<string, bool?> previous, IReadOnlyDictionary<string, bool> expanded)
+    {
+        var content = new List<ExportSelectionNode>
+        {
+            new("manifest", "游戏版本与加载器信息", true, "仅声明版本，不复制游戏本体。", false)
+        };
+        var assigned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var folders = new Dictionary<(ExportSelectionNode Parent, string Key), ExportSelectionNode>();
+        ExportSelectionNode Group(string key, string title) => new(key, title) { IsExpanded = expanded.GetValueOrDefault(key, false) };
+
+        static bool ShaderConfig(string path) => path is "optionsshaders.txt" or "optionsof.txt" or "config/iris.properties" or "config/oculus.properties"
+            || path.StartsWith("config/iris/", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith("config/oculus/", StringComparison.OrdinalIgnoreCase);
+
+        void AddFiles(ExportSelectionNode parent, IEnumerable<string> paths, string prefix, bool selected)
+        {
+            foreach (var path in paths)
+            {
+                assigned.Add(path);
+                var local = path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? path[prefix.Length..] : path;
+                var parts = local.Split('/');
+                var folder = parent;
+                var relative = prefix.TrimEnd('/');
+                for (var index = 0; index < parts.Length - 1; index++)
+                {
+                    relative += (relative.Length > 0 ? "/" : "") + parts[index];
+                    var key = "folder:" + relative;
+                    if (!folders.TryGetValue((folder, key), out var child))
+                    {
+                        child = Group(key, parts[index]);
+                        folder.AppendChild(child);
+                        folders.Add((folder, key), child);
+                    }
+                    folder = child;
+                }
+                folder.AppendChild(new(path, parts[^1], previous.TryGetValue(path, out var wasSelected) ? wasSelected == true : selected, path,
+                    sensitive: path.StartsWith("saves/", StringComparison.OrdinalIgnoreCase) || path.Equals("servers.dat", StringComparison.OrdinalIgnoreCase)));
+            }
+        }
+
+        void AddGroup(ExportSelectionNode group)
+        {
+            if (group.Children.Count == 0) return;
+            group.InitializeSelection();
+            content.Add(group);
+        }
+
+        var game = Group("section:game", "游戏设置");
+        AddFiles(game, files.Where(path => path.Equals("options.txt", StringComparison.OrdinalIgnoreCase)), "", true);
+        AddGroup(game);
+
+        var mods = Group("section:mods", "Mod");
+        AddFiles(mods, files.Where(path => path.StartsWith("mods/", StringComparison.OrdinalIgnoreCase)), "mods/", true);
+        var modConfig = Group("section:mod-config", "Mod 配置");
+        AddFiles(modConfig, files.Where(path => path.StartsWith("config/", StringComparison.OrdinalIgnoreCase) && !ShaderConfig(path)), "config/", true);
+        if (modConfig.Children.Count > 0) mods.AppendChild(modConfig);
+        AddGroup(mods);
+
+        var resources = Group("section:resourcepacks", "资源包");
+        AddFiles(resources, files.Where(path => path.StartsWith("resourcepacks/", StringComparison.OrdinalIgnoreCase)), "resourcepacks/", true);
+        AddGroup(resources);
+
+        var shaders = Group("section:shaderpacks", "光影包");
+        AddFiles(shaders, files.Where(path => path.StartsWith("shaderpacks/", StringComparison.OrdinalIgnoreCase)), "shaderpacks/", false);
+        var shaderConfig = Group("section:shader-config", "光影配置");
+        AddFiles(shaderConfig, files.Where(ShaderConfig), "", false);
+        if (shaderConfig.Children.Count > 0) shaders.AppendChild(shaderConfig);
+        AddGroup(shaders);
+
+        var saves = Group("section:saves", "单人存档");
+        AddFiles(saves, files.Where(path => path.StartsWith("saves/", StringComparison.OrdinalIgnoreCase)), "saves/", false);
+        AddGroup(saves);
+
+        var other = Group("section:other", "其他游戏文件");
+        AddFiles(other, files.Where(path => !assigned.Contains(path)), "", false);
+        AddGroup(other);
+        return content;
+    }
+
     private IEnumerable<string> SelectedFiles()=>Content.SelectMany(n=>n.Walk()).Where(n=>n.Children.Count==0&&n.CanToggle&&n.IsChecked==true).Select(n=>n.Key);
     private static bool InvalidRule(string text)=>text.Split(['\r','\n'],StringSplitOptions.RemoveEmptyEntries).Any(line=>Path.IsPathRooted(line.Trim())||line.Replace('\\','/').Split('/').Contains("..")||line.Contains(':'));
     private static bool Match(string path,string pattern)

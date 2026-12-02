@@ -19,10 +19,16 @@ public sealed class InstanceContentViewModel : ObservableObject, IDisposable
     private readonly PreviewSession _session;
     private readonly InstanceContentKind _kind;
     private string _query="",_error="",_notice="",_updateSummary="";
-    private bool _confirm,_busy,_editing,_reloadRequested,_disposed;
+    private bool _confirm,_busy,_editing,_reloadRequested,_forceReloadRequested,_disposed,_hasOpened;
+    private Dictionary<string, CachedRow> _cachedRows = new(StringComparer.Ordinal);
+    private ContentContext? _loadedContext;
+    private readonly record struct ContentContext(string GameDirectory, string Version, string Loader);
+    private readonly record struct FileStamp(long Length, DateTime LastWriteUtc, DateTime CreationUtc);
+    private readonly record struct RowInput(FileStamp Stamp, string DisplayStyle, ResourceOrigin? Origin, string? OptiFineEdition);
+    private sealed record CachedRow(RowInput Input, PreviewModRow Row);
     private CancellationTokenSource? _detailsLookup;
     private CancellationTokenSource? _iconLookup;
-    private bool _openingDetails,_checking,_autoChecked;
+    private bool _openingDetails,_checking,_hasCheckedUpdates,_hasAvailableUpdates;
     private bool CanEdit=>!_busy&&!_editing&&!_session.IsApplyingIsolation&&!_session.Tasks.Any(t=>t.IsActive&&t.Root==Instance.Root&&(!Instance.UsesGameIsolation||t.InstanceId==Instance.Id));
     public PreviewInstance Instance { get; }
     /// <summary>当前页面管理的内容类型；决定目录、扩展名与可用的操作。</summary>
@@ -38,6 +44,9 @@ public sealed class InstanceContentViewModel : ObservableObject, IDisposable
     public bool CanDownload=>SupportsToggle;
     private string FolderName=>_kind switch{InstanceContentKind.ResourcePack=>"resourcepacks",InstanceContentKind.Shader=>"shaderpacks",_=>"mods"};
     private string FileExtension=>SupportsToggle?".jar":".zip";
+    private int ManualUpdateCheckThreshold => _kind == InstanceContentKind.Mod ? 50 : 10;
+    private bool RequiresManualUpdateCheck =>
+        Items.Count(item => item.Enabled && item.CanCheckUpdate) >= ManualUpdateCheckThreshold;
     public bool IsLoading=>_busy;
     public bool ShowList=>!IsLoading&&!FilteredItems.IsEmpty;
     public bool HasSelection=>SelectedCount>0;
@@ -65,10 +74,27 @@ public sealed class InstanceContentViewModel : ObservableObject, IDisposable
     public UiCommand Reload {get;}
     public UiCommand CheckUpdates {get;}
     public UiCommand UpdateSelected {get;}
-    public bool IsCheckingUpdates {get=>_checking;private set{if(!Set(ref _checking,value))return;Changed(nameof(IsIdle));CommandManager.InvalidateRequerySuggested();}}
+    public bool IsCheckingUpdates
+    {
+        get => _checking;
+        private set
+        {
+            if (!Set(ref _checking, value)) return;
+            Changed(nameof(IsIdle));
+            Changed(nameof(UpdateSummary));
+            CommandManager.InvalidateRequerySuggested();
+        }
+    }
     public bool IsIdle=>!_busy&&!_checking;
-    /// <summary>上次检查更新的结论，空串表示还没检查过。</summary>
-    public string UpdateSummary {get=>_updateSummary;private set=>Set(ref _updateSummary,value);}
+    /// <summary>沿用检查结果区域，在大列表尚未检查时显示手动检查提示。</summary>
+    public string UpdateSummary
+    {
+        get => _updateSummary.Length == 0 && !IsLoading && !IsCheckingUpdates && _error.Length == 0 && RequiresManualUpdateCheck
+            ? $"{Label}较多，点击「检查更新」后开始，可能需要较长时间。"
+            : _updateSummary;
+        private set => Set(ref _updateSummary, value);
+    }
+    public bool HasAvailableUpdates { get => _hasAvailableUpdates; private set => Set(ref _hasAvailableUpdates, value); }
     public InstanceContentViewModel(PreviewSession session,PreviewInstance instance,InstanceContentKind kind)
     {
         _session=session;Instance=instance;_kind=kind;FilteredItems=new ListCollectionView(Items);
@@ -88,11 +114,10 @@ public sealed class InstanceContentViewModel : ObservableObject, IDisposable
             session.PendingResourceFilter=new(instance.Version,LoaderKey(instance.Loader));
             session.DownloadTab=2;session.Navigate(Navigation.MainPage.Downloads);
         },_=>CanDownload&&SupportsMods);
-        Reload=new(async _=>await LoadAsync(),_=>!_busy);
+        Reload=new(async _=>await LoadAsync(forceReload: true),_=>!_busy);
         CheckUpdates=new(async _=>await CheckUpdatesAsync(),_=>SupportsKind&&IsIdle&&Items.Any(item=>item.CanCheckUpdate));
         UpdateSelected=new(async _=>await UpdateAsync(),_=>SupportsKind&&IsIdle&&Items.Any(item=>item.IsSelected&&item.Update?.HasUpdate==true));
         session.InstanceContentChanged += ContentChanged;
-        _ = LoadAsync();
     }
     /// <summary>按已记录来源或文件内容查找项目，在现有下载页打开详情并携带当前游戏版本与加载器。</summary>
     private async Task OpenDetailsAsync(PreviewModRow row)
@@ -116,84 +141,238 @@ public sealed class InstanceContentViewModel : ObservableObject, IDisposable
     }
     /// <summary>离开本页时取消来源查询，防止请求完成后抢回导航。</summary>
     public void CancelOpenDetails(){_detailsLookup?.Cancel();if(IsOpeningDetails)Notice="";}
-    public async Task LoadAsync()
+    public async Task LoadAsync(bool forceReload = false)
     {
-        if(!SupportsKind||_disposed)return;
-        if(_busy){_reloadRequested=true;return;}
+        if (!SupportsKind || _disposed) return;
+        _hasOpened = true;
+        if (_busy)
+        {
+            _reloadRequested = true;
+            _forceReloadRequested |= forceReload;
+            return;
+        }
+
         CancelOpenDetails();
-        _iconLookup?.Cancel();
-        _busy=true;_error="";Refresh();
-        var selected = Items.Where(item => item.IsSelected).Select(item => item.FileName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        _busy = true;
+        _error = "";
+        Refresh();
         try
         {
-            var options=InstanceStore.Read(Instance);
-            var displayStyle=Infrastructure.Configuration.LauncherConfiguration.Text(((App)System.Windows.Application.Current).Configuration.ReadLauncher()["downloads"]?["modManagementStyle"]);
-            var origins=options.ResourcesFor(Instance);
-            var gameDirectory=Instance.GameDirectory;
-            var kind=_kind;
-            var folder=FolderName;
-            var extension=FileExtension;
-            var rows=await Task.Run(()=>
+            var configuration = ((App)System.Windows.Application.Current).Configuration;
+            var initialOptions = Instance.Options;
+            var context = GetContentContext();
+            var cachedRows = _cachedRows;
+            var kind = _kind;
+            var folder = FolderName;
+            var extension = FileExtension;
+            var (options, rows) = await Task.Run(() =>
             {
-                var directory=Path.Combine(gameDirectory,folder);if(!Directory.Exists(directory))return Array.Empty<PreviewModRow>();
-                var matches=kind==InstanceContentKind.Mod
-                    ?new Func<string,bool>(f=>f.EndsWith(extension,StringComparison.OrdinalIgnoreCase)||f.EndsWith(extension+".disabled",StringComparison.OrdinalIgnoreCase))
-                    :f=>f.EndsWith(extension,StringComparison.OrdinalIgnoreCase);
-                return Directory.EnumerateFiles(directory).Where(f=>!File.GetAttributes(f).HasFlag(FileAttributes.ReparsePoint)&&matches(f)).Select(f=>ReadRow(f,options,displayStyle,origins,kind)).ToArray();
+                var options = InstanceStore.Read(Instance);
+                var directory = Path.Combine(context.GameDirectory, folder);
+                var rows = new Dictionary<string, CachedRow>(StringComparer.Ordinal);
+                if (!Directory.Exists(directory)) return (options, rows);
+
+                var displayStyle = kind == InstanceContentKind.Mod
+                    ? Infrastructure.Configuration.LauncherConfiguration.Text(configuration.ReadLauncher()["downloads"]?["modManagementStyle"])
+                    : "";
+                var origins = options.ResourcesFor(Instance);
+                foreach (var file in new DirectoryInfo(directory).EnumerateFiles())
+                {
+                    var enabled = !file.Name.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase);
+                    var archiveName = enabled ? file.Name : file.Name[..^9];
+                    if ((!enabled && kind != InstanceContentKind.Mod)
+                        || !archiveName.EndsWith(extension, StringComparison.OrdinalIgnoreCase)
+                        || file.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                        continue;
+
+                    var stamp = new FileStamp(file.Length, file.LastWriteTimeUtc, file.CreationTimeUtc);
+                    ResourceOrigin? origin = null;
+                    if (kind == InstanceContentKind.Mod)
+                    {
+                        origin = origins.GetValueOrDefault("mods/" + file.Name);
+                        if (!enabled && origin is null) origin = origins.GetValueOrDefault("mods/" + archiveName);
+                    }
+                    var optiFine = options.OptiFineMod is { } component && component.FileName == archiveName
+                        ? component.Edition
+                        : null;
+                    var input = new RowInput(stamp, displayStyle, origin, optiFine);
+                    var row = !forceReload && cachedRows.TryGetValue(file.FullName, out var cached)
+                        && cached.Input == input && cached.Row.ReadError.Length == 0
+                        ? cached
+                        : new CachedRow(input, ReadRow(file.FullName, enabled, input, kind));
+                    rows.Add(file.FullName, row);
+                }
+                return (options, rows);
             });
-            foreach(var item in Items)item.PropertyChanged-=RowChanged;Items.Clear();
-            foreach(var row in rows){row.IsSelected=selected.Contains(row.FileName);Items.Add(row);row.PropertyChanged+=RowChanged;}
-            Instance.Options=options;Instance.RefreshOptiFineState();_session.Signal();
-            FilteredItems.Refresh();
-            _ = LoadIconsAsync();
+            if (_disposed) return;
+            if (context != GetContentContext())
+            {
+                _reloadRequested = true;
+                _forceReloadRequested |= forceReload;
+                return;
+            }
+
+            var keepUpdates = !forceReload && _loadedContext == context;
+            var changed = ApplyRows(rows, keepUpdates);
+            _cachedRows = rows;
+            if (!keepUpdates && _loadedContext is not null)
+            {
+                foreach (var row in Items)
+                {
+                    row.Update = null;
+                    row.UpdateText = "";
+                }
+            }
+            _loadedContext = context;
+
+            if ((changed || !keepUpdates) && !_checking && (!_editing || HasAvailableUpdates))
+            {
+                var available = Items.Count(row => row.Update?.HasUpdate == true);
+                HasAvailableUpdates = available > 0;
+                UpdateSummary = available > 0 ? AvailableUpdateSummary(available) : "";
+            }
+            if (ReferenceEquals(Instance.Options, initialOptions)) Instance.Options = options;
+            Instance.RefreshOptiFineState();
+            _session.Signal();
+            if (changed)
+            {
+                _iconLookup?.Cancel();
+                _ = LoadIconsAsync();
+            }
         }
-        catch(Exception error){_error=RuntimeSupport.Error(error);}
+        catch (Exception error) { _error = RuntimeSupport.Error(error); }
         finally
         {
-            _busy=false;Refresh();CommandManager.InvalidateRequerySuggested();
-            if(_reloadRequested&&!_disposed){_reloadRequested=false;_ = LoadAsync();}
-            // 进入页面时自动查一次更新，省掉用户点按钮。
-            else if(SupportsKind&&!_autoChecked&&!_disposed&&Items.Any(item=>item.CanCheckUpdate)){_autoChecked=true;_ = CheckUpdatesAsync();}
+            _busy = false;
+            Refresh();
+            CommandManager.InvalidateRequerySuggested();
+            if (_reloadRequested && !_disposed)
+            {
+                var force = _forceReloadRequested;
+                _reloadRequested = _forceReloadRequested = false;
+                _ = LoadAsync(force);
+            }
+            else if (SupportsKind && !_hasCheckedUpdates && !_disposed && _error.Length == 0 &&
+                !RequiresManualUpdateCheck && Items.Any(item => item.CanCheckUpdate))
+                _ = CheckUpdatesAsync();
         }
     }
-    private static PreviewModRow ReadRow(string path,InstanceOptions options,string displayStyle,IReadOnlyDictionary<string,ResourceOrigin> origins,InstanceContentKind kind)
+
+    private ContentContext GetContentContext() => new(Instance.GameDirectory, Instance.Version, Instance.Loader);
+
+    private bool ApplyRows(Dictionary<string, CachedRow> rows, bool keepUpdates)
     {
-        var file=Path.GetFileName(path);var enabled=!file.EndsWith(".disabled",StringComparison.OrdinalIgnoreCase);
-        if(kind!=InstanceContentKind.Mod)
+        var selected = Items.Where(item => item.IsSelected).Select(item => item.FileName)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var changed = false;
+        for (var index = Items.Count - 1; index >= 0; index--)
+        {
+            var item = Items[index];
+            if (rows.ContainsKey(item.FullPath)) continue;
+            item.PropertyChanged -= RowChanged;
+            Items.RemoveAt(index);
+            changed = true;
+        }
+
+        var position = 0;
+        foreach (var cached in rows.Values)
+        {
+            var row = cached.Row;
+            if (_cachedRows.TryGetValue(row.FullPath, out var previous))
+            {
+                var old = previous.Row;
+                if (!ReferenceEquals(Items[position], old))
+                {
+                    Items.Move(Items.IndexOf(old), position);
+                    changed = true;
+                }
+                if (!ReferenceEquals(old, row))
+                {
+                    old.PropertyChanged -= RowChanged;
+                    row.IsSelected = old.IsSelected;
+                    if (keepUpdates && previous.Input.Stamp == cached.Input.Stamp)
+                    {
+                        row.Update = old.Update;
+                        row.UpdateText = old.UpdateText;
+                    }
+                    Items[position] = row;
+                    row.PropertyChanged += RowChanged;
+                    changed = true;
+                }
+            }
+            else
+            {
+                row.IsSelected = selected.Contains(row.FileName);
+                Items.Insert(position, row);
+                row.PropertyChanged += RowChanged;
+                changed = true;
+            }
+            position++;
+        }
+        return changed;
+    }
+
+    private static PreviewModRow ReadRow(string path, bool enabled, RowInput input, InstanceContentKind kind)
+    {
+        var file = Path.GetFileName(path);
+        if (kind != InstanceContentKind.Mod)
         {
             // 资源包与光影包没有统一元数据，展示压缩包名和包内的 pack.png。
-            return new(Path.GetFileNameWithoutExtension(file),file,"","","")
-            {FullPath=path,Enabled=enabled,Version="",Loader="",CanOpenDetails=false,Icon=ReadPackIcon(path)};
+            return new(Path.GetFileNameWithoutExtension(file), file, "", "", "")
+            { FullPath = path, Enabled = enabled, Version = "", Loader = "", CanOpenDetails = false, Icon = ReadPackIcon(path) };
         }
-        var metadata=LocalModMetadata.Read(path);
-        var name=metadata.Name;var version=metadata.Version;var loader=metadata.Loader;
-        if(options.OptiFineMod is {} opti && (file==opti.FileName||file==opti.FileName+".disabled"))
-        {name="OptiFine";version=opti.Edition;loader="Forge";}
-        var resource=origins.GetValueOrDefault("mods/"+file)??(!enabled?origins.GetValueOrDefault("mods/"+file[..^9]):null);
-        var origin=resource?.Name;
-        var display=displayStyle=="仅显示文件名"?file:displayStyle=="标题显示原名，详情显示文件名"?name:origin??name;
-        return new(display,file,metadata.Description,"",resource==null?"来源未记录":resource.ProjectId.StartsWith("cf-",StringComparison.Ordinal)?"CurseForge":"Modrinth")
-            {FullPath=path,Enabled=enabled,Version=version,Loader=loader,Icon=metadata.Icon,ReadError=metadata.Error,ProjectId=resource?.ProjectId??""};
+        var metadata = LocalModMetadata.Read(path);
+        var name = input.OptiFineEdition is null ? metadata.Name : "OptiFine";
+        var resource = input.Origin;
+        var display = input.DisplayStyle switch
+        {
+            "仅显示文件名" => file,
+            "标题显示原名，详情显示文件名" => name,
+            _ => resource?.Name ?? name
+        };
+        var source = resource == null ? "来源未记录"
+            : resource.ProjectId.StartsWith("cf-", StringComparison.Ordinal) ? "CurseForge" : "Modrinth";
+        return new(display, file, metadata.Description, "", source)
+        {
+            FullPath = path,
+            Enabled = enabled,
+            Version = input.OptiFineEdition ?? metadata.Version,
+            Loader = input.OptiFineEdition is null ? metadata.Loader : "Forge",
+            Icon = metadata.Icon,
+            ReadError = metadata.Error,
+            ProjectId = resource?.ProjectId ?? ""
+        };
     }
-    /// <summary>读取资源包或光影包压缩包内的 pack.png；没有图标时返回空，界面显示占位图形。</summary>
+    /// <summary>读取压缩包内的 pack.png。封面不可用时保留资源包条目，沿用占位图。</summary>
     private static ImageSource? ReadPackIcon(string path)
     {
+        const int maximumIconBytes = 8 * 1024 * 1024;
         try
         {
-            using var archive=ZipFile.OpenRead(path);
-            var entry=archive.Entries.FirstOrDefault(entry=>entry.FullName.Equals("pack.png",StringComparison.OrdinalIgnoreCase));
-            if(entry is null||entry.Length==0)return null;
-            using var stream=entry.Open();
-            var image=new BitmapImage();
+            using var archive = ZipFile.OpenRead(path);
+            var entry = archive.Entries.FirstOrDefault(entry => entry.FullName.Equals("pack.png", StringComparison.OrdinalIgnoreCase));
+            if (entry is not { Length: > 0 and <= maximumIconBytes }) return null;
+
+            // ZIP 解压流通常不可寻址。先读入可寻址的缓冲区，确保 WPF 在返回前完成解码。
+            var bytes = new byte[(int)entry.Length];
+            using (var source = entry.Open()) source.ReadExactly(bytes);
+            using var buffer = new MemoryStream(bytes, writable: false);
+
+            var image = new BitmapImage();
             image.BeginInit();
-            image.CacheOption=BitmapCacheOption.OnLoad;
-            image.DecodePixelWidth=64;
-            image.StreamSource=stream;
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.DecodePixelWidth = 64;
+            image.StreamSource = buffer;
             image.EndInit();
+            if (!image.CanFreeze) return null;
             image.Freeze();
             return image;
         }
-        catch(Exception error) when(error is IOException or InvalidDataException or NotSupportedException or UnauthorizedAccessException){return null;}
+        catch (Exception error) when (error is IOException or InvalidDataException or NotSupportedException
+            or UnauthorizedAccessException or FormatException or InvalidOperationException)
+        {
+            return null;
+        }
     }
     private async Task ChangeAsync(bool enabled)
     {
@@ -285,7 +464,8 @@ public sealed class InstanceContentViewModel : ObservableObject, IDisposable
                 if (_disposed || !Items.Contains(item) || item.Icon is not null) continue;
                 if (!addresses.TryGetValue(item.FileName, out var address)) continue;
                 var image = await RemoteArtwork.LoadAsync(address, 64, lookup.Token);
-                if (image is null) continue;
+                lookup.Token.ThrowIfCancellationRequested();
+                if (image is null || _disposed || !Items.Contains(item)) continue;
                 PackIconCache.Set(item.FullPath, image);
                 item.Icon = image;
             }
@@ -303,38 +483,66 @@ public sealed class InstanceContentViewModel : ObservableObject, IDisposable
     private static string LoaderKey(string loader)=>loader switch{"Fabric"=>"fabric","Forge"=>"forge","NeoForge"=>"neoforge","Quilt"=>"quilt",_=>""};
     private void ContentChanged(string root,string id)
     {
-        if(string.Equals(InstanceStore.Key(root,id),InstanceStore.Key(Instance.Root,Instance.Id),StringComparison.OrdinalIgnoreCase))_ = LoadAsync();
+        if (_hasOpened && string.Equals(InstanceStore.Key(root,id),InstanceStore.Key(Instance.Root,Instance.Id),StringComparison.OrdinalIgnoreCase))
+            _ = LoadAsync();
     }
     /// <summary>把本地文件映射到 Modrinth 项目，再查同一项目在当前游戏版本下有没有更新。</summary>
     private async Task CheckUpdatesAsync()
     {
-        if(_checking||!SupportsKind)return;
-        IsCheckingUpdates=true;Notice="";UpdateSummary="";
+        if (_checking || _disposed || !SupportsKind) return;
+        var context = GetContentContext();
+        var checkedRows = _cachedRows;
+        var mayTakeLong = RequiresManualUpdateCheck;
+        const string durationHint = "检查可能耗时较长。";
+        _hasCheckedUpdates = true;
+        HasAvailableUpdates = false;
+        IsCheckingUpdates = true;
+        Notice = "";
+        UpdateSummary = mayTakeLong ? "正在检查更新，可能需要较长时间…" : "";
         foreach(var row in Items){row.Update=null;row.UpdateText="";}
         try
         {
-            var progress=new Progress<string>(text=>UpdateSummary=text);
+            var progress = new Progress<string>(text =>
+            {
+                if (IsCheckingUpdates)
+                    UpdateSummary = mayTakeLong ? text.TrimEnd('。') + "。" + durationHint : text;
+            });
             var updates=await ModUpdateService.CheckAsync(Instance,FolderName,FileExtension,Label,progress,CancellationToken.None);
+            if (_disposed) return;
+            if (context != GetContentContext())
+            {
+                UpdateSummary = "";
+                return;
+            }
             var map=updates.GroupBy(update=>update.FileName,StringComparer.OrdinalIgnoreCase).ToDictionary(group=>group.Key,group=>group.First(),StringComparer.OrdinalIgnoreCase);
             var available=0;
+            var matched=0;
             foreach(var row in Items)
             {
-                if(!map.TryGetValue(row.FileName,out var update)){row.Update=null;row.UpdateText="";continue;}
+                if (!checkedRows.TryGetValue(row.FullPath, out var checkedRow)
+                    || !_cachedRows.TryGetValue(row.FullPath, out var currentRow)
+                    || currentRow.Input.Stamp != checkedRow.Input.Stamp
+                    || !map.TryGetValue(row.FileName, out var update))
+                    continue;
+                matched++;
                 row.Update=update;
                 if(!update.HasUpdate)
                 {row.UpdateText=update.HasPublicationDates||update.LatestVersionId==update.InstalledVersionId?"未发现较新兼容版本":"缺少发布时间，暂时无法确认更新。";continue;}
                 row.UpdateText=$"可更新 {row.Version} → {update.LatestVersion}";available++;
             }
-            UpdateSummary=updates.Count==0
+            UpdateSummary=matched==0
                 ?"未匹配到可查询的在线资源记录。"
                 :available==0
                     ?"未发现已确认的兼容更新。"
-                    :$"{available} 个{Label}有更新：勾选后点「更新所选」直接替换。";
+                    :AvailableUpdateSummary(available);
+            HasAvailableUpdates = available > 0;
         }
         catch(OperationCanceledException){UpdateSummary="已取消检查更新。";}
         catch(Exception error){UpdateSummary="检查更新未完成："+ResourceError(error);_session.Log("检查资源更新失败 ["+CommunitySource.Current.Name+"; UA="+CommunitySource.UserAgent+"]："+RuntimeSupport.SafeText(error.ToString()));}
         finally{IsCheckingUpdates=false;CommandManager.InvalidateRequerySuggested();}
     }
+    private string AvailableUpdateSummary(int count) => $"{count} 个{Label}有更新：勾选后点「更新所选」直接替换。";
+
     private static string ResourceError(Exception error)=>error.GetBaseException() is System.Net.Http.HttpRequestException{StatusCode:System.Net.HttpStatusCode.Forbidden}
         ?"资源服务拒绝了请求，请稍后重试。":RuntimeSupport.Error(error);
     /// <summary>下载并替换所选文件的旧版本，完成后重新读取列表。</summary>
@@ -342,6 +550,7 @@ public sealed class InstanceContentViewModel : ObservableObject, IDisposable
     {
         var updates=Items.Where(item=>item.IsSelected&&item.Update?.HasUpdate==true).Select(item=>item.Update!).ToArray();
         if(updates.Length==0)return;
+        HasAvailableUpdates = false;
         _editing=true;Instance.IsEditingContent=true;CommandManager.InvalidateRequerySuggested();
         try
         {
