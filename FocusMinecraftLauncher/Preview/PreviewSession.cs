@@ -22,7 +22,7 @@ public sealed partial class PreviewSession : ObservableObject, IDisposable
     public ObservableCollection<PreviewInstance> Instances { get; } = [];
     public ObservableCollection<PreviewVersion> Versions { get; } = [];
     public ObservableCollection<PreviewTask> Tasks { get; } = [];
-    public ObservableCollection<string> Logs { get; } = [];
+    public ObservableCollection<string> Logs => _logs;
     public PreviewSettings SavedSettings { get; private set; } = new();
     public event Action<MainPage>? NavigateRequested;
     public PreviewAccount? CurrentAccount
@@ -136,31 +136,90 @@ public sealed partial class PreviewSession : ObservableObject, IDisposable
     }
     public void Navigate(MainPage page) => NavigateRequested?.Invoke(page);
     public void OpenVersions() { DownloadTab = 0; Navigate(MainPage.Downloads); }
-    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _logBuffer = new();
-    private int _logScheduled;
+    private const int LogLimit = 1000;
+    private readonly LogCollection _logs = new();
+    private readonly object _logGate = new();
+    private readonly Queue<string> _logBuffer = new();
+    private bool _logScheduled;
+
     public void Log(string text)
     {
-        _logBuffer.Enqueue(DateTime.Now.ToString("HH:mm:ss")+"  "+text);
-        if(Interlocked.Exchange(ref _logScheduled,1)==0)_ = FlushLogBufferAsync();
+        if (_lifetime.IsCancellationRequested) return;
+        var line = DateTime.Now.ToString("HH:mm:ss") + "  " + text;
+        lock (_logGate)
+        {
+            if (_logBuffer.Count == LogLimit) _logBuffer.Dequeue();
+            _logBuffer.Enqueue(line);
+            if (_logScheduled) return;
+            _logScheduled = true;
+        }
+        _ = FlushLogBufferAsync();
     }
+
     private async Task FlushLogBufferAsync()
     {
-        try{await Task.Delay(100,_lifetime.Token);}
-        catch(OperationCanceledException){return;}
-        PostUi(()=>
+        var token = _lifetime.Token;
+        var dispatcher = System.Windows.Application.Current.Dispatcher;
+        try
         {
-            var batch=new Queue<string>();
-            while(_logBuffer.TryDequeue(out var text)){batch.Enqueue(text);if(batch.Count>1000)batch.Dequeue();}
-            var tokens=Accounts.Select(a=>a.RuntimeAccount?.AccessToken).Where(t=>!string.IsNullOrEmpty(t)&&t!="0").ToArray();
-            foreach(var line in batch)
+            while (true)
             {
-                var safe=line;foreach(var token in tokens)safe=safe.Replace(token!,"[已隐藏令牌]",StringComparison.Ordinal);
-                Logs.Insert(0,Infrastructure.Runtime.RuntimeSupport.SafeText(safe));
+                await Task.Delay(100, token).ConfigureAwait(false);
+                string[] batch;
+                lock (_logGate)
+                {
+                    batch = _logBuffer.ToArray();
+                    _logBuffer.Clear();
+                }
+
+                var secrets = await dispatcher.InvokeAsync(
+                    () => Accounts.Select(account => account.RuntimeAccount?.AccessToken)
+                        .Where(secret => !string.IsNullOrEmpty(secret) && secret != "0").ToArray(),
+                    DispatcherPriority.Background, token).Task.ConfigureAwait(false);
+                for (var index = 0; index < batch.Length; index++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var line = batch[index];
+                    foreach (var secret in secrets)
+                        line = line.Replace(secret!, "[已隐藏令牌]", StringComparison.Ordinal);
+                    batch[index] = Infrastructure.Runtime.RuntimeSupport.SafeText(line);
+                }
+                await dispatcher.InvokeAsync(() => _logs.AddBatch(batch), DispatcherPriority.Background, token)
+                    .Task.ConfigureAwait(false);
+
+                lock (_logGate)
+                {
+                    if (_logBuffer.Count > 0) continue;
+                    _logScheduled = false;
+                    return;
+                }
             }
-            while(Logs.Count>1000)Logs.RemoveAt(Logs.Count-1);
-            Interlocked.Exchange(ref _logScheduled,0);
-            if(!_logBuffer.IsEmpty&&Interlocked.Exchange(ref _logScheduled,1)==0)_ = FlushLogBufferAsync();
-        });
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private sealed class LogCollection : ObservableCollection<string>
+    {
+        public void AddBatch(string[] chronological)
+        {
+            if (chronological.Length == 1)
+            {
+                Insert(0, chronological[0]);
+                if (Count > LogLimit) RemoveAt(Count - 1);
+                return;
+            }
+
+            CheckReentrancy();
+            var previous = Items.Take(LogLimit - chronological.Length).ToArray();
+            Items.Clear();
+            for (var index = chronological.Length - 1; index >= 0; index--)
+                Items.Add(chronological[index]);
+            foreach (var line in previous) Items.Add(line);
+            OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(Count)));
+            OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs("Item[]"));
+            OnCollectionChanged(new System.Collections.Specialized.NotifyCollectionChangedEventArgs(
+                System.Collections.Specialized.NotifyCollectionChangedAction.Reset));
+        }
     }
     public void Signal() { Refresh(); CommandManager.InvalidateRequerySuggested(); }
     public void Dispose() { _instanceWatcher?.Dispose(); DisposePersistence(); foreach (var operation in _operations.Where(pair=>!pair.Key.IsRunningGame)) operation.Value.Cancel(); }

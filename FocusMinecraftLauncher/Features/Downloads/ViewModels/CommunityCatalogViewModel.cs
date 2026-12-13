@@ -325,26 +325,23 @@ public sealed class CommunityCatalogViewModel : ObservableObject
             string.Join(',',categories.Order(StringComparer.Ordinal)),categoryId?.ToString()??"",offset,limit);
         if(_queryCache.TryGetValue(key,out var cached)&&!cached.Load.IsFaulted&&!cached.Load.IsCanceled
             &&(!cached.Load.IsCompleted||DateTime.UtcNow-cached.At<CacheLifetime))return cached.Load;
-        // 手动刷新时跳过磁盘，直接问网络；其它情况先看六小时内的落盘结果。
-        if(!fresh&&ReadDisk(key) is {} disk)
-        {
-            var restored=Task.FromResult(disk);
-            _queryCache[key]=(DateTime.UtcNow,restored);
-            return restored;
-        }
         // 仅淘汰已完成项，避免刷新缓存时丢掉正在被页面和预热共同等待的请求。
         if(_queryCache.Count>=CacheLimit)
             foreach(var old in _queryCache.Where(pair=>pair.Value.Load.IsCompleted).OrderBy(pair=>pair.Value.At)
                 .Take(_queryCache.Count-CacheLimit+1).Select(pair=>pair.Key).ToArray())_queryCache.Remove(old);
-        var load=LoadSourcePageAsync(catalog,section,source,keyword,version,loader,categories,categoryId,offset,limit,background);
-        _queryCache[key]=(DateTime.UtcNow,load);
-        // 成功后写盘；失败不写，避免把一次超时当成六小时的结论。
-        load.ContinueWith(task =>
-        {
-            if(task.Status!=TaskStatus.RanToCompletion)return;
-            CommunityCache.WriteText("page3:"+key,CachedPageList.Serialize(task.Result.Items,task.Result.Total));
-        },TaskScheduler.Default);
+        var load = ReadOrQueryAsync();
+        _queryCache[key] = (DateTime.UtcNow, load);
         return load;
+
+        async Task<SourcePage> ReadOrQueryAsync()
+        {
+            if (!fresh && await Task.Run(() => ReadDisk(key)) is { } disk)
+                return disk;
+            var page = await LoadSourcePageAsync(catalog, section, source, keyword, version, loader,
+                categories, categoryId, offset, limit, background);
+            _ = Task.Run(() => CommunityCache.WriteText("page3:" + key, CachedPageList.Serialize(page.Items, page.Total)));
+            return page;
+        }
     }
     /// <summary>读回一页列表；结构不对或文件损坏时当作没有缓存。</summary>
     private static SourcePage? ReadDisk(string key)

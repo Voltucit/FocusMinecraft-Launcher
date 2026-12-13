@@ -1,4 +1,5 @@
 using System.IO;
+using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -18,10 +19,11 @@ public sealed class WallpaperWebHost : IAsyncDisposable
     private long _bytesServed;
     private static readonly Lazy<byte[]> Engine = new(() =>
     {
-        using var stream = typeof(WallpaperWebHost).Assembly.GetManifestResourceStream("FMLauncher.WallpaperEngine.js")
+        using var stream = typeof(WallpaperWebHost).Assembly.GetManifestResourceStream("FMLauncher.WallpaperEngine.js.gz")
             ?? throw new FileNotFoundException("启动器缺少壁纸渲染资源，请重新安装完整版本。");
         using var memory = new MemoryStream();
-        stream.CopyTo(memory);
+        using var compressed = new GZipStream(stream, CompressionMode.Decompress);
+        compressed.CopyTo(memory);
         return memory.ToArray();
     });
 

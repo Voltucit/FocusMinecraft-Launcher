@@ -40,8 +40,11 @@ internal sealed class TrayService : IDisposable
         try
         {
             _viewModel ??= new TrayViewModel(_session, RestoreMainWindow, ExitLauncher);
-            _panel ??= new TrayWindow(_viewModel, () => _icon.HasPendingInteraction);
-            _viewModel.RefreshState();
+            if (_panel == null)
+            {
+                _panel = new TrayWindow(_viewModel, () => _icon.HasPendingInteraction);
+                _panel.IsVisibleChanged += PanelVisibilityChanged;
+            }
             _panel.ShowAt(anchor);
         }
         catch (Exception error) when (error is InvalidOperationException or ArgumentException or System.ComponentModel.Win32Exception)
@@ -50,6 +53,9 @@ internal sealed class TrayService : IDisposable
             _session.NotifyTask("精简面板无法打开：" + Infrastructure.Runtime.RuntimeSupport.Error(error), true);
         }
     }
+
+    private void PanelVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e) =>
+        _viewModel?.SetVisible(e.NewValue is true);
 
     public void HidePanel() => _panel?.HidePanel();
 
@@ -97,7 +103,11 @@ internal sealed class TrayService : IDisposable
         _mainWindow.IsVisibleChanged -= MainWindowVisibilityChanged;
         _mainWindow.StateChanged -= MainWindowStateChanged;
         _icon.Dispose();
-        _panel?.CloseForExit();
+        if (_panel != null)
+        {
+            _panel.IsVisibleChanged -= PanelVisibilityChanged;
+            _panel.CloseForExit();
+        }
         _viewModel?.Dispose();
     }
 }

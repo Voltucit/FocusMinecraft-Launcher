@@ -47,7 +47,7 @@ public sealed class TrayViewModel : ObservableObject, IDisposable
     private readonly HashSet<PreviewTask> _observedTasks = [];
     private PreviewInstance? _observedGame;
     private PreviewAccount? _observedAccount;
-    private bool _disposed;
+    private bool _observing, _disposed;
 
     public TrayViewModel(PreviewSession session, Action restore, Action exit)
     {
@@ -67,10 +67,20 @@ public sealed class TrayViewModel : ObservableObject, IDisposable
             catch (Exception error) when (error is Win32Exception or InvalidOperationException or System.IO.IOException)
             { session.NotifyTask("无法打开游戏目录：" + Infrastructure.Runtime.RuntimeSupport.Error(error), true); }
         }, _ => HasCurrentGame);
-        session.PropertyChanged += SessionChanged;
-        session.Instances.CollectionChanged += InstancesChanged;
-        session.Tasks.CollectionChanged += TasksChanged;
-        RefreshState();
+    }
+
+    public void SetVisible(bool visible)
+    {
+        if (_disposed || _observing == visible) return;
+        _observing = visible;
+        if (visible)
+        {
+            Session.PropertyChanged += SessionChanged;
+            Session.Instances.CollectionChanged += InstancesChanged;
+            Session.Tasks.CollectionChanged += TasksChanged;
+            RefreshState();
+        }
+        else StopObserving();
     }
 
     private void SessionChanged(object? sender, PropertyChangedEventArgs e)
@@ -82,9 +92,9 @@ public sealed class TrayViewModel : ObservableObject, IDisposable
     private void TasksChanged(object? sender, NotifyCollectionChangedEventArgs e) => RefreshState();
     private void ItemChanged(object? sender, PropertyChangedEventArgs e) => Refresh();
 
-    public void RefreshState()
+    private void RefreshState()
     {
-        if (_disposed) return;
+        if (!_observing) return;
         foreach (var old in _observedTasks.Where(task => !Session.Tasks.Contains(task)).ToArray())
         { old.PropertyChanged -= ItemChanged; _observedTasks.Remove(old); }
         foreach (var task in Session.Tasks)
@@ -116,7 +126,12 @@ public sealed class TrayViewModel : ObservableObject, IDisposable
     public void Dispose()
     {
         if (_disposed) return;
+        SetVisible(false);
         _disposed = true;
+    }
+
+    private void StopObserving()
+    {
         Session.PropertyChanged -= SessionChanged;
         Session.Instances.CollectionChanged -= InstancesChanged;
         Session.Tasks.CollectionChanged -= TasksChanged;
@@ -124,5 +139,7 @@ public sealed class TrayViewModel : ObservableObject, IDisposable
         _observedTasks.Clear();
         if (_observedGame != null) _observedGame.PropertyChanged -= ItemChanged;
         if (_observedAccount != null) _observedAccount.PropertyChanged -= ItemChanged;
+        _observedGame = null;
+        _observedAccount = null;
     }
 }

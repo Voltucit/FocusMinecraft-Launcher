@@ -24,7 +24,6 @@
       <Resource Include="Assets\Skins\Steve.png" />
       <Resource Include="Assets\GamesIcon\*.png" />
       <Resource Include="Assets\DownloadAssets\*.png" />
-      <EmbeddedResource Include="Assets\WallpaperEngine\webwallgl.global.min.js" LogicalName="FMLauncher.WallpaperEngine.js" />
       <EmbeddedResource Include="Assets\WallpaperEngine\webwallgl.LICENSE.txt" LogicalName="FMLauncher.WallpaperEngine.LICENSE.txt" />
       <Content Include="Assets\WallpaperEngine\webwallgl.LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
     </ItemGroup>
@@ -41,7 +40,7 @@
         <Description>Minecraft 启动器</Description>
 
         <!-- 软件版本号 -->
-        <Version Condition="'$(Version)' == ''">2.1.5</Version>
+        <Version Condition="'$(Version)' == ''">2.1.6</Version>
         <ReleaseNumber>$([System.Text.RegularExpressions.Regex]::Match('$(Version)', '^\d+\.\d+\.\d+').Value)</ReleaseNumber>
 
         <!-- 程序集版本 -->
@@ -82,6 +81,19 @@
         </ItemGroup>
     </Target>
 
+    <!-- RID 发布由 NuGet 提供匹配架构的原生加载器，无需再次复制包中的同一个文件。 -->
+    <PropertyGroup Condition="'$(RuntimeIdentifier)' == 'win-x64' and '$(WebView2NeverCopyLoaderDllToOutputDirectory)' == ''">
+        <WebView2NeverCopyLoaderDllToOutputDirectory>true</WebView2NeverCopyLoaderDllToOutputDirectory>
+    </PropertyGroup>
+
+    <!-- 托盘仍使用 Windows Forms。壁纸播放器只依赖 WebView2 的 WPF 控件。 -->
+    <Target Name="ExcludeUnusedWebView2WinForms" BeforeTargets="ResolveAssemblyReferences">
+        <ItemGroup>
+            <Reference Remove="@(Reference)" Condition="'%(Reference.Filename)' == 'Microsoft.Web.WebView2.WinForms'" />
+        </ItemGroup>
+    </Target>
+
+    <Import Project="..\Build\Wallpaper\WallpaperAssets.targets" />
     <Import Project="..\Build\Authentication\MicrosoftClientId.targets" />
     <Import Project="..\Build\Updates\EmbeddedUpdater.targets" />
 </Project>

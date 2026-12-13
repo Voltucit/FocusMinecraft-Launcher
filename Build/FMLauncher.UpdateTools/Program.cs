@@ -59,7 +59,7 @@ try
         if (!manifest.Files.Any(f => f.Path.Equals(UpdateProduct.Executable, StringComparison.OrdinalIgnoreCase))) throw new InvalidDataException("输入目录缺少正式启动器程序。");
         Directory.CreateDirectory(output); var package = Path.Combine(output, manifest.PackageName);
         if (File.Exists(package)) throw new IOException("更新包已存在，未覆盖。");
-        ZipFile.CreateFromDirectory(input, package, CompressionLevel.Optimal, false);
+        ZipFile.CreateFromDirectory(input, package, CompressionLevel.SmallestSize, false);
         manifest.PackageSize = new FileInfo(package).Length; manifest.PackageSha256 = await UpdateManifest.HashAsync(package); manifest.Validate();
         var bytes = JsonSerializer.SerializeToUtf8Bytes(manifest, UpdateProduct.Json);
         var signature = key.SignData(bytes, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);

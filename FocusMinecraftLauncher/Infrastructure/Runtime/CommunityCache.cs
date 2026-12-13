@@ -125,8 +125,11 @@ public static class CommunityCache
             if (directory is null) return;
             Directory.CreateDirectory(directory);
             var temporary = path + ".tmp";
-            File.WriteAllBytes(temporary, payload);
-            lock (Gate) File.Move(temporary, path, true);
+            lock (Gate)
+            {
+                File.WriteAllBytes(temporary, payload);
+                File.Move(temporary, path, true);
+            }
             Enforce();
         }
         catch (Exception error) { Trace(error); }

@@ -25,14 +25,16 @@ public static class GameBackupService
         var name = string.Join("", instance.Name.Split(Path.GetInvalidFileNameChars())).Trim();
         return (name.Length > 24 ? name[..24] : name) + "-" + Convert.ToHexString(hash)[..8].ToLowerInvariant();
     }
-    public static IReadOnlyList<GameBackup> List(PreviewInstance instance)
+    private static IEnumerable<FileInfo> BackupFiles(PreviewInstance instance)
     {
-        var directory = BackupDirectory(instance);
-        if (!Directory.Exists(directory)) return [];
-        return new DirectoryInfo(directory).EnumerateFiles("*.zip").OrderByDescending(file => file.LastWriteTimeUtc)
-            .Select(Read).OfType<GameBackup>().ToArray();
+        var directory = new DirectoryInfo(BackupDirectory(instance));
+        return directory.Exists ? directory.EnumerateFiles("*.zip") : [];
     }
-    private static GameBackup? Read(FileInfo file)
+
+    public static IReadOnlyList<GameBackup> List(PreviewInstance instance) =>
+        BackupFiles(instance).OrderByDescending(file => file.LastWriteTimeUtc).Select(Read).ToArray();
+
+    private static GameBackup Read(FileInfo file)
     {
         var automatic = file.Name.Contains("-auto", StringComparison.OrdinalIgnoreCase);
         var label = automatic ? "启动前自动备份" : "手动备份";
@@ -60,43 +62,69 @@ public static class GameBackupService
             var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
             var path = Path.Combine(directory, stamp + (automatic ? "-auto.zip" : "-manual.zip"));
             for (var index = 2; File.Exists(path); index++) path = Path.Combine(directory, $"{stamp}-{index}{(automatic ? "-auto" : "-manual")}.zip");
-            var entries = Collect(instance);
-            var total = entries.Sum(entry => Length(entry.SourcePath));
+            var entries = Collect(instance, token);
+            var total = entries.Sum(entry => entry.Source.Length);
             progress?.Report($"正在打包 {entries.Count} 个文件（{RuntimeSupport.FormatSize(total)}）");
-            await using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 64 * 1024, true);
-            using var archive = new ZipArchive(stream, ZipArchiveMode.Create);
-            var manifest = archive.CreateEntry(ManifestName, CompressionLevel.NoCompression);
-            await using (var writer = new StreamWriter(manifest.Open()))
-                await writer.WriteAsync(JsonSerializer.Serialize(new
-                {
-                    name = instance.Name,
-                    gameVersion = instance.Version,
-                    loader = instance.Loader,
-                    loaderVersion = instance.LoaderVersion,
-                    label,
-                    automatic,
-                    created = DateTimeOffset.Now
-                }, Options));
-            long written = 0;
-            var count = 0;
-            foreach (var entry in entries)
+            var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
             {
+                await WriteArchiveAsync(temporary, instance, entries, label, automatic, progress, token);
                 token.ThrowIfCancellationRequested();
-                var item = archive.CreateEntry(entry.RelativePath.Replace('\\', '/'), CompressionLevel.Fastest);
-                item.LastWriteTime = File.GetLastWriteTime(entry.SourcePath);
-                await using (var source = File.OpenRead(entry.SourcePath))
-                await using (var target = item.Open())
-                    await source.CopyToAsync(target, 128 * 1024, token);
-                written += Length(entry.SourcePath);
-                if (++count % 32 == 0 || count == entries.Count) progress?.Report($"已打包 {count}/{entries.Count} 个文件（{RuntimeSupport.FormatSize(written)}）");
+                File.Move(temporary, path);
             }
-            archive.Dispose();
+            finally
+            {
+                try { File.Delete(temporary); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            }
             var size = new FileInfo(path).Length;
             progress?.Report("备份完成：" + RuntimeSupport.FormatSize(size));
             return new(path, Path.GetFileName(path), DateTimeOffset.Now, size, label, automatic);
         }
         finally { Gate.Release(); }
     }
+    private static async Task WriteArchiveAsync(string path, PreviewInstance instance, IReadOnlyList<BackupEntry> entries,
+        string label, bool automatic, IProgress<string>? progress, CancellationToken token)
+    {
+        await using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 64 * 1024, true);
+        using var archive = new ZipArchive(stream, ZipArchiveMode.Create);
+        var manifest = archive.CreateEntry(ManifestName, CompressionLevel.NoCompression);
+        await using (var writer = new StreamWriter(manifest.Open()))
+            await writer.WriteAsync(JsonSerializer.Serialize(new
+            {
+                name = instance.Name,
+                gameVersion = instance.Version,
+                loader = instance.Loader,
+                loaderVersion = instance.LoaderVersion,
+                label,
+                automatic,
+                created = DateTimeOffset.Now
+            }, Options).AsMemory(), token);
+
+        long written = 0;
+        var count = 0;
+        var lastProgress = Environment.TickCount64;
+        foreach (var entry in entries)
+        {
+            token.ThrowIfCancellationRequested();
+            var item = archive.CreateEntry(entry.RelativePath, CompressionLevel.Fastest);
+            item.LastWriteTime = entry.Source.LastWriteTime;
+            await using (var source = new FileStream(entry.Source.FullName, FileMode.Open, FileAccess.Read,
+                FileShare.Read, 128 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            await using (var target = item.Open())
+            {
+                await source.CopyToAsync(target, 128 * 1024, token);
+                written += source.Position;
+            }
+            count++;
+            if (count == entries.Count || (count % 32 == 0 && Environment.TickCount64 - lastProgress >= 100))
+            {
+                progress?.Report($"已打包 {count}/{entries.Count} 个文件（{RuntimeSupport.FormatSize(written)}）");
+                lastProgress = Environment.TickCount64;
+            }
+        }
+    }
+
     /// <summary>还原前先做一次自动备份，恢复失败或恢复错了还能回到原状态。</summary>
     public static async Task RestoreAsync(PreviewInstance instance, GameBackup backup, IProgress<string>? progress, CancellationToken token)
     {
@@ -138,10 +166,12 @@ public static class GameBackupService
             return ModpackArchive.SafePath(instance.Root, normalized[SharedPrefix.Length..]);
         throw new InvalidDataException("备份条目不在可还原的目录中：" + normalized);
     }
-    public static void Delete(GameBackup backup)
+    public static void Delete(GameBackup backup) => DeleteBackupFile(backup.FilePath);
+
+    private static void DeleteBackupFile(string path)
     {
-        if (!File.Exists(backup.FilePath)) return;
-        Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(backup.FilePath,
+        if (!File.Exists(path)) return;
+        Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(path,
             Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
             Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
     }
@@ -149,52 +179,55 @@ public static class GameBackupService
     public static void Prune(PreviewInstance instance, int keep)
     {
         if (keep < 1) keep = 1;
-        foreach (var backup in List(instance).Skip(keep).ToArray())
-            try { Delete(backup); }
+        foreach (var backup in BackupFiles(instance).OrderByDescending(file => file.LastWriteTimeUtc).Skip(keep))
+            try { DeleteBackupFile(backup.FullName); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
     /// <summary>尚未备份过、或上次备份早于一小时，才在启动前生成快照。</summary>
-    public static bool ShouldBackup(PreviewInstance instance)
+    public static bool IsBackupDue(PreviewInstance instance)
     {
-        if (!instance.Options.AutoBackup) return false;
-        var newest = List(instance).FirstOrDefault();
-        return newest == null || DateTimeOffset.Now - newest.Created > TimeSpan.FromHours(1);
+        var threshold = DateTime.UtcNow.AddHours(-1);
+        return !BackupFiles(instance).Any(file => file.LastWriteTimeUtc >= threshold);
     }
-    private static IReadOnlyList<BackupEntry> Collect(PreviewInstance instance)
+
+    private static IReadOnlyList<BackupEntry> Collect(PreviewInstance instance, CancellationToken token)
     {
         var entries = new List<BackupEntry>();
-        Add(instance, instance.Folder, VersionPrefix, entries, []);
+        Add(instance, instance.Folder, VersionPrefix, entries, [], token);
         if (!instance.UsesGameIsolation)
             foreach (var name in SharedEntries)
             {
+                token.ThrowIfCancellationRequested();
                 var path = Path.Combine(instance.Root, name);
-                if (File.Exists(path)) entries.Add(new(path, SharedPrefix + name));
-                else if (Directory.Exists(path)) Add(instance, path, SharedPrefix, entries, []);
+                if (File.Exists(path)) entries.Add(new(new FileInfo(path), SharedPrefix + name));
+                else if (Directory.Exists(path)) Add(instance, path, SharedPrefix, entries, [], token);
             }
         return entries.Where(entry => entry.RelativePath != ManifestName).ToArray();
     }
-    private static void Add(PreviewInstance instance, string directory, string prefix, List<BackupEntry> entries, HashSet<string> visited)
+    private static void Add(PreviewInstance instance, string directory, string prefix, List<BackupEntry> entries,
+        HashSet<string> visited, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         var full = Path.GetFullPath(directory);
         if (!visited.Add(full)) return;
         foreach (var file in new DirectoryInfo(full).EnumerateFiles())
         {
+            token.ThrowIfCancellationRequested();
             if (file.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
             var relative = Path.GetRelativePath(instance.Folder, file.FullName);
             if (prefix == SharedPrefix) relative = Path.GetRelativePath(instance.Root, file.FullName);
             if (relative.StartsWith("..", StringComparison.Ordinal)) relative = file.Name;
-            entries.Add(new(file.FullName, prefix + relative.Replace('\\', '/')));
+            entries.Add(new(file, prefix + relative.Replace('\\', '/')));
         }
         foreach (var child in new DirectoryInfo(full).EnumerateDirectories())
         {
             if (child.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
             if (SkippedDirectories.Contains(child.Name, StringComparer.OrdinalIgnoreCase)) continue;
             if (child.Name.StartsWith("natives-", StringComparison.OrdinalIgnoreCase)) continue;
-            Add(instance, child.FullName, prefix, entries, visited);
+            Add(instance, child.FullName, prefix, entries, visited, token);
         }
     }
-    private static long Length(string path) { try { return new FileInfo(path).Length; } catch (IOException) { return 0; } }
-    private readonly record struct BackupEntry(string SourcePath, string RelativePath);
+    private readonly record struct BackupEntry(FileInfo Source, string RelativePath);
 }
 
 public sealed record GameBackup(string FilePath, string Name, DateTimeOffset Created, long Size, string Label, bool Automatic);

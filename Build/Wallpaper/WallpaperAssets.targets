@@ -1,0 +1,53 @@
+<Project>
+    <PropertyGroup>
+        <WallpaperEngineScript>$(MSBuildProjectDirectory)\Assets\WallpaperEngine\webwallgl.global.min.js</WallpaperEngineScript>
+    </PropertyGroup>
+
+    <UsingTask TaskName="CompressWallpaperEngineScript" TaskFactory="RoslynCodeTaskFactory"
+               AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+        <ParameterGroup>
+            <InputFile ParameterType="System.String" Required="true" />
+            <OutputFile ParameterType="System.String" Required="true" />
+        </ParameterGroup>
+        <Task>
+            <Using Namespace="System.IO" />
+            <Using Namespace="System.IO.Compression" />
+            <Code Type="Fragment" Language="cs"><![CDATA[
+                Directory.CreateDirectory(Path.GetDirectoryName(OutputFile));
+                var temporary = OutputFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try
+                {
+                    using (var source = File.OpenRead(InputFile))
+                    using (var destination = File.Create(temporary))
+                    using (var compression = new GZipStream(destination, CompressionLevel.Optimal))
+                    {
+                        source.CopyTo(compression);
+                    }
+
+                    if (File.Exists(OutputFile))
+                        File.Replace(temporary, OutputFile, null);
+                    else
+                        File.Move(temporary, OutputFile);
+                }
+                finally
+                {
+                    if (File.Exists(temporary)) File.Delete(temporary);
+                }
+            ]]></Code>
+        </Task>
+    </UsingTask>
+
+    <Target Name="EmbedCompressedWallpaperEngineScript" BeforeTargets="AssignTargetPaths"
+            Inputs="$(WallpaperEngineScript);$(MSBuildThisFileFullPath)"
+            Outputs="$(IntermediateOutputPath)webwallgl.global.min.js.gz">
+        <CompressWallpaperEngineScript InputFile="$(WallpaperEngineScript)"
+                                       OutputFile="$(IntermediateOutputPath)webwallgl.global.min.js.gz" />
+        <ItemGroup>
+            <EmbeddedResource Include="$(IntermediateOutputPath)webwallgl.global.min.js.gz"
+                              LogicalName="FMLauncher.WallpaperEngine.js.gz" />
+        </ItemGroup>
+        <ItemGroup>
+            <FileWrites Include="$(IntermediateOutputPath)webwallgl.global.min.js.gz" />
+        </ItemGroup>
+    </Target>
+</Project>

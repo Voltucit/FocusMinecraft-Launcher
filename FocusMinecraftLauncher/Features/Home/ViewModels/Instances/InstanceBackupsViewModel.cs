@@ -90,8 +90,14 @@ public sealed class InstanceBackupsViewModel : ObservableObject, IDisposable
         try
         {
             var progress=new Progress<string>(text=>Stage=text);
-            var backup=await Task.Run(()=>GameBackupService.CreateAsync(Instance,label,automatic,progress,_cancel.Token),_cancel.Token);
-            GameBackupService.Prune(Instance, Retention);
+            var keep = Retention;
+            var token = _cancel.Token;
+            var backup = await Task.Run(async () =>
+            {
+                var created = await GameBackupService.CreateAsync(Instance, label, automatic, progress, token);
+                GameBackupService.Prune(Instance, keep);
+                return created;
+            }, token);
             await LoadListAsync();
             Notice="已生成备份："+backup.Name;
         }
@@ -107,8 +113,13 @@ public sealed class InstanceBackupsViewModel : ObservableObject, IDisposable
             var progress=new Progress<string>(text=>Stage=text);
             try { await Task.Run(()=>GameBackupService.CreateAsync(Instance,"还原前自动备份",true,progress,_cancel!.Token),_cancel.Token); }
             catch(Exception error) when(error is IOException or UnauthorizedAccessException){Notice="空间不足或无法写入，未能生成还原前备份，仍继续还原。";}
-            await Task.Run(()=>GameBackupService.RestoreAsync(Instance,row.Backup,progress,_cancel!.Token),_cancel.Token);
-            GameBackupService.Prune(Instance, Retention);
+            var keep = Retention;
+            var token = _cancel.Token;
+            await Task.Run(async () =>
+            {
+                await GameBackupService.RestoreAsync(Instance, row.Backup, progress, token);
+                GameBackupService.Prune(Instance, keep);
+            }, token);
             await LoadListAsync();
             Notice="已还原：" + row.Backup.Name;_session.Signal();
         }

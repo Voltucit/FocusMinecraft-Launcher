@@ -138,7 +138,10 @@ public sealed partial class PreviewSession
                     RedirectStandardOutput = true,
                     RedirectStandardError = true
                 });
-                if (process == null || !process.WaitForExit(5000) || process.ExitCode != 0)
+                if (process == null) throw new IOException("无法创建资源目录联接。");
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                await process.WaitForExitAsync(timeout.Token);
+                if (process.ExitCode != 0 && !Directory.Exists(link))
                     throw new IOException("无法创建资源目录联接。");
                 Log($"已关联 {kind}：{target}");
             }
@@ -147,7 +150,6 @@ public sealed partial class PreviewSession
                 Log($"关联 {kind} 目录失败：{RuntimeSupport.Error(error)}");
             }
         }
-        await Task.CompletedTask;
     }
 
     private static string FindSiblingResource(string root, string kind)
@@ -871,14 +873,21 @@ public sealed partial class PreviewSession
             // 缺少匹配版本时使用更高版本的 Java 兜底；这类兜底启动失败要额外弹框说明原因。
             var fallbackJava = instance.RequiredJava is { } required && javaCandidates.Count > 0 && javaCandidates[0].MajorVersion > required;
             // 启动前自动备份：失败只写日志，不阻断启动。
-            if (GameBackupService.ShouldBackup(instance))
+            if (settings.AutoBackup)
             {
-                timing.Enter("自动备份");
-                Report(task, "自动备份");
                 try
                 {
-                    await GameBackupService.CreateAsync(instance, "启动前自动备份", true, new Progress<string>(text => Report(task, text)), token);
-                    GameBackupService.Prune(instance, settings.BackupRetention);
+                    if (await Task.Run(() => GameBackupService.IsBackupDue(instance), token))
+                    {
+                        timing.Enter("自动备份");
+                        Report(task, "自动备份");
+                        var progress = new Progress<string>(text => Report(task, text));
+                        await Task.Run(async () =>
+                        {
+                            await GameBackupService.CreateAsync(instance, "启动前自动备份", true, progress, token);
+                            GameBackupService.Prune(instance, settings.BackupRetention);
+                        }, token);
+                    }
                 }
                 catch (Exception error) when (error is not OperationCanceledException) { Log("自动备份失败：" + RuntimeSupport.Error(error)); }
             }

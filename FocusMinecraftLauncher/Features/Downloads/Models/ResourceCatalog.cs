@@ -302,7 +302,10 @@ public static class RemoteArtwork
 {
     private static readonly HttpClient Client = new() { Timeout = TimeSpan.FromSeconds(20), MaxResponseContentBufferSize = 16 * 1024 * 1024 };
     static RemoteArtwork() => Client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", Infrastructure.Runtime.CommunitySource.UserAgent);
-    private static readonly Dictionary<string, ImageSource> Cache = [];
+    private const int CacheLimit = 64;
+    private static readonly object CacheGate = new();
+    private static readonly Dictionary<string, LinkedListNode<(string Key, ImageSource Image)>> Cache = [];
+    private static readonly LinkedList<(string Key, ImageSource Image)> RecentImages = [];
     /// <summary>一页列表会同时出现几十张缩略图，单独限流，不跟接口请求抢同一条通道。</summary>
     private static readonly SemaphoreSlim Slots = new(6, 6);
     /// <summary>只接受 HTTPS 图片，后台解码并冻结；按目标宽度缓存，列表用缩略图、详情页才解码大图。</summary>
@@ -312,29 +315,72 @@ public static class RemoteArtwork
     {
         if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) || uri.Scheme != "https") return null;
         var key = width + "|" + address;
-        if (Cache.TryGetValue(key, out var cached)) return cached;
+        lock (CacheGate)
+        {
+            if (Cache.TryGetValue(key, out var cached))
+            {
+                RecentImages.Remove(cached);
+                RecentImages.AddFirst(cached);
+                return cached.Value.Image;
+            }
+        }
+
         try
         {
-            // 图标落盘七天，第二次启动时列表直接出图，不必再走一遍网络。
-            var bytes = Infrastructure.Runtime.CommunityCache.ReadBytes("icon:" + key, TimeSpan.FromDays(7));
-            if (bytes is not { Length: > 0 }) bytes = await FetchAsync(uri, token);
-            if (bytes.Length > 0 && bytes.Length <= 512 * 1024)
-                _ = Task.Run(() => Infrastructure.Runtime.CommunityCache.WriteBytes("icon:" + key, bytes));
+            var diskKey = "icon:" + key;
             var image = await Task.Run(() =>
             {
-                using var stream = new MemoryStream(bytes); var bitmap = new BitmapImage(); bitmap.BeginInit();
-                bitmap.CacheOption = BitmapCacheOption.OnLoad; bitmap.DecodePixelWidth = width; bitmap.StreamSource = stream;
-                bitmap.EndInit(); bitmap.Freeze(); return bitmap;
-            }, token);
-            if (Cache.Count >= 64) Cache.Clear(); Cache[key] = image; return image;
+                var bytes = CommunityCache.ReadBytes(diskKey, TimeSpan.FromDays(7));
+                if (bytes is not { Length: > 0 }) return null;
+                try { return Decode(bytes, width); }
+                catch (Exception error) when (IsInvalidImage(error))
+                {
+                    CommunityCache.RemoveBytes(diskKey);
+                    return null;
+                }
+            }, token).ConfigureAwait(false);
+            if (image == null)
+            {
+                var bytes = await FetchAsync(uri, token).ConfigureAwait(false);
+                image = await Task.Run(() => Decode(bytes, width), token).ConfigureAwait(false);
+                if (bytes.Length <= 512 * 1024)
+                    _ = Task.Run(() => CommunityCache.WriteBytes(diskKey, bytes));
+            }
+
+            lock (CacheGate)
+            {
+                if (Cache.TryGetValue(key, out var cached))
+                    RecentImages.Remove(cached);
+                Cache[key] = RecentImages.AddFirst((key, image));
+                if (Cache.Count > CacheLimit && RecentImages.Last is { } oldest)
+                {
+                    Cache.Remove(oldest.Value.Key);
+                    RecentImages.RemoveLast();
+                }
+            }
+            return image;
         }
-        catch (Exception error) when (error is HttpRequestException or IOException or NotSupportedException or OperationCanceledException)
+        catch (Exception error) when (error is HttpRequestException or OperationCanceledException || IsInvalidImage(error))
         {
-            // 坏字节或损坏的磁盘缓存不能继续留七天，否则这张图会一直失败。
-            Infrastructure.Runtime.CommunityCache.RemoveBytes("icon:" + key);
             return null;
         }
     }
+
+    private static BitmapImage Decode(byte[] bytes, int width)
+    {
+        using var stream = new MemoryStream(bytes, writable: false);
+        var bitmap = new BitmapImage();
+        bitmap.BeginInit();
+        bitmap.CacheOption = BitmapCacheOption.OnLoad;
+        bitmap.DecodePixelWidth = width;
+        bitmap.StreamSource = stream;
+        bitmap.EndInit();
+        bitmap.Freeze();
+        return bitmap;
+    }
+
+    private static bool IsInvalidImage(Exception error) =>
+        error is IOException or NotSupportedException or FormatException;
     /// <summary>排队取一张图，最多六个请求同时在途；第一次失败稍等重试一次。</summary>
     private static async Task<byte[]> FetchAsync(Uri uri, CancellationToken token)
     {
