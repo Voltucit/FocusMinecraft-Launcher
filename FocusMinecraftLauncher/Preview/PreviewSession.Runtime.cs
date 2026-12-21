@@ -931,10 +931,12 @@ public sealed partial class PreviewSession
             }
             timing.Enter("创建进程");
             Report(task, "创建游戏进程");
+            using var play = new PlaySession(this, instance);
             var code = await launcher.LaunchAsync(p =>
             {
                 if (p.Stage == LaunchStage.JavaStarted)
                 {
+                    play.Start();
                     var sample = timing.Finish();
                     PostUi(() => SaveLaunchTiming(instance, sample));
                 }
@@ -948,6 +950,7 @@ public sealed partial class PreviewSession
                 task.Refresh(); Signal();
             });
             }, CaptureOutput, CaptureOutput, token);
+            play.Stop();
             token.ThrowIfCancellationRequested();
             if (code != 0)
             {

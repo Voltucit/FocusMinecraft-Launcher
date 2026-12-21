@@ -27,7 +27,7 @@
     <SolidColorBrush x:Key="FlatAccent" Color="#FF3366"/>
     <SolidColorBrush x:Key="FocusRing" Color="#FF3366"/>
     <SolidColorBrush x:Key="PrimaryBackground" Color="#FF3366"/>
-    <SolidColorBrush x:Key="PrimaryForeground" Color="#000000"/>
+    <SolidColorBrush x:Key="PrimaryForeground" Color="#FFFFFF"/>
     <SolidColorBrush x:Key="PrimaryHover" Color="#FFFFFF"/>
     <SolidColorBrush x:Key="PrimaryPressed" Color="#000000"/>
     <SolidColorBrush x:Key="CaptionDangerHover" Color="#000000"/>
@@ -91,9 +91,18 @@
             <Trigger Property="Appearance" Value="Dark"><Setter TargetName="Frame" Property="Background" Value="{DynamicResource FlatBlack}"/><Setter Property="Foreground" Value="{DynamicResource FlatWhite}"/></Trigger>
             <Trigger Property="Appearance" Value="Transparent"><Setter TargetName="Frame" Property="BorderThickness" Value="0"/></Trigger>
             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="Background" Value="{DynamicResource FlatBlack}"/><Setter Property="Foreground" Value="{DynamicResource FlatWhite}"/></Trigger>
-            <MultiTrigger><MultiTrigger.Conditions><Condition Property="Appearance" Value="Primary"/><Condition Property="IsMouseOver" Value="True"/></MultiTrigger.Conditions><Setter TargetName="Frame" Property="Background" Value="{DynamicResource FlatWhite}"/><Setter Property="Foreground" Value="{DynamicResource FlatBlack}"/></MultiTrigger>
             <MultiTrigger><MultiTrigger.Conditions><Condition Property="Appearance" Value="Dark"/><Condition Property="IsMouseOver" Value="True"/></MultiTrigger.Conditions><Setter TargetName="Frame" Property="Background" Value="{DynamicResource FlatWhite}"/><Setter Property="Foreground" Value="{DynamicResource FlatBlack}"/></MultiTrigger>
             <Trigger Property="IsPressed" Value="True"><Setter TargetName="Frame" Property="Background" Value="{DynamicResource FlatBlack}"/><Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource FocusRing}"/><Setter Property="Foreground" Value="{DynamicResource FlatWhite}"/></Trigger>
+            <MultiTrigger>
+                <MultiTrigger.Conditions><Condition Property="Appearance" Value="Primary"/><Condition Property="IsMouseOver" Value="True"/></MultiTrigger.Conditions>
+                <Setter TargetName="Frame" Property="Background" Value="{DynamicResource PrimaryHover}"/>
+                <Setter Property="Foreground" Value="{DynamicResource PrimaryForeground}"/>
+            </MultiTrigger>
+            <MultiTrigger>
+                <MultiTrigger.Conditions><Condition Property="Appearance" Value="Primary"/><Condition Property="IsPressed" Value="True"/></MultiTrigger.Conditions>
+                <Setter TargetName="Frame" Property="Background" Value="{DynamicResource PrimaryPressed}"/>
+                <Setter Property="Foreground" Value="{DynamicResource PrimaryForeground}"/>
+            </MultiTrigger>
             <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Focus" Property="Visibility" Value="Visible"/></Trigger>
             <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Frame" Property="Background" Value="{DynamicResource FlatWhite}"/><Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource MutedText}"/><Setter Property="Foreground" Value="{DynamicResource MutedText}"/></Trigger>
         </ControlTemplate.Triggers>

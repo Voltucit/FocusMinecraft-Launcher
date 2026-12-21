@@ -359,8 +359,39 @@ public static class WallpaperEngineService
     private static DateTime _inventoryTime;
     private static IReadOnlyList<WallpaperOption> _inventory = [];
 
+    internal static bool IsWorkshopId(string? id) =>
+        id is { Length: > 0 and <= 20 } && id[0] != '0' && id.All(char.IsAsciiDigit) && ulong.TryParse(id, out _);
+
+    // 仅从本机识别出的 Wallpaper Engine 工坊目录提取公开编号，不传递项目路径。
+    internal static string? WorkshopId(string project)
+    {
+        if (string.IsNullOrWhiteSpace(project)) return null;
+        var folder = Directory.GetParent(project);
+        if (folder == null || !IsWorkshopId(folder.Name) ||
+            !string.Equals(folder.Parent?.Name, "431960", StringComparison.Ordinal) ||
+            !string.Equals(folder.Parent?.Parent?.Name, "content", StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(folder.Parent?.Parent?.Parent?.Name, "workshop", StringComparison.OrdinalIgnoreCase)) return null;
+        return folder.Name;
+    }
+
+    // Scene 的描述符指向 project.json。订阅刚开始时清单可能早于实际场景文件落盘。
+    internal static bool IsDownloaded(WallpaperOption option)
+    {
+        if (!File.Exists(option.ProjectPath)) return false;
+        if (option.Kind != WallpaperKind.Scene) return true;
+        string directory = System.IO.Path.GetDirectoryName(option.ProjectPath)!;
+        using var document = JsonDocument.Parse(File.ReadAllText(option.ProjectPath));
+        string file = Text(document.RootElement, "file");
+        if (file.Length == 0)
+            return File.Exists(System.IO.Path.Combine(directory, "scene.pkg")) ||
+                   File.Exists(System.IO.Path.Combine(directory, "scene.json"));
+        string source = System.IO.Path.GetFullPath(System.IO.Path.Combine(directory, file));
+        return source.StartsWith(directory + System.IO.Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
+               File.Exists(source) && new FileInfo(source).Length > 0;
+    }
+
     /// <summary>扫描本地 Wallpaper Engine 项目和创意工坊壁纸，返回可显示的项目。</summary>
-    public static IReadOnlyList<WallpaperOption> GetLocalWallpapers(bool force = false)
+    public static IReadOnlyList<WallpaperOption> GetLocalWallpapers(bool force = false, CancellationToken token = default)
     {
         lock (InventoryGate)
         {
@@ -374,15 +405,16 @@ public static class WallpaperEngineService
 
         foreach (string root in roots)
         {
+            token.ThrowIfCancellationRequested();
             bool isInstall = string.Equals(System.IO.Path.GetFileName(root), "wallpaper_engine", StringComparison.OrdinalIgnoreCase);
             string install = isInstall ? root : System.IO.Path.Combine(root, "steamapps", "common", "wallpaper_engine");
-            AddProjects(System.IO.Path.Combine(install, "projects", "defaultprojects"), projectFiles);
-            AddProjects(System.IO.Path.Combine(install, "projects", "myprojects"), projectFiles);
+            AddProjects(System.IO.Path.Combine(install, "projects", "defaultprojects"), projectFiles, token);
+            AddProjects(System.IO.Path.Combine(install, "projects", "myprojects"), projectFiles, token);
 
             string steamRoot = isInstall
                 ? System.IO.Path.GetFullPath(System.IO.Path.Combine(root, "..", "..", ".."))
                 : root;
-            AddProjects(System.IO.Path.Combine(steamRoot, "steamapps", "workshop", "content", "431960"), projectFiles);
+            AddProjects(System.IO.Path.Combine(steamRoot, "steamapps", "workshop", "content", "431960"), projectFiles, token);
         }
 
         var options = new List<WallpaperOption>();
@@ -390,7 +422,7 @@ public static class WallpaperEngineService
         {
             try
             {
-                WallpaperDescriptor descriptor = ResolvePath(project);
+                WallpaperDescriptor descriptor = ResolvePath(project, token);
                 options.Add(new(descriptor.Title, project, descriptor.Kind, descriptor.PreviewPath));
             }
             catch (Exception error) when (error is IOException or InvalidDataException or NotSupportedException or UnauthorizedAccessException or ArgumentException or JsonException)
@@ -412,14 +444,16 @@ public static class WallpaperEngineService
         return result;
     }
 
-    private static void AddProjects(string directory, HashSet<string> projects)
+    private static void AddProjects(string directory, HashSet<string> projects, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         if (!Directory.Exists(directory)) return;
         HashSet<string> hidden = ReadHiddenNames(directory);
         try
         {
             foreach (string child in Directory.EnumerateDirectories(directory))
             {
+                token.ThrowIfCancellationRequested();
                 string name = System.IO.Path.GetFileName(child);
                 if (hidden.Contains(name) || hidden.Contains(child)) continue;
                 string project = System.IO.Path.Combine(child, "project.json");
@@ -428,7 +462,7 @@ public static class WallpaperEngineService
                     projects.Add(System.IO.Path.GetFullPath(project));
                     continue;
                 }
-                AddProjects(child, projects);
+                AddProjects(child, projects, token);
             }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)

@@ -4,7 +4,6 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 
 namespace FocusMinecraftLauncher.Presentation.Controls;
 
@@ -19,9 +18,6 @@ public static class ScrollMotion
 
     public static bool GetEnabled(DependencyObject target) => (bool)target.GetValue(EnabledProperty);
     public static void SetEnabled(DependencyObject target, bool value) => target.SetValue(EnabledProperty, value);
-
-    internal static bool IsAllowed(DependencyObject target) =>
-        ThemeVisuals.GetMotionAllowed(target) && SystemParameters.ClientAreaAnimation;
 
     private static void EnabledChanged(DependencyObject target, DependencyPropertyChangedEventArgs e)
     {
@@ -60,7 +56,7 @@ public static class ScrollMotion
 
     internal static bool TryScroll(ScrollViewer viewer, int delta)
     {
-        if (delta == 0 || !GetEnabled(viewer) || !IsAllowed(viewer) || !viewer.IsVisible ||
+        if (delta == 0 || !GetEnabled(viewer) || !UiMotion.Allowed(viewer) || !viewer.IsVisible ||
             viewer.TemplatedParent is TextBoxBase || viewer.VerticalScrollBarVisibility == ScrollBarVisibility.Disabled ||
             viewer.ScrollableHeight <= 0 || !UsesPixelOffsets(viewer))
             return false;
@@ -96,8 +92,8 @@ public static class ScrollMotion
         private const double DurationMs = 145;
         private const double OffsetTolerance = 0.5;
         private bool _active;
-        private long _started;
-        private double _start, _target, _requested;
+        private long _lastInput, _lastFrame;
+        private double _position, _target, _requested;
 
         internal bool Advance(double step)
         {
@@ -112,9 +108,14 @@ public static class ScrollMotion
             }
             if (_active && Math.Abs(next - _target) < 0.01) return true;
 
-            _start = offset;
+            _lastInput = Stopwatch.GetTimestamp();
+            // 高频滚轮消息只更新目标，保留上一帧的时间基准，避免帧间重置导致停顿。
+            if (!_active || Math.Sign(_target - offset) != Math.Sign(step))
+            {
+                _position = offset;
+                _lastFrame = _lastInput;
+            }
             _target = next;
-            _started = Stopwatch.GetTimestamp();
             if (_active) return true;
             _requested = offset;
             _active = true;
@@ -130,17 +131,21 @@ public static class ScrollMotion
 
         private void Render(object? sender, EventArgs e)
         {
-            if (!IsAllowed(viewer))
+            if (!UiMotion.Allowed(viewer))
             {
                 Stop();
                 return;
             }
 
-            var progress = Math.Min(1, Stopwatch.GetElapsedTime(_started).TotalMilliseconds / DurationMs);
+            var now = Stopwatch.GetTimestamp();
+            var elapsed = Stopwatch.GetElapsedTime(_lastFrame, now).TotalMilliseconds;
+            var timeLeft = DurationMs - Math.Max(0, Stopwatch.GetElapsedTime(_lastInput, _lastFrame).TotalMilliseconds);
+            _lastFrame = now;
+            var progress = timeLeft <= 0 ? 1 : Math.Min(1, elapsed / timeLeft);
             var remaining = 1 - progress;
             var target = Math.Min(_target, viewer.ScrollableHeight);
-            var offset = _start + (target - _start) * (1 - remaining * remaining * remaining);
-            offset = Math.Clamp(offset, 0, viewer.ScrollableHeight);
+            _position = target + (_position - target) * remaining * remaining * remaining;
+            var offset = Math.Clamp(_position, 0, viewer.ScrollableHeight);
             if (progress >= 1 || Math.Abs(offset - _requested) >= OffsetTolerance)
             {
                 _requested = offset;
@@ -171,38 +176,5 @@ public static class ScrollMotion
             viewer.PreviewKeyDown -= Input;
             viewer.ScrollChanged -= ScrollChanged;
         }
-    }
-}
-
-/// <summary>在现有主题透明度之间过渡，不改变滑块大小和命中区域。</summary>
-public sealed class ScrollThumbChrome : Border
-{
-    public static readonly DependencyProperty TargetOpacityProperty = DependencyProperty.Register(
-        nameof(TargetOpacity), typeof(double), typeof(ScrollThumbChrome),
-        new PropertyMetadata(1d, (sender, _) => ((ScrollThumbChrome)sender).Transition()));
-
-    public double TargetOpacity { get => (double)GetValue(TargetOpacityProperty); set => SetValue(TargetOpacityProperty, value); }
-
-    protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
-    {
-        base.OnPropertyChanged(e);
-        if (e.Property == ThemeVisuals.MotionAllowedProperty && e.NewValue is false) Transition();
-    }
-
-    private void Transition()
-    {
-        var from = Opacity;
-        var target = TargetOpacity;
-        BeginAnimation(OpacityProperty, null);
-        Opacity = target;
-        if (!IsLoaded || !ScrollMotion.IsAllowed(this) || Math.Abs(target - from) < 0.001) return;
-
-        BeginAnimation(OpacityProperty,
-            new DoubleAnimation(from, target, TimeSpan.FromMilliseconds(target > from ? 120 : 150))
-            {
-                DecelerationRatio = 0.7,
-                FillBehavior = FillBehavior.Stop
-            },
-            HandoffBehavior.SnapshotAndReplace);
     }
 }

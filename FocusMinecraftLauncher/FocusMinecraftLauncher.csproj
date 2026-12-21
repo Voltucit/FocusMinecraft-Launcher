@@ -21,6 +21,7 @@
 
     <ItemGroup>
       <Resource Include="Presentation\Assets\DefaultPlayerHead.png" />
+      <Resource Include="Assets\FMLauncher.png" />
       <Resource Include="Assets\Skins\Steve.png" />
       <Resource Include="Assets\GamesIcon\*.png" />
       <Resource Include="Assets\DownloadAssets\*.png" />
@@ -38,9 +39,8 @@
 
         <!-- 程序描述 -->
         <Description>Minecraft 启动器</Description>
-
         <!-- 软件版本号 -->
-        <Version Condition="'$(Version)' == ''">2.1.6</Version>
+        <Version Condition="'$(Version)' == ''">2.1.7</Version>
         <ReleaseNumber>$([System.Text.RegularExpressions.Regex]::Match('$(Version)', '^\d+\.\d+\.\d+').Value)</ReleaseNumber>
 
         <!-- 程序集版本 -->
@@ -56,7 +56,7 @@
         <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
 
         <!-- EXE 图标 -->
-<!--        <ApplicationIcon>Assets\FMLauncher.ico</ApplicationIcon>-->
+        <ApplicationIcon>Assets\FMLauncher.ico</ApplicationIcon>
     </PropertyGroup>
 
 

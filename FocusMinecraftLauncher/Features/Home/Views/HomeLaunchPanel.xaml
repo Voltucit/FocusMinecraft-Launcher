@@ -1,25 +1,16 @@
 <UserControl x:Class="FocusMinecraftLauncher.Features.Home.Views.HomeLaunchPanel"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:visual="clr-namespace:FocusMinecraftLauncher.Presentation.Controls"
              xmlns:fluent="http://schemas.lepo.co/wpfui/2022/xaml"
              x:Name="Root" Focusable="False">
     <UserControl.Resources>
         <Style x:Key="LaunchLabel" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
             <Setter Property="Foreground" Value="{DynamicResource PrimaryForeground}"/>
-            <Style.Triggers><DataTrigger Binding="{Binding Path=(visual:ThemeVisuals.IsFlat), RelativeSource={RelativeSource Self}}" Value="True">
-                <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=fluent:Button}}"/>
-            </DataTrigger><DataTrigger Binding="{Binding Path=(visual:ThemeVisuals.IsSoft), RelativeSource={RelativeSource Self}}" Value="True"><Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=fluent:Button}}"/></DataTrigger>
-            
-</Style.Triggers>
-        </Style>
-        <Style x:Key="LaunchVersionLabel" TargetType="TextBlock" BasedOn="{StaticResource LaunchLabel}">
-            <Setter Property="Opacity" Value="0.88"/>
-            <Style.Triggers><DataTrigger Binding="{Binding Path=(visual:ThemeVisuals.IsFlat), RelativeSource={RelativeSource Self}}" Value="True"><Setter Property="Opacity" Value="1"/></DataTrigger>
-            <DataTrigger Binding="{Binding Path=(visual:ThemeVisuals.IsSoft), RelativeSource={RelativeSource Self}}" Value="True"><Setter Property="Opacity" Value="1"/></DataTrigger>
-
-            
-</Style.Triggers>
+            <Style.Triggers>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=fluent:Button}}"/>
+                </Trigger>
+            </Style.Triggers>
         </Style>
     </UserControl.Resources>
     <StackPanel>
@@ -31,7 +22,7 @@
                            Style="{StaticResource LaunchLabel}"/>
                 <TextBlock Grid.Row="1" Text="{Binding LaunchSubtitle}" FontSize="12" Margin="0,4,0,0"
                            TextAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding TargetVersion}"
-                           Style="{StaticResource LaunchVersionLabel}"/>
+                           Style="{StaticResource LaunchLabel}"/>
             </Grid>
         </fluent:Button>
         <!-- 启动状态的长文本可滚动。 -->

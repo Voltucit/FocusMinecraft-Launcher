@@ -1,8 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Media;
-using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using FocusMinecraftLauncher.Features.Downloads.ViewModels;
 using FocusMinecraftLauncher.Presentation.Controls;
@@ -21,6 +19,7 @@ public partial class DownloadsPage : UserControl
         if (e.NewValue is true)
         {
             _returnFocus = Keyboard.FocusedElement;
+            if (sender is Border surface) UiMotion.ShowOverlay(surface);
             Dispatcher.BeginInvoke(DispatcherPriority.Input,new Action(() =>
             { if(DataContext is DownloadsViewModel vm && vm.IsOverlayOpen) { if(vm.IsImageOpen) CloseImageButton.Focus(); else ClosePreviewButton.Focus(); } }));
         }
@@ -33,25 +32,7 @@ public partial class DownloadsPage : UserControl
         if (e.NewValue is true)
         {
             _returnFocus = Keyboard.FocusedElement;
-            if (sender is Border border && TargetPickerScale is { } scale)
-            {
-                if (ThemeVisuals.GetMotionAllowed(border) && SystemParameters.ClientAreaAnimation)
-                {
-                    border.Opacity = 1; scale.ScaleX = scale.ScaleY = 1;
-                    var duration = TimeSpan.FromMilliseconds(250);
-                    border.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, duration) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
-                    var spring = new BackEase { Amplitude = 0.12, EasingMode = EasingMode.EaseOut };
-                    scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.96, 1, duration) { EasingFunction = spring });
-                    scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.96, 1, duration) { EasingFunction = spring });
-                }
-                else
-                {
-                    border.BeginAnimation(OpacityProperty, null);
-                    scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-                    scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-                    border.Opacity = 1; scale.ScaleX = scale.ScaleY = 1;
-                }
-            }
+            if (sender is Border surface) UiMotion.ShowOverlay(surface);
             Dispatcher.BeginInvoke(DispatcherPriority.Input,new Action(() =>
             {
                 if(DataContext is DownloadsViewModel vm && vm.IsTargetPickerOpen)

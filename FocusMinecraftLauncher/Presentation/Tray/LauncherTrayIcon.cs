@@ -15,10 +15,13 @@ internal sealed class LauncherTrayIcon : IDisposable
 {
     private readonly Window _owner;
     private readonly Action _restore, _close;
-    private readonly Action<TrayAnchor> _togglePanel, _showPanel;
+    private readonly Func<bool> _tryHidePanel;
+    private readonly Action<TrayAnchor> _showPanel;
     private readonly DispatcherTimer _singleClickTimer;
     private TrayAnchor _anchor;
-    private bool _leftButtonDown;
+    private long _doubleClickDeadline;
+    private Drawing.Rectangle _doubleClickArea;
+    private bool _leftButtonDown, _doubleClick;
     public bool IsContextMenuOpen { get; private set; }
     public bool HasPendingInteraction => IsContextMenuOpen || _singleClickTimer.IsEnabled
         || _leftButtonDown && (Forms.Control.MouseButtons & Forms.MouseButtons.Left) != 0;
@@ -29,12 +32,12 @@ internal sealed class LauncherTrayIcon : IDisposable
     private readonly Forms.NotifyIcon _notifyIcon;
     private bool _disposed;
 
-    public LauncherTrayIcon(Window owner, Action<TrayAnchor> togglePanel, Action restore, Action<TrayAnchor> showPanel, Action close)
+    public LauncherTrayIcon(Window owner, Func<bool> tryHidePanel, Action restore, Action<TrayAnchor> showPanel, Action close)
     {
         _owner = owner; _restore = restore; _close = close;
-        _togglePanel = togglePanel; _showPanel = showPanel;
+        _tryHidePanel = tryHidePanel; _showPanel = showPanel;
         _anchor = TrayPositioner.CursorAnchor();
-        _singleClickTimer = new DispatcherTimer(DispatcherPriority.Input, owner.Dispatcher);
+        _singleClickTimer = new DispatcherTimer(DispatcherPriority.Background, owner.Dispatcher);
         _singleClickTimer.Tick += SingleClick;
         _icon = CreateIcon(owner);
         _menu = new Forms.ContextMenuStrip { ShowImageMargin = false, ShowCheckMargin = false, Renderer = _menuRenderer, Font = _menuFont };
@@ -60,7 +63,7 @@ internal sealed class LauncherTrayIcon : IDisposable
     {
         if (_disposed) return;
         _singleClickTimer.Stop();
-        _leftButtonDown = false;
+        _leftButtonDown = _doubleClick = false;
         _menu.Close();
         IsContextMenuOpen = false;
         _notifyIcon.Visible = false;
@@ -69,24 +72,45 @@ internal sealed class LauncherTrayIcon : IDisposable
     private void MouseDown(object? sender, Forms.MouseEventArgs e)
     {
         _anchor = TrayPositioner.CursorAnchor();
-        if (e.Button == Forms.MouseButtons.Left) _leftButtonDown = true;
+        _singleClickTimer.Stop();
+        if (e.Button != Forms.MouseButtons.Left) return;
+        _leftButtonDown = true;
+        if (e.Clicks != 1) return;
+        _doubleClick = false;
+        _doubleClickDeadline = Environment.TickCount64 + Forms.SystemInformation.DoubleClickTime;
+        var size = Forms.SystemInformation.DoubleClickSize;
+        _doubleClickArea = new Drawing.Rectangle(_anchor.X - size.Width / 2, _anchor.Y - size.Height / 2, size.Width, size.Height);
     }
     private void MouseUp(object? sender, Forms.MouseEventArgs e)
     { if (e.Button == Forms.MouseButtons.Left) _leftButtonDown = false; }
     private void MouseClick(object? sender, Forms.MouseEventArgs e)
     {
-        if (e.Button != Forms.MouseButtons.Left) return;
-        _anchor = TrayPositioner.CursorAnchor();
-        _singleClickTimer.Stop();
-        _singleClickTimer.Interval = TimeSpan.FromMilliseconds(Forms.SystemInformation.DoubleClickTime + 25);
+        if (_disposed || !_notifyIcon.Visible || e.Button != Forms.MouseButtons.Left || _doubleClick) return;
+        // 单击收起与双击恢复都需要先隐藏面板，无须等到手势结束。
+        if (_tryHidePanel()) return;
+        // 从第一次按下开始计时。指针已移向面板时提前响应，留在原处时尊重系统双击设置。
+        _singleClickTimer.Interval = TimeSpan.FromMilliseconds(Math.Clamp(_doubleClickDeadline - Environment.TickCount64, 1, 80));
         _singleClickTimer.Start();
     }
     private void SingleClick(object? sender, EventArgs e)
-    { _singleClickTimer.Stop(); Dispatch(() => _togglePanel(_anchor)); }
+    {
+        _singleClickTimer.Stop();
+        if (_disposed || !_notifyIcon.Visible || _doubleClick || IsContextMenuOpen || _owner.Dispatcher.HasShutdownStarted) return;
+        if (Forms.Control.MouseButtons != Forms.MouseButtons.None) return;
+        var remaining = _doubleClickDeadline - Environment.TickCount64;
+        if (remaining > 0 && _doubleClickArea.Contains(Forms.Cursor.Position))
+        {
+            _singleClickTimer.Interval = TimeSpan.FromMilliseconds(Math.Min(remaining, 40));
+            _singleClickTimer.Start();
+            return;
+        }
+        _showPanel(_anchor);
+    }
     private void DoubleClick(object? sender, Forms.MouseEventArgs e)
     {
         if (e.Button != Forms.MouseButtons.Left) return;
         _singleClickTimer.Stop();
+        _doubleClick = true;
         Dispatch(_restore);
     }
     private void MenuOpening(object? sender, CancelEventArgs e)
@@ -107,13 +131,10 @@ internal sealed class LauncherTrayIcon : IDisposable
     private static Drawing.Icon CreateIcon(Window owner)
     {
         var image = (ImageSource)owner.FindResource("LauncherIcon");
-        var background = (owner.TryFindResource("AppBackground") as SolidColorBrush)?.Color ?? Colors.White;
         var visual = new DrawingVisual();
+        RenderOptions.SetBitmapScalingMode(visual, BitmapScalingMode.HighQuality);
         using (var context = visual.RenderOpen())
-        {
-            context.DrawRoundedRectangle(new SolidColorBrush(Color.FromRgb(background.R, background.G, background.B)), null, new Rect(0, 0, 32, 32), 6, 6);
-            context.DrawImage(image, new Rect(4, 4, 24, 24));
-        }
+            context.DrawImage(image, new Rect(0, 0, 32, 32));
         var bitmap = new RenderTargetBitmap(32, 32, 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(visual);
         var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));

@@ -1,0 +1,285 @@
+<UserControl x:Class="FocusMinecraftLauncher.Features.Home.Views.CustomHomeView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:fluent="http://schemas.lepo.co/wpfui/2022/xaml"
+             xmlns:local="clr-namespace:FocusMinecraftLauncher.Features.Home.Views"
+             xmlns:models="clr-namespace:FocusMinecraftLauncher.Features.Home.Models"
+             x:Name="Root" Focusable="False" Loaded="OnLoaded" Unloaded="OnUnloaded" PreviewKeyDown="HandleEscape" PreviewKeyUp="CanvasKeyUp" PreviewMouseWheel="CanvasWheel">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="HomeTileTemplates.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+            <Geometry x:Key="EditPath">M3,13 L14,2 Q15,1 16,2 L18,4 Q19,5 18,6 L7,17 L2,18 Z M12,4 L16,8</Geometry>
+            <Style x:Key="TileTool" TargetType="fluent:Button" BasedOn="{StaticResource QuietButton}">
+                <Setter Property="MinWidth" Value="28"/><Setter Property="MinHeight" Value="28"/>
+                <Setter Property="Padding" Value="6"/><Setter Property="CornerRadius" Value="{DynamicResource Radius6}"/>
+            </Style>
+            <Style x:Key="ResizeGrip" TargetType="Thumb">
+                <Setter Property="Focusable" Value="False"/>
+                <Setter Property="Width" Value="16"/>
+                <Setter Property="Height" Value="16"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Thumb">
+                            <Border Background="Transparent">
+                                <Border Width="8" Height="8" Background="{DynamicResource PopupSurface}"
+                                        BorderBrush="{DynamicResource FocusRing}" BorderThickness="1.5" CornerRadius="3"/>
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <ControlTemplate x:Key="TileFrame" TargetType="ContentControl">
+                <Grid x:Name="TileRoot">
+                    <!-- 底色隐藏时仍保留完整取图边界，不让虚影放大或裁切内部图文。 -->
+                    <Grid x:Name="Face" Background="Transparent">
+                        <ContentPresenter x:Name="Body"/>
+                    </Grid>
+                    <Grid x:Name="Tools" Visibility="Collapsed">
+                        <Thumb x:Name="Move" Cursor="SizeAll" Focusable="True" FocusVisualStyle="{StaticResource FocusVisual}"
+                               ToolTip="拖动或用方向键移动，按住 Shift 再按方向键调整大小"
+                               AutomationProperties.Name="{Binding Tag.Title, RelativeSource={RelativeSource TemplatedParent}}"
+                               DragStarted="StartDrag" DragDelta="PreviewDrag" DragCompleted="EndDrag" KeyDown="MoveWithKeys"
+                               PreviewMouseRightButtonUp="OnTileMenu" PreviewMouseLeftButtonDown="OnTilePress">
+                            <Thumb.Template>
+                                <ControlTemplate TargetType="Thumb">
+                                    <Border Background="Transparent"/>
+                                </ControlTemplate>
+                            </Thumb.Template>
+                        </Thumb>
+                        <Grid x:Name="Adornments" Visibility="Collapsed">
+                        <Border x:Name="Selected" IsHitTestVisible="False" Opacity=".55" BorderBrush="{DynamicResource FocusRing}"
+                                CornerRadius="{DynamicResource CardCornerRadius}" BorderThickness="2"/>
+                        <Border x:Name="FrameButtons" Background="{DynamicResource PopupSurface}" CornerRadius="{DynamicResource Radius8}" Margin="6,8,18,4"
+                                HorizontalAlignment="Right" VerticalAlignment="Top">
+                            <StackPanel Orientation="Horizontal">
+                                <fluent:Button Style="{StaticResource TileTool}" Click="EditTile" ToolTip="编辑磁贴" AutomationProperties.Name="编辑磁贴">
+                                    <Path Style="{StaticResource ActionIcon}" Width="14" Height="14" Data="{StaticResource EditPath}"/>
+                                </fluent:Button>
+                                <fluent:Button Style="{StaticResource TileTool}" Click="RemoveTile" ToolTip="移除磁贴" AutomationProperties.Name="移除磁贴">
+                                    <Path Style="{StaticResource ActionIcon}" Width="12" Height="12" Data="M2,2 L12,12 M2,12 L12,2"/>
+                                </fluent:Button>
+                            </StackPanel>
+                        </Border>
+                        <Grid x:Name="Grips">
+                            <Thumb x:Name="ResizeHandleNW" Tag="SizeNW" HorizontalAlignment="Left" VerticalAlignment="Top"
+                                   Cursor="SizeNWSE" Style="{StaticResource ResizeGrip}" AutomationProperties.Name="向左上调整大小"
+                                   DragStarted="StartDrag" DragDelta="PreviewDrag" DragCompleted="EndDrag"/>
+                            <Thumb x:Name="ResizeHandleN" Tag="SizeN" HorizontalAlignment="Center" VerticalAlignment="Top"
+                                   Cursor="SizeNS" Style="{StaticResource ResizeGrip}" AutomationProperties.Name="向上调整大小"
+                                   DragStarted="StartDrag" DragDelta="PreviewDrag" DragCompleted="EndDrag"/>
+                            <Thumb x:Name="ResizeHandleNE" Tag="SizeNE" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                   Cursor="SizeNESW" Style="{StaticResource ResizeGrip}" AutomationProperties.Name="向右上调整大小"
+                                   DragStarted="StartDrag" DragDelta="PreviewDrag" DragCompleted="EndDrag"/>
+                            <Thumb x:Name="ResizeHandleW" Tag="SizeW" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                   Cursor="SizeWE" Style="{StaticResource ResizeGrip}" AutomationProperties.Name="向左调整大小"
+                                   DragStarted="StartDrag" DragDelta="PreviewDrag" DragCompleted="EndDrag"/>
+                            <Thumb x:Name="ResizeHandleE" Tag="SizeE" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                   Cursor="SizeWE" Style="{StaticResource ResizeGrip}" AutomationProperties.Name="向右调整大小"
+                                   DragStarted="StartDrag" DragDelta="PreviewDrag" DragCompleted="EndDrag"/>
+                            <Thumb x:Name="ResizeHandleSW" Tag="SizeSW" HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                                   Cursor="SizeNESW" Style="{StaticResource ResizeGrip}" AutomationProperties.Name="向左下调整大小"
+                                   DragStarted="StartDrag" DragDelta="PreviewDrag" DragCompleted="EndDrag"/>
+                            <Thumb x:Name="ResizeHandleS" Tag="SizeS" HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                                   Cursor="SizeNS" Style="{StaticResource ResizeGrip}" AutomationProperties.Name="向下调整大小"
+                                   DragStarted="StartDrag" DragDelta="PreviewDrag" DragCompleted="EndDrag"/>
+                            <Thumb x:Name="ResizeHandle" Tag="Size" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                   Cursor="SizeNWSE" Style="{StaticResource ResizeGrip}" AutomationProperties.Name="向右下调整大小"
+                                   DragStarted="StartDrag" DragDelta="PreviewDrag" DragCompleted="EndDrag"/>
+                        </Grid>
+                        </Grid>
+                    </Grid>
+                </Grid>
+                <ControlTemplate.Triggers>
+                    <DataTrigger Binding="{Binding Content.Visibility, RelativeSource={RelativeSource Self}}" Value="Collapsed">
+                        <Setter TargetName="TileRoot" Property="Visibility" Value="Collapsed"/>
+                    </DataTrigger>
+                    <Trigger Property="IsMouseOver" Value="True">
+                        <Setter TargetName="Adornments" Property="Visibility" Value="Visible"/>
+                    </Trigger>
+                    <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                        <Setter TargetName="Adornments" Property="Visibility" Value="Visible"/>
+                    </Trigger>
+                    <Trigger Property="Selector.IsSelected" Value="True">
+                        <Setter TargetName="Adornments" Property="Visibility" Value="Visible"/>
+                        <Setter TargetName="Selected" Property="Opacity" Value="1"/>
+                    </Trigger>
+                    <DataTrigger Binding="{Binding Tag.IsCompact, RelativeSource={RelativeSource Self}}" Value="True">
+                        <Setter TargetName="Face" Property="Height" Value="{Binding ActualHeight, RelativeSource={RelativeSource TemplatedParent}}"/>
+                        <Setter TargetName="Face" Property="MaxHeight" Value="84"/>
+                        <Setter TargetName="Face" Property="VerticalAlignment" Value="Center"/>
+                    </DataTrigger>
+                    <MultiDataTrigger>
+                        <MultiDataTrigger.Conditions>
+                            <Condition Binding="{Binding ShowChrome, RelativeSource={RelativeSource AncestorType=local:CustomHomeView}}" Value="True"/>
+                            <Condition Binding="{Binding IsHitTestVisible, RelativeSource={RelativeSource Self}}" Value="True"/>
+                        </MultiDataTrigger.Conditions>
+                        <Setter TargetName="Tools" Property="Visibility" Value="Visible"/>
+                        <Setter TargetName="Body" Property="IsHitTestVisible" Value="False"/>
+                        <Setter TargetName="Body" Property="KeyboardNavigation.TabNavigation" Value="None"/>
+                        <Setter TargetName="Body" Property="KeyboardNavigation.DirectionalNavigation" Value="None"/>
+                    </MultiDataTrigger>
+                </ControlTemplate.Triggers>
+            </ControlTemplate>
+        </ResourceDictionary>
+    </UserControl.Resources>
+
+    <Grid>
+        <Grid x:Name="LayoutArea" Margin="18,12,18,18">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+            <Grid Margin="6,0,6,0">
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <DockPanel x:Name="EditToolbar" Grid.ColumnSpan="2" Margin="0,0,0,6" Visibility="{Binding ShowChrome, ElementName=Root, Converter={StaticResource BoolVisibility}}">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
+                        <fluent:Button Content="取消" Click="CancelEdit" Style="{StaticResource QuietButton}"/>
+                        <fluent:Button Content="完成" Style="{StaticResource PrimaryButton}" Click="SaveLayout" Margin="6,0,0,0"/>
+                    </StackPanel>
+                    <WrapPanel>
+                        <WrapPanel.Resources>
+                            <Style TargetType="fluent:Button" BasedOn="{StaticResource QuietButton}">
+                                <Setter Property="Padding" Value="9,6"/>
+                                <Setter Property="MinWidth" Value="40"/>
+                            </Style>
+                        </WrapPanel.Resources>
+                        <fluent:Button x:Name="AddButton" Click="OpenAddMenu">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Style="{StaticResource ActionIcon}" Data="M1,8 H15 M8,1 V15" Width="13" Height="13" Margin="0,0,7,0"/>
+                                <TextBlock Text="组件库"/>
+                            </StackPanel>
+                        </fluent:Button>
+                        <fluent:Button Content="图层" Click="OpenLayers"/>
+                        <fluent:Button Content="方案" Click="OpenLayouts"/>
+                        <fluent:Button x:Name="GridButton" Content="6 × 5" Click="ChooseDensity" ToolTip="网格密度"/>
+                        <fluent:Button x:Name="ScreenButton" Content="标准" Click="ChooseScreen" ToolTip="布局尺寸与预览"/>
+                        <fluent:Button x:Name="ZoomButton" Content="100%" Click="ChooseZoom" ToolTip="画布缩放 (Ctrl + 滚轮)"/>
+                        <fluent:Button Content="编辑" Click="EditSelection"/>
+                        <fluent:Button x:Name="UndoButton" Content="撤销" Click="Undo" ToolTip="撤销 (Ctrl+Z)"/>
+                        <fluent:Button x:Name="RedoButton" Content="重做" Click="Redo" ToolTip="重做 (Ctrl+Y)"/>
+                        <fluent:Button Content="历史" Click="ShowHistory"/>
+                        <fluent:Button Content="导入" Click="ImportTiles"/>
+                        <fluent:Button Content="导出" Click="ExportTiles"/>
+                        <fluent:Button Content="预览" Click="TogglePreview" ToolTip="按住空格预览，松开返回编辑"/>
+                    </WrapPanel>
+                </DockPanel>
+                <Grid>
+                    <Grid.Style>
+                        <Style TargetType="Grid">
+                            <Setter Property="Margin" Value="0,0,0,0"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsEditing, ElementName=Root}" Value="True">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Setter Property="Grid.Row" Value="1"/>
+                                    <Setter Property="Grid.ColumnSpan" Value="2"/>
+                                    <Setter Property="Margin" Value="0,8,0,0"/>
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding ShowTask}" Value="True">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Grid.Style>
+                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Session.InstanceError}" Style="{StaticResource ErrorMessage}" MaxHeight="44" ToolTip="{Binding Session.InstanceError}"/>
+                        <TextBlock Text="{Binding LaunchError}" Style="{StaticResource ErrorMessage}" MaxHeight="44" ToolTip="{Binding LaunchError}"/>
+                        <TextBlock Text="{Binding LaunchHint}" Visibility="{Binding LaunchHint, Converter={StaticResource TextVisibility}}"/>
+                        <StackPanel Visibility="{Binding ShowTask, Converter={StaticResource BoolVisibility}}">
+                            <TextBlock Text="{Binding LaunchStage}" TextTrimming="CharacterEllipsis" ToolTip="{Binding LaunchStage}" AutomationProperties.LiveSetting="Polite"/>
+                            <DockPanel Visibility="{Binding Session.LaunchTask.ShowProgress, Converter={StaticResource BoolVisibility}, FallbackValue=Collapsed}">
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding Session.LaunchTask.ProgressLabel}" Margin="8,0,0,0"/>
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding Session.LaunchTask.Speed}" Style="{StaticResource Caption}" Margin="8,0,0,0"/>
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding Session.LaunchTask.DownloadLabel}" Style="{StaticResource Caption}" Margin="8,0,0,0"/>
+                                <ProgressBar Value="{Binding Session.LaunchTask.Percent, Mode=OneWay}" VerticalAlignment="Center"
+                                             IsIndeterminate="{Binding Session.LaunchTask.IsIndeterminate, Mode=OneWay}" AutomationProperties.Name="启动进度"/>
+                            </DockPanel>
+                        </StackPanel>
+                    </StackPanel>
+                    <fluent:Button Grid.Column="1" Command="{Binding Session.CancelTask}" CommandParameter="{Binding Session.LaunchTask}"
+                                   Content="{Binding Session.LaunchTask.CancelText}" Visibility="{Binding ShowTask, Converter={StaticResource BoolVisibility}}"/>
+                    <fluent:Button Grid.Column="1" Content="查看错误详情" Command="{Binding Session.ShowTaskError}" CommandParameter="{Binding Session.LaunchTask}"
+                                   Visibility="{Binding Session.LaunchTask.HasFailure, Converter={StaticResource BoolVisibility}, FallbackValue=Collapsed}"/>
+                </Grid>
+            </Grid>
+            <Grid Grid.Row="1">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                <Border x:Name="SidePanel" Width="292" Padding="12" Background="{DynamicResource Surface}" CornerRadius="{DynamicResource CardCornerRadius}"
+                        Margin="0,0,10,0" Visibility="Collapsed">
+                    <DockPanel>
+                        <DockPanel DockPanel.Dock="Top" Margin="2,0,0,8">
+                            <fluent:Button Style="{StaticResource TileTool}" DockPanel.Dock="Right" Click="CloseSide" AutomationProperties.Name="关闭侧栏">
+                                <Path Style="{StaticResource ActionIcon}" Width="12" Height="12" Data="M2,2 L12,12 M2,12 L12,2"/>
+                            </fluent:Button>
+                            <TextBlock x:Name="PanelTitle" VerticalAlignment="Center" Style="{StaticResource SectionTitle}"/>
+                        </DockPanel>
+                        <Grid>
+                            <ContentControl x:Name="LibraryHost" Visibility="Collapsed" Focusable="False"
+                                            HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+                            <ScrollViewer x:Name="Layers" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
+                                <StackPanel x:Name="LayerList"/>
+                            </ScrollViewer>
+                        </Grid>
+                    </DockPanel>
+                </Border>
+                <ScrollViewer x:Name="TileScroll" Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
+                    <Grid x:Name="Workspace" MinHeight="340" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Grid.LayoutTransform><ScaleTransform x:Name="CanvasScale"/></Grid.LayoutTransform>
+                        <local:HomeGridLines x:Name="Slots" Opacity="0" IsHitTestVisible="False" Visibility="{Binding IsEditing, ElementName=Root, Converter={StaticResource BoolVisibility}}"/>
+                        <Canvas x:Name="Board" SizeChanged="BoardResized" ClipToBounds="True" UseLayoutRounding="True" AutomationProperties.Name="主页磁贴"
+                                Background="Transparent" Focusable="True" FocusVisualStyle="{x:Null}" AllowDrop="True"
+                                DragOver="LibraryOver" Drop="LibraryDrop" MouseLeftButtonDown="StartBox" MouseMove="MoveBox"
+                                MouseLeftButtonUp="FinishBox" LostMouseCapture="LostBox">
+                            <ContentControl x:Name="Sample" Template="{StaticResource TileFrame}" Visibility="Collapsed"
+                                            IsHitTestVisible="False" Focusable="False" KeyboardNavigation.TabNavigation="None" ClipToBounds="True"/>
+                        </Canvas>
+                        <local:HomeDragGuides x:Name="Guides" IsHitTestVisible="False" ClipToBounds="True"/>
+                        <Canvas x:Name="DragLayer" IsHitTestVisible="False" ClipToBounds="True"/>
+                    </Grid>
+                </ScrollViewer>
+                <Grid x:Name="Editor" Grid.Column="2" Visibility="Collapsed" Width="370" MinWidth="316">
+                    <Thumb HorizontalAlignment="Left" Width="10" Cursor="SizeWE" Focusable="False" DragDelta="ResizeInspector" ToolTip="调整属性面板宽度">
+                        <Thumb.Template><ControlTemplate TargetType="Thumb">
+                            <Border Background="Transparent"><Border Width="3" Height="42" CornerRadius="1.5" Background="{DynamicResource BorderBrush}"/></Border>
+                        </ControlTemplate></Thumb.Template>
+                    </Thumb>
+                    <Border x:Name="EditorSurface" Margin="10,0,0,0" Padding="14" Background="{DynamicResource PopupSurface}"
+                            CornerRadius="{DynamicResource CardCornerRadius}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="{DynamicResource OutlineThickness}">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Top">
+                                <TextBlock x:Name="EditorTitle" Style="{StaticResource SectionTitle}" TextTrimming="CharacterEllipsis"/>
+                                <TextBox x:Name="Search" Margin="0,10,0,6" TextChanged="SearchFields" AutomationProperties.Name="搜索属性" ToolTip="搜索属性"/>
+                            </StackPanel>
+                            <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+                                <TextBlock x:Name="FormError" Style="{StaticResource ErrorMessage}" MaxHeight="48" TextWrapping="Wrap"/>
+                                <WrapPanel HorizontalAlignment="Right">
+                                    <fluent:Button Content="取消" Click="CloseEditor" Style="{StaticResource QuietButton}"/>
+                                    <fluent:Button Content="应用" Style="{StaticResource PrimaryButton}" Click="ApplyContent" Margin="8,0,0,0"/>
+                                </WrapPanel>
+                            </StackPanel>
+                            <ScrollViewer x:Name="FormScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <StackPanel Margin="0,0,6,0">
+                                    <StackPanel x:Name="Form"/>
+                                    <WrapPanel Margin="0,8,0,0">
+                                        <fluent:Button Content="外观预设" Click="ChooseLook" Style="{StaticResource QuietButton}"/>
+                                        <fluent:Button Content="复制组件" Click="DuplicateTile" Style="{StaticResource QuietButton}"/>
+                                        <fluent:Button Content="恢复默认" Click="ResetTile" Style="{StaticResource QuietButton}"/>
+                                        <fluent:Button Content="复制外观" Click="CopyStyle" Style="{StaticResource QuietButton}"/>
+                                        <fluent:Button x:Name="Paste" Content="粘贴外观" Click="PasteStyle" Style="{StaticResource QuietButton}"/>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </DockPanel>
+                    </Border>
+                </Grid>
+                <fluent:Button x:Name="BackToEdit" Grid.Column="1" Content="返回编辑" HorizontalAlignment="Right"
+                               VerticalAlignment="Top" Margin="8" Click="TogglePreview" Visibility="Collapsed" Style="{StaticResource QuietButton}"/>
+                <DockPanel Grid.Row="1" Grid.ColumnSpan="3" Margin="6,6,6,0" Visibility="{Binding ShowChrome, ElementName=Root, Converter={StaticResource BoolVisibility}}">
+                    <fluent:Button x:Name="RestoreButton" DockPanel.Dock="Right" Content="恢复草稿" Visibility="Collapsed" Click="RestoreDraft" Style="{StaticResource QuietButton}"/>
+                    <TextBlock x:Name="EditHint" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" AutomationProperties.LiveSetting="Polite"/>
+                </DockPanel>
+            </Grid>
+        </Grid>
+    </Grid>
+</UserControl>

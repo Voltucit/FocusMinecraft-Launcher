@@ -10,10 +10,10 @@
             <Setter Property="MinHeight" Value="36"/><Setter Property="Foreground" Value="{DynamicResource MutedText}"/>
             <Setter Property="FocusVisualStyle" Value="{StaticResource FocusVisual}"/>
             <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">
-                <Border x:Name="Frame" Padding="12,8" CornerRadius="{DynamicResource Radius6}" Background="Transparent"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+                <ui:StateBorder x:Name="Frame" Padding="12,8" CornerRadius="{DynamicResource Radius6}" Fill="Transparent"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></ui:StateBorder>
                 <ControlTemplate.Triggers>
-                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="Background" Value="{DynamicResource ControlHover}"/></Trigger>
-                    <Trigger Property="IsChecked" Value="True"><Setter TargetName="Frame" Property="Background" Value="{DynamicResource Surface}"/><Setter Property="Foreground" Value="{DynamicResource AppText}"/><Setter Property="FontWeight" Value="SemiBold"/></Trigger>
+                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="Fill" Value="{DynamicResource ControlHover}"/></Trigger>
+                    <Trigger Property="IsChecked" Value="True"><Setter TargetName="Frame" Property="Fill" Value="{DynamicResource Surface}"/><Setter Property="Foreground" Value="{DynamicResource AppText}"/><Setter Property="FontWeight" Value="SemiBold"/></Trigger>
                     <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="{DynamicResource AccountDisabledOpacity}"/></Trigger>
                     <MultiDataTrigger><MultiDataTrigger.Conditions>
                         <Condition Binding="{Binding Path=(ui:ThemeVisuals.IsFlat), RelativeSource={RelativeSource Self}}" Value="True"/>
@@ -37,7 +37,7 @@
                         </Border>
                     </DataTemplate>
 </UserControl.Resources>
-    <Grid>
+    <Grid ui:UiMotion.Route="{Binding IsHome}">
         <Grid x:Name="ClassicHome" Margin="32,24" IsVisibleChanged="ClassicVisibilityChanged" Visibility="{Binding IsClassicHome, Converter={StaticResource BoolVisibility}}">
             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="32"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
             <Border Width="{Binding PanelWidth}" BorderBrush="{DynamicResource SubtleBorder}" BorderThickness="0,0,1,0" Padding="0,0,24,0">
@@ -97,6 +97,8 @@
         </Grid>
         <home:MinimalHomeView Visibility="{Binding IsMinimalHome, Converter={StaticResource BoolVisibility}}"/>
         <home:CenteredHomeView Visibility="{Binding IsCenteredHome, Converter={StaticResource BoolVisibility}}"/>
+        <ContentControl x:Name="CustomHost" Visibility="{Binding IsCustomHome, Converter={StaticResource BoolVisibility}}" Focusable="False"
+                        HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" IsVisibleChanged="CustomVisibilityChanged"/>
         <home:InstanceSelectionPage DataContext="{Binding InstanceSelection}" Visibility="{Binding DataContext.IsSelectingInstance, RelativeSource={RelativeSource AncestorType=home:HomePage}, Converter={StaticResource BoolVisibility}}"/>
         <instances:InstanceWorkspacePage DataContext="{Binding Workspace}" Visibility="{Binding DataContext.IsManagingInstance, RelativeSource={RelativeSource AncestorType=home:HomePage}, Converter={StaticResource BoolVisibility}}"/>
     </Grid>

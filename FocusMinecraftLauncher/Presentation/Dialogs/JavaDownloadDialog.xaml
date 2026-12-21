@@ -36,15 +36,15 @@
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                             <Border x:Name="Ring" Width="18" Height="18" CornerRadius="9" BorderThickness="1.5"
                                     BorderBrush="{DynamicResource SubtleBorder}" VerticalAlignment="Top" Margin="0,2,0,0">
-                                <Border x:Name="Dot" Width="8" Height="8" CornerRadius="4"
-                                        Background="{DynamicResource AccentText}" Visibility="Collapsed"
+                                <visual:FadeBorder x:Name="Dot" Width="8" Height="8" CornerRadius="4"
+                                        Background="{DynamicResource AccentText}" TargetOpacity="0"
                                         HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Border>
                             <ContentPresenter Grid.Column="1" Margin="10,0,0,0"/>
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Dot" Property="Visibility" Value="Visible"/>
+                                <Setter TargetName="Dot" Property="TargetOpacity" Value="1"/>
                                 <Setter TargetName="Ring" Property="BorderBrush" Value="{DynamicResource AccentText}"/>
                             </Trigger>
                             <Trigger Property="IsMouseOver" Value="True">

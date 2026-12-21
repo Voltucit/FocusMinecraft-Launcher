@@ -1,0 +1,83 @@
+<UserControl x:Class="FocusMinecraftLauncher.Features.Settings.Views.SkinLibraryPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:fluent="http://schemas.lepo.co/wpfui/2022/xaml"
+             Focusable="False">
+    <Grid x:Name="Library" Margin="0,0,8,0">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <WrapPanel Margin="0,0,0,6">
+            <fluent:Button Content="导出当前主页" Click="Export" Margin="0,0,8,8"/>
+            <fluent:Button Content="打开皮肤目录" Click="OpenFolder" Margin="0,0,8,8" ToolTip="FMLauncher\skin"/>
+            <fluent:Button Content="自动切换" Click="ConfigureRules" Margin="0,0,8,8"/>
+            <fluent:Button Content="恢复上一套" Click="Restore" IsEnabled="{Binding Session.HasPreviousSkin}"
+                           Style="{StaticResource QuietButton}" Margin="0,0,0,8"/>
+        </WrapPanel>
+        <TextBlock x:Name="Error" Grid.Row="1" Style="{StaticResource ErrorMessage}" Margin="0,0,0,8"/>
+        <ListBox x:Name="Skins" Grid.Row="2" AutomationProperties.Name="本地皮肤包" SelectionMode="Single"
+                 SelectedValuePath="FileName" TextSearch.TextPath="Name">
+            <ListBox.ItemContainerStyle>
+                <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+                    <Setter Property="AutomationProperties.Name" Value="{Binding AccessibleName}"/>
+                </Style>
+            </ListBox.ItemContainerStyle>
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Border Width="148" Height="90" Padding="6" Margin="0,0,16,0" VerticalAlignment="Center"
+                                Background="{DynamicResource Surface}" BorderBrush="{DynamicResource SubtleBorder}"
+                                BorderThickness="1" CornerRadius="{DynamicResource Radius8}">
+                            <Grid>
+                                <Image Source="{Binding Thumbnail}" Stretch="Uniform" IsHitTestVisible="False"/>
+                                <TextBlock Text="无法预览" Style="{StaticResource Muted}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Visibility="{Binding Valid, Converter={StaticResource NotVisibility}}"/>
+                            </Grid>
+                        </Border>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Right" Text="已收藏" Foreground="{DynamicResource AccentText}"
+                                           VerticalAlignment="Center" Margin="8,0,0,0"
+                                           Visibility="{Binding Favorite, Converter={StaticResource BoolVisibility}}"/>
+                                <TextBlock Text="{Binding Name}" ToolTip="{Binding FileName}" Style="{StaticResource SectionTitle}"
+                                           TextTrimming="CharacterEllipsis"/>
+                            </DockPanel>
+                            <TextBlock Text="{Binding Byline}" Style="{StaticResource Muted}" Margin="0,4,0,0"
+                                       TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding Byline}"
+                                       Visibility="{Binding Byline, Converter={StaticResource TextVisibility}}"/>
+                            <TextBlock Text="{Binding Description}" Margin="0,6,0,0" TextWrapping="Wrap"
+                                       TextTrimming="CharacterEllipsis" MaxHeight="40" LineHeight="20"
+                                       Visibility="{Binding Description, Converter={StaticResource TextVisibility}}">
+                                <TextBlock.ToolTip>
+                                    <TextBlock Text="{Binding Description}" TextWrapping="Wrap" MaxWidth="400"/>
+                                </TextBlock.ToolTip>
+                            </TextBlock>
+                            <TextBlock Text="{Binding Issue}" Style="{StaticResource ErrorMessage}" Margin="0,4,0,0"/>
+                        </StackPanel>
+                    </Grid>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+        <TextBlock x:Name="Empty" Grid.Row="2" Style="{StaticResource Muted}" TextAlignment="Center" Margin="12"
+                   HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"
+                   AutomationProperties.LiveSetting="Polite" Text="正在读取皮肤包…"/>
+        <WrapPanel Grid.Row="3" DataContext="{Binding SelectedItem, ElementName=Skins}"
+                   Visibility="{Binding SelectedItem, ElementName=Skins, Converter={StaticResource ObjectVisibility}}">
+            <fluent:Button Content="应用" Click="Apply" Style="{StaticResource PrimaryButton}" MinWidth="88"
+                           Margin="0,12,8,0" IsEnabled="{Binding Valid}"/>
+            <fluent:Button Content="预览编辑" Click="Preview" Margin="0,12,8,0" IsEnabled="{Binding Valid}"/>
+            <fluent:Button Content="{Binding FavoriteLabel}" Click="Favorite" Style="{StaticResource QuietButton}" MinWidth="82"
+                           Margin="0,12,8,0" IsEnabled="{Binding Valid}"/>
+            <fluent:Button Content="复制" Click="Duplicate" Style="{StaticResource QuietButton}"
+                           Margin="0,12,8,0" IsEnabled="{Binding Valid}"/>
+            <fluent:Button Content="删除" Click="Delete" Style="{StaticResource DangerButton}" Margin="0,12,0,0"/>
+        </WrapPanel>
+    </Grid>
+</UserControl>

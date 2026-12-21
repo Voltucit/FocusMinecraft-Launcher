@@ -3,7 +3,63 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="clr-namespace:FocusMinecraftLauncher.Presentation.Controls"
              xmlns:fluent="http://schemas.lepo.co/wpfui/2022/xaml"
+             xmlns:home="clr-namespace:FocusMinecraftLauncher.Features.Home.Models"
              xmlns:local="clr-namespace:FocusMinecraftLauncher.Features.Settings.Views" Focusable="False">
+    <UserControl.Resources>
+        <Style x:Key="ColorPresetList" TargetType="ListBox" BasedOn="{StaticResource {x:Type ListBox}}">
+            <Setter Property="SelectedValuePath" Value="Id"/>
+            <Setter Property="IsSynchronizedWithCurrentItem" Value="False"/>
+            <Setter Property="KeyboardNavigation.TabNavigation" Value="Once"/>
+            <Setter Property="ItemsPanel">
+                <Setter.Value><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></Setter.Value>
+            </Setter>
+            <Setter Property="Template">
+                <Setter.Value><ControlTemplate TargetType="ListBox"><ItemsPresenter/></ControlTemplate></Setter.Value>
+            </Setter>
+            <Setter Property="ItemContainerStyle">
+                <Setter.Value>
+                    <Style TargetType="ListBoxItem">
+                        <Setter Property="Margin" Value="2"/>
+                        <Setter Property="MinHeight" Value="40"/>
+                        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusVisual}"/>
+                        <Setter Property="AutomationProperties.Name" Value="{Binding Label}"/>
+                        <Setter Property="ToolTip" Value="{Binding Label}"/>
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ListBoxItem">
+                                    <ui:StateBorder x:Name="Tile" Fill="Transparent" BorderThickness="1"
+                                                    BorderBrush="Transparent" CornerRadius="{DynamicResource ControlCornerRadius}">
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                            <Grid Width="22" Height="22">
+                                                <Ellipse Fill="{Binding Color}" Stroke="{DynamicResource SubtleBorder}" StrokeThickness="1"/>
+                                                <Path x:Name="Check" Data="M5,11 L9,15 L17,7" Stroke="{Binding CheckBrush}" StrokeThickness="2"
+                                                      StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Visibility="Collapsed"/>
+                                            </Grid>
+                                            <TextBlock x:Name="NameLabel" Text="{Binding Name}" Foreground="{DynamicResource AppText}"
+                                                       Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </ui:StateBorder>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="Tile" Property="Fill" Value="{DynamicResource ControlHover}"/>
+                                            <Setter TargetName="Tile" Property="BorderBrush" Value="{DynamicResource SubtleBorder}"/>
+                                        </Trigger>
+                                        <Trigger Property="IsSelected" Value="True">
+                                            <Setter TargetName="Tile" Property="Fill" Value="{DynamicResource SelectionBackground}"/>
+                                            <Setter TargetName="Tile" Property="BorderBrush" Value="{DynamicResource FocusRing}"/>
+                                            <Setter TargetName="NameLabel" Property="Foreground" Value="{DynamicResource SelectedText}"/>
+                                            <Setter TargetName="NameLabel" Property="FontWeight" Value="SemiBold"/>
+                                            <Setter TargetName="Check" Property="Visibility" Value="Visible"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,8,24">
         <Border Style="{StaticResource GlassCard}" VerticalAlignment="Top">
             <StackPanel>
@@ -18,15 +74,65 @@
                         <ui:SettingRow Title="主题">
                             <ui:AnimatedComboBox ItemsSource="{Binding Themes}" SelectedItem="{Binding Session.Theme, Mode=TwoWay}" AutomationProperties.Name="界面主题"/>
                         </ui:SettingRow>
+                        <ui:SettingRow Title="配色预设">
+                            <Grid>
+                                <ListBox Style="{StaticResource ColorPresetList}" ItemsSource="{Binding GlassColorPresets}"
+                                         SelectedValue="{Binding Session.GlassColorPresetId, Mode=TwoWay}"
+                                         Visibility="{Binding Session.IsBlurTheme, Converter={StaticResource BoolVisibility}}"
+                                         AutomationProperties.Name="模糊主题配色预设"/>
+                                <ListBox Style="{StaticResource ColorPresetList}" ItemsSource="{Binding FlatColorPresets}"
+                                         SelectedValue="{Binding Session.FlatColorPresetId, Mode=TwoWay}"
+                                         Visibility="{Binding Session.IsFlatTheme, Converter={StaticResource BoolVisibility}}"
+                                         AutomationProperties.Name="极简主题配色预设"/>
+                                <ListBox Style="{StaticResource ColorPresetList}" ItemsSource="{Binding SoftColorPresets}"
+                                         SelectedValue="{Binding Session.SoftColorPresetId, Mode=TwoWay}"
+                                         Visibility="{Binding Session.IsSoftTheme, Converter={StaticResource BoolVisibility}}"
+                                         AutomationProperties.Name="柔和主题配色预设"/>
+                            </Grid>
+                        </ui:SettingRow>
+                        <ui:SettingRow Title="隐藏标题栏和侧栏背景">
+                            <fluent:ToggleSwitch IsChecked="{Binding Session.HideBarBackgrounds, Mode=TwoWay}"
+                                                 OnContent="已开启" OffContent="已关闭" HorizontalAlignment="Left"
+                                                 Foreground="{DynamicResource AppText}" FocusVisualStyle="{StaticResource FocusVisual}"
+                                                 AutomationProperties.Name="隐藏标题栏和侧栏背景"/>
+                        </ui:SettingRow>
                         <ui:SettingRow Title="背景图片">
                             <StackPanel>
                                 <TextBlock Text="{Binding Session.BackgroundImageName}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Session.BackgroundImageName}" Margin="0,0,0,8"/>
                                 <WrapPanel>
                                     <fluent:Button Content="{Binding BackgroundActionText}" Command="{Binding BrowseBackground}" Margin="0,0,8,0" AutomationProperties.Name="选择当前主题背景图片"/>
-                                    <fluent:Button Content="恢复默认" Command="{Binding ResetBackground}" Style="{StaticResource QuietButton}"/>
+                                    <fluent:Button Content="恢复默认" Command="{Binding ResetBackground}" Style="{StaticResource QuietButton}" Margin="0,0,12,0"/>
+                                    <CheckBox Content="静态模式" IsChecked="{Binding Session.WallpaperStaticMode, Mode=TwoWay}"
+                                              VerticalAlignment="Center" AutomationProperties.Name="Wallpaper Engine 静态模式"
+                                              ToolTip="Wallpaper Engine 仅显示壁纸预览图，降低内存占用"/>
                                 </WrapPanel>
                                 <TextBlock Text="{Binding Session.BackgroundError}" Style="{StaticResource ErrorMessage}" Margin="0,8,0,0"/>
                             </StackPanel>
+                        </ui:SettingRow>
+                        <ui:SettingRow Title="图片大小" Visibility="{Binding Session.ShowImageBackground, Converter={StaticResource BoolVisibility}}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="136"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="52"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <ui:AnimatedComboBox ItemsSource="{Binding BackgroundSizeOptions}"
+                                                     DisplayMemberPath="Label" SelectedValuePath="Value"
+                                                     SelectedValue="{Binding Session.BackgroundImageMode, Mode=TwoWay}"
+                                                     AutomationProperties.Name="背景图片显示方式"/>
+                                <Slider Grid.Column="1" Margin="14,0,0,0" MinHeight="32" VerticalAlignment="Center"
+                                        Minimum="10" Maximum="300" TickFrequency="1" IsSnapToTickEnabled="True"
+                                        SmallChange="1" LargeChange="10" IsMoveToPointEnabled="True"
+                                        Value="{Binding Session.BackgroundImageZoom, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                        FocusVisualStyle="{StaticResource FocusVisual}" AutomationProperties.Name="背景图片缩放比例"
+                                        ToolTip="按原图比例居中缩放"/>
+                                <TextBlock Grid.Column="2" Text="{Binding Session.BackgroundImageZoom, StringFormat={}{0:0}%}"
+                                           HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                <fluent:Button Grid.Column="3" Margin="8,0,0,0" Content="重置大小"
+                                               Command="{Binding ResetBackgroundSize}" Style="{StaticResource QuietButton}"
+                                               AutomationProperties.Name="重置背景图片大小"/>
+                            </Grid>
                         </ui:SettingRow>
                         <ui:AnimatedExpander IsExpanded="{Binding IsWallpaperExpanded, Mode=TwoWay}" Margin="0,8,0,0" AutomationProperties.Name="Wallpaper Engine 壁纸">
                             <ui:AnimatedExpander.Header>
@@ -97,8 +203,6 @@
                                                HorizontalAlignment="Center" Margin="0,8,0,8"
                                                Visibility="{Binding HasMoreWallpapers, Converter={StaticResource BoolVisibility}}"/>
                                 <TextBlock Text="{Binding Session.WallpaperName}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Session.WallpaperName}" Margin="0,4,0,8"/>
-                                <CheckBox Content="静态模式" IsChecked="{Binding Session.WallpaperStaticMode, Mode=TwoWay}"
-                                          ToolTip="仅显示预览图，降低内存占用" AutomationProperties.Name="Wallpaper Engine 静态模式" Margin="0,0,0,12"/>
                                 <ui:AnimatedExpander IsExpanded="{Binding IsWallpaperPropertiesExpanded, Mode=TwoWay}" Margin="0,0,0,8"
                                                      Visibility="{Binding HasWallpaperProperties, Converter={StaticResource BoolVisibility}}"
                                                      AutomationProperties.Name="壁纸设置">
@@ -111,10 +215,7 @@
                                         <local:WallpaperPropertiesEditor ItemsSource="{Binding WallpaperProperties}"/>
                                     </StackPanel>
                                 </ui:AnimatedExpander>
-                                <WrapPanel>
-                                    <fluent:Button Content="刷新列表" Command="{Binding RefreshWallpaperList}" Margin="0,0,8,8"/>
-                                    <fluent:Button Content="恢复默认" Command="{Binding ClearWallpaper}" Style="{StaticResource QuietButton}" Margin="0,0,8,8"/>
-                                </WrapPanel>
+                                <fluent:Button Content="刷新列表" Command="{Binding RefreshWallpaperList}" HorizontalAlignment="Left" Margin="0,0,0,8"/>
                                 <TextBlock Text="{Binding Session.WallpaperError}" Style="{StaticResource ErrorMessage}"/>
                             </StackPanel>
                         </ui:AnimatedExpander>
@@ -137,20 +238,10 @@
                                 <CheckBox Content="启用动态模糊" IsChecked="{Binding Session.DynamicBlurEnabled, Mode=TwoWay}"
                                           AutomationProperties.Name="启用背景动态模糊"/>
                             </ui:SettingRow>
-                        <ui:SettingRow Title="配色预设" Visibility="{Binding Session.IsFlatTheme, Converter={StaticResource BoolVisibility}}">
-                            <ui:AnimatedComboBox ItemsSource="{Binding FlatColorPresets}" DisplayMemberPath="Name" SelectedValuePath="Id"
-                                                 SelectedValue="{Binding Session.FlatColorPresetId, Mode=TwoWay}"
-                                                 AutomationProperties.Name="极简主题配色预设"/>
-                        </ui:SettingRow>
                         <ui:SettingRow Title="夜间模式" Visibility="{Binding Session.IsFlatTheme, Converter={StaticResource BoolVisibility}}">
                             <fluent:ToggleSwitch IsChecked="{Binding Session.FlatNightMode, Mode=TwoWay}" OnContent="已开启" OffContent="已关闭"
                                                  HorizontalAlignment="Left" Foreground="{DynamicResource AppText}"
                                                  FocusVisualStyle="{StaticResource FocusVisual}" AutomationProperties.Name="极简主题夜间模式"/>
-                        </ui:SettingRow>
-                        <ui:SettingRow Title="配色预设" Visibility="{Binding Session.IsSoftTheme, Converter={StaticResource BoolVisibility}}">
-                            <ui:AnimatedComboBox ItemsSource="{Binding SoftColorPresets}" DisplayMemberPath="Name" SelectedValuePath="Id"
-                                                 SelectedValue="{Binding Session.SoftColorPresetId, Mode=TwoWay}"
-                                                 AutomationProperties.Name="柔和主题配色预设"/>
                         </ui:SettingRow>
                         <ui:SettingRow Title="夜间模式" Visibility="{Binding Session.IsSoftTheme, Converter={StaticResource BoolVisibility}}">
                             <fluent:ToggleSwitch IsChecked="{Binding Session.SoftNightMode, Mode=TwoWay}" OnContent="已开启" OffContent="已关闭"
@@ -171,7 +262,33 @@
                     </ui:AnimatedExpander.Header>
                     <StackPanel>
                         <local:HomeLayoutSelector Margin="0,12,-12,12"/>
+                        <fluent:Button Command="{Binding EditHomeLayout}" HorizontalAlignment="Right" Margin="0,0,0,12">
+                            <fluent:Button.Style>
+                                <Style TargetType="fluent:Button" BasedOn="{StaticResource PrimaryButton}">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Session.HomeLayout}" Value="{x:Static home:HomeLayout.Custom}">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </fluent:Button.Style>
+                            <StackPanel Orientation="Horizontal">
+                                <Path Style="{StaticResource ActionIcon}" Width="16" Height="16" Margin="0,0,8,0"
+                                      Data="M3,13 L14,2 Q15,1 16,2 L18,4 Q19,5 18,6 L7,17 L2,18 Z M12,4 L16,8"/>
+                                <TextBlock Text="编辑布局" Foreground="{DynamicResource PrimaryForeground}"/>
+                            </StackPanel>
+                        </fluent:Button>
                         <ui:SettingRow Title="主页内容" Description="仅经典布局显示">
+                            <ui:SettingRow.Style>
+                                <Style TargetType="ui:SettingRow">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Session.HomeLayout}" Value="{x:Static home:HomeLayout.Custom}">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </ui:SettingRow.Style>
                             <WrapPanel>
                                 <CheckBox Content="启动器更新记录" IsChecked="{Binding Session.ShowLauncherUpdates, Mode=TwoWay}" AutomationProperties.Name="显示启动器更新记录" Margin="0,0,24,0"/>
                                 <CheckBox Content="游戏更新记录" IsChecked="{Binding Session.ShowGameUpdates, Mode=TwoWay}" AutomationProperties.Name="显示游戏更新记录"/>

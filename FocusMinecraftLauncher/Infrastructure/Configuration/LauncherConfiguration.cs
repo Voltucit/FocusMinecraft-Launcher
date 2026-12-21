@@ -219,12 +219,12 @@ public sealed class LauncherConfiguration
             ["homeContent"] = new JsonObject { ["showLauncherUpdates"] = true, ["showGameUpdates"] = true },
             ["themes"] = new JsonObject
             {
-                ["Glass"] = new JsonObject { ["glassTransparency"] = 50, ["backgroundBlur"] = 50, ["dynamicBlurEnabled"] = false, ["backgroundImage"] = "", ["backgroundImageName"] = "" },
+                ["Glass"] = new JsonObject { ["colorPreset"] = "", ["accentColor"] = Presentation.UiTheme.DefaultGlassAccent, ["glassTransparency"] = 50, ["backgroundBlur"] = 50, ["dynamicBlurEnabled"] = false, ["backgroundImage"] = "", ["backgroundImageName"] = "" },
                 ["MinimalistFlat"] = new JsonObject { ["colorPreset"] = "", ["accentColor"] = Presentation.UiTheme.DefaultFlatAccent, ["nightMode"] = false, ["backgroundBlur"] = 0, ["backgroundImage"] = "", ["backgroundImageName"] = "" },
                 ["SoftUI"] = new JsonObject { ["colorPreset"] = "", ["accentColor"] = Presentation.UiTheme.DefaultSoftAccent, ["nightMode"] = false, ["backgroundBlur"] = 0, ["backgroundImage"] = "", ["backgroundImageName"] = "" },
             },
             // 三种主页的定制项分别保留；当前没有额外编辑项时保持空对象。
-            ["homeLayouts"] = new JsonObject { ["Classic"] = new JsonObject(), ["Minimal"] = new JsonObject(), ["Centered"] = new JsonObject() }
+            ["homeLayouts"] = new JsonObject { ["Classic"] = new JsonObject(), ["Minimal"] = new JsonObject(), ["Centered"] = new JsonObject(), ["Custom"] = new JsonObject() }
         },
         ["selection"] = new JsonObject { ["instanceId"] = null },
         ["window"] = new JsonObject { ["closeBehavior"] = "Ask", ["minimizeToTray"] = false },

@@ -25,8 +25,8 @@
                 </DataTrigger>
             </Style.Triggers>
         </Style>
-        <Style x:Key="TypeCard" TargetType="Border">
-            <Setter Property="Background" Value="{DynamicResource Surface}"/>
+        <Style x:Key="TypeCard" TargetType="visual:StateBorder">
+            <Setter Property="Fill" Value="{DynamicResource Surface}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource SubtleBorder}"/>
             <Setter Property="BorderThickness" Value="{DynamicResource OutlineThickness}"/>
             <Setter Property="CornerRadius" Value="{DynamicResource Radius12}"/>
@@ -35,13 +35,13 @@
             <Setter Property="Cursor" Value="Hand"/>
             <Style.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="{DynamicResource ControlHover}"/>
+                    <Setter Property="Fill" Value="{DynamicResource ControlHover}"/>
                 </Trigger>
             </Style.Triggers>
         </Style>
-        <Style x:Key="TypeCardSelected" TargetType="Border" BasedOn="{StaticResource TypeCard}">
+        <Style x:Key="TypeCardSelected" TargetType="visual:StateBorder" BasedOn="{StaticResource TypeCard}">
             <Setter Property="BorderBrush" Value="{DynamicResource AccentText}"/>
-            <Setter Property="Background" Value="{DynamicResource SelectionBackground}"/>
+            <Setter Property="Fill" Value="{DynamicResource SelectionBackground}"/>
         </Style>
         <Style x:Key="IconTile" TargetType="Border">
             <Setter Property="Background" Value="{DynamicResource ControlHover}"/>
@@ -67,7 +67,7 @@
             <TextBlock x:Name="Subtitle" Text="选择账号类型。" Style="{StaticResource Muted}" Margin="0,6,0,20" TextWrapping="Wrap"/>
 
             <StackPanel x:Name="TypeStep">
-                <Border x:Name="MicrosoftCard" Style="{StaticResource TypeCard}" Tag="Microsoft" MouseLeftButtonDown="PickType" KeyDown="PickTypeKey" Focusable="True"
+                <visual:StateBorder x:Name="MicrosoftCard" Style="{StaticResource TypeCard}" Tag="Microsoft" MouseLeftButtonDown="PickType" KeyDown="PickTypeKey" Focusable="True"
                         AutomationProperties.Name="Microsoft 正版账号">
                     <Grid>
                         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -80,8 +80,8 @@
                             <TextBlock Text="用微软账号登录，可进正版服务器、读取皮肤与披风。" Style="{StaticResource ChoiceNote}"/>
                         </StackPanel>
                     </Grid>
-                </Border>
-                <Border x:Name="OfflineCard" Style="{StaticResource TypeCard}" Tag="Offline" MouseLeftButtonDown="PickType" KeyDown="PickTypeKey" Focusable="True"
+                </visual:StateBorder>
+                <visual:StateBorder x:Name="OfflineCard" Style="{StaticResource TypeCard}" Tag="Offline" MouseLeftButtonDown="PickType" KeyDown="PickTypeKey" Focusable="True"
                         AutomationProperties.Name="离线账号">
                     <Grid>
                         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -94,8 +94,8 @@
                             <TextBlock Text="只用一个玩家名称，不需要密码，也不能进入正版服务器。" Style="{StaticResource ChoiceNote}"/>
                         </StackPanel>
                     </Grid>
-                </Border>
-                <Border x:Name="YggdrasilCard" Style="{StaticResource TypeCard}" Tag="Yggdrasil" MouseLeftButtonDown="PickType" KeyDown="PickTypeKey" Focusable="True"
+                </visual:StateBorder>
+                <visual:StateBorder x:Name="YggdrasilCard" Style="{StaticResource TypeCard}" Tag="Yggdrasil" MouseLeftButtonDown="PickType" KeyDown="PickTypeKey" Focusable="True"
                         AutomationProperties.Name="外置账号">
                     <Grid>
                         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -108,7 +108,7 @@
                             <TextBlock Text="用 LittleSkin 或其它 Yggdrasil 服务的账号。" Style="{StaticResource ChoiceNote}"/>
                         </StackPanel>
                     </Grid>
-                </Border>
+                </visual:StateBorder>
             </StackPanel>
 
             <StackPanel x:Name="FormStep" Visibility="Collapsed">

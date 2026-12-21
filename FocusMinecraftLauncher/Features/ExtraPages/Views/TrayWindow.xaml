@@ -2,87 +2,236 @@
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  xmlns:fluent="http://schemas.lepo.co/wpfui/2022/xaml"
+ xmlns:preview="clr-namespace:FocusMinecraftLauncher.Preview"
  xmlns:visual="clr-namespace:FocusMinecraftLauncher.Presentation.Controls"
- Title="FMLauncher 精简面板" Width="380" Height="520" WindowStartupLocation="Manual"
+ Title="FMLauncher 精简面板" Width="380" Height="360" WindowStartupLocation="Manual"
  WindowStyle="None" ResizeMode="NoResize" AllowsTransparency="True" Background="Transparent"
  ShowInTaskbar="False" ShowActivated="True" Topmost="False"
  FontFamily="Segoe UI Variable Text, Microsoft YaHei UI" FontSize="14" Foreground="{DynamicResource AppText}"
  UseLayoutRounding="True" SnapsToDevicePixels="True" KeyboardNavigation.TabNavigation="Cycle"
  visual:ThemeVisuals.IsSoft="{DynamicResource SoftEnabled}" visual:ThemeVisuals.IsFlat="{DynamicResource FlatEnabled}"
  visual:ThemeVisuals.MotionAllowed="{Binding Session.MotionAllowed}"
- Activated="PanelActivated" Deactivated="PanelDeactivated" KeyDown="PanelKeyDown">
+ Activated="PanelActivated" Deactivated="PanelDeactivated" PreviewKeyDown="PanelKeyDown">
+    <Window.Resources>
+        <DataTemplate DataType="{x:Type preview:PreviewInstance}">
+            <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="32"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <Image Source="{Binding DisplayIcon}" Width="28" Height="28" VerticalAlignment="Center"/>
+                <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
+                    <DockPanel>
+                        <Path DockPanel.Dock="Right" Data="M7 1 L8.9 5 13.3 5.6 10.1 8.8 10.8 13.2 7 11.1 3.2 13.2 3.9 8.8 .7 5.6 5.1 5 Z"
+                              Fill="{DynamicResource AccentText}" Margin="6,0,0,0" VerticalAlignment="Center" ToolTip="已收藏" AutomationProperties.Name="已收藏"
+                              Visibility="{Binding IsFavorite, Converter={StaticResource BoolVisibility}}"/>
+                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"/>
+                    </DockPanel>
+                    <TextBlock Style="{StaticResource Caption}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis">
+                        <TextBlock.Text>
+                            <MultiBinding StringFormat="{}{0}  {1}">
+                                <Binding Path="VersionText"/><Binding Path="ComponentsText"/>
+                            </MultiBinding>
+                        </TextBlock.Text>
+                    </TextBlock>
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+        <DataTemplate DataType="{x:Type preview:PreviewAccount}">
+            <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="32"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <visual:PlayerHead Source="{Binding HeadImage}" Width="28" Height="28" VerticalAlignment="Center"/>
+                <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"/>
+                    <DockPanel>
+                        <TextBlock Text="{Binding KindLabel}" Style="{StaticResource Caption}" Margin="0,0,8,0" Visibility="{Binding IsOnline, Converter={StaticResource BoolVisibility}}"/>
+                        <TextBlock Text="{Binding StatusText}" Style="{StaticResource Caption}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding StatusText}"/>
+                    </DockPanel>
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+        <Style x:Key="TrayRow" TargetType="ListBoxItem">
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value><ControlTemplate TargetType="ListBoxItem"><ContentPresenter/></ControlTemplate></Setter.Value>
+            </Setter>
+        </Style>
+        <DataTemplate x:Key="TrayTask">
+            <Grid Height="84" Margin="2,0,6,0">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <StackPanel VerticalAlignment="Center">
+                    <DockPanel>
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding ProgressLabel}" Style="{StaticResource Caption}" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"/>
+                    </DockPanel>
+                    <StackPanel Visibility="{Binding IsActive, Converter={StaticResource BoolVisibility}}">
+                        <DockPanel Margin="0,4,0,0">
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding Speed}" Style="{StaticResource Caption}" Margin="6,0,0,0"/>
+                            <TextBlock Text="{Binding Stage}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Style="{StaticResource Caption}" ToolTip="{Binding Stage}"/>
+                        </DockPanel>
+                        <ProgressBar Value="{Binding Percent, Mode=OneWay}" IsIndeterminate="{Binding IsIndeterminate, Mode=OneWay}" Height="4" Margin="0,8,0,0"
+                                     ToolTip="{Binding DownloadLabel}" AutomationProperties.Name="{Binding Name}"/>
+                    </StackPanel>
+                    <TextBlock Text="{Binding Error}" Foreground="{DynamicResource ErrorText}" Style="{StaticResource Caption}" Margin="0,4,0,0" MaxHeight="36" TextTrimming="CharacterEllipsis"
+                               ToolTip="{Binding Error}" Visibility="{Binding IsActive, Converter={StaticResource NotVisibility}}"/>
+                </StackPanel>
+                <fluent:Button Grid.Column="1" Content="取消" Command="{Binding DataContext.CancelTask, RelativeSource={RelativeSource AncestorType=Window}}"
+                               CommandParameter="{Binding}" MinHeight="32" Padding="8,4" Margin="8,0,0,0" AutomationProperties.Name="{Binding Name, StringFormat='取消任务 {0}'}">
+                    <fluent:Button.Style>
+                        <Style TargetType="fluent:Button" BasedOn="{StaticResource QuietButton}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsActive}" Value="False"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                <DataTrigger Binding="{Binding Kind}" Value="{x:Static preview:PreviewTaskKind.Launch}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </fluent:Button.Style>
+                </fluent:Button>
+                <fluent:Button Grid.Column="1" Content="详情" Style="{StaticResource QuietButton}" Command="{Binding DataContext.ShowTaskError, RelativeSource={RelativeSource AncestorType=Window}}"
+                               CommandParameter="{Binding}" Visibility="{Binding HasFailure, Converter={StaticResource BoolVisibility}}" MinHeight="32" Padding="8,4" Margin="8,0,0,0"
+                               ToolTip="在完整启动器中查看错误详情" AutomationProperties.Name="{Binding Name, StringFormat='查看错误详情 {0}'}"/>
+            </Grid>
+        </DataTemplate>
+        <Style x:Key="ChoiceButton" TargetType="fluent:Button" BasedOn="{StaticResource QuietButton}">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Padding" Value="8,4"/>
+            <Setter Property="Height" Value="54"/>
+            <Setter Property="Margin" Value="0,1"/>
+            <Setter Property="Command" Value="{Binding DataContext.Choose, RelativeSource={RelativeSource AncestorType=Window}}"/>
+        </Style>
+    </Window.Resources>
     <Border x:Name="Surface" Margin="12" Background="{DynamicResource PopupSurface}" CornerRadius="12" Padding="16">
         <Border.Effect><DropShadowEffect Color="Black" Opacity="0.18" BlurRadius="16" ShadowDepth="4"/></Border.Effect>
         <Border.RenderTransform><TranslateTransform x:Name="RevealOffset"/></Border.RenderTransform>
         <Grid>
-            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-            <Grid Margin="0,0,0,16">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="28"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <Image Source="{DynamicResource LauncherIcon}" Width="24" Height="24" VerticalAlignment="Center"/>
-                <StackPanel Grid.Column="1" Margin="8,0,4,0" VerticalAlignment="Center">
-                    <TextBlock Text="FMLauncher" FontSize="16" FontWeight="SemiBold"/>
-                    <TextBlock Text="{Binding RuntimeStatus}" Style="{StaticResource Caption}" Margin="0,2,0,0" Visibility="{Binding RuntimeStatus, Converter={StaticResource TextVisibility}}"/>
-                </StackPanel>
-                <visual:PlayerHead Grid.Column="2" Source="{Binding Session.CurrentAccount.HeadImage}" Width="24" Height="24" Margin="0,0,8,0" VerticalAlignment="Center" AutomationProperties.Name="当前玩家皮肤头像"/>
-                <fluent:Button Grid.Column="3" Command="{Binding OpenSettings}" Style="{StaticResource QuietButton}" Width="32" Height="32" MinWidth="32" MinHeight="32" Padding="8" ToolTip="打开设置" AutomationProperties.Name="打开设置">
-                    <Path Data="M3,5 H7 M11,5 H17 M3,15 H11 M15,15 H17 M7,2 V8 M11,12 V18" Stroke="{DynamicResource AppText}" StrokeThickness="1.5" Stretch="Uniform"/>
-                </fluent:Button>
-                <fluent:Button Grid.Column="4" Command="{Binding RestoreMainWindow}" Style="{StaticResource QuietButton}" Width="32" Height="32" MinWidth="32" MinHeight="32" Padding="8" ToolTip="还原完整启动器" AutomationProperties.Name="还原完整启动器">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+            <Grid x:Name="PanelHeader" Margin="0,0,0,12" SizeChanged="ContentSizeChanged">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="32"/></Grid.ColumnDefinitions>
+                <Grid Visibility="{Binding IsPicking, Converter={StaticResource NotVisibility}}">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="28"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <Image Source="{DynamicResource LauncherIcon}" RenderOptions.BitmapScalingMode="HighQuality" Width="24" Height="24" VerticalAlignment="Center"/>
+                    <StackPanel Grid.Column="1" Margin="8,0,4,0" VerticalAlignment="Center">
+                        <TextBlock Text="FMLauncher" FontSize="16" FontWeight="SemiBold"/>
+                        <TextBlock Text="{Binding RuntimeStatus}" Style="{StaticResource Caption}" Margin="0,2,0,0" Visibility="{Binding RuntimeStatus, Converter={StaticResource TextVisibility}}"/>
+                    </StackPanel>
+                    <fluent:Button x:Name="AccountButton" Grid.Column="2" Style="{StaticResource QuietButton}" Command="{Binding PickAccounts}"
+                                   Width="36" Height="36" MinWidth="36" MinHeight="36" Padding="6" Margin="0,0,4,0"
+                                   ToolTip="切换账号" AutomationProperties.Name="切换账号">
+                        <visual:PlayerHead Source="{Binding Session.CurrentAccount.HeadImage}" Width="24" Height="24"/>
+                    </fluent:Button>
+                    <fluent:Button Grid.Column="3" Command="{Binding OpenSettings}" Style="{StaticResource QuietButton}" Width="32" Height="32" MinWidth="32" MinHeight="32" Padding="8" ToolTip="打开设置" AutomationProperties.Name="打开设置">
+                        <Path Data="M3,5 H7 M11,5 H17 M3,15 H11 M15,15 H17 M7,2 V8 M11,12 V18" Stroke="{DynamicResource AppText}" StrokeThickness="1.5" Stretch="Uniform"/>
+                    </fluent:Button>
+                </Grid>
+                <DockPanel Visibility="{Binding IsPicking, Converter={StaticResource BoolVisibility}}">
+                    <fluent:Button x:Name="BackButton" Command="{Binding Back}" Style="{StaticResource QuietButton}" Width="36" Height="36" MinWidth="36" MinHeight="36" Padding="10"
+                                   ToolTip="返回" AutomationProperties.Name="返回">
+                        <Path Data="M10,2 L3,9 L10,16 M3,9 H17" Stroke="{DynamicResource AppText}" StrokeThickness="1.6" StrokeLineJoin="Round" Stretch="Uniform"/>
+                    </fluent:Button>
+                    <TextBlock Text="{Binding PickerTitle}" VerticalAlignment="Center" Margin="8,0,0,0" FontSize="16" FontWeight="SemiBold"/>
+                </DockPanel>
+                <fluent:Button Grid.Column="1" Command="{Binding RestoreMainWindow}" Style="{StaticResource QuietButton}" Width="32" Height="32" MinWidth="32" MinHeight="32" Padding="8" ToolTip="还原完整启动器" AutomationProperties.Name="还原完整启动器">
                     <Path Data="M11,3 H17 V9 M17,3 L10,10 M9,17 H3 V11 M3,17 L10,10" Stroke="{DynamicResource AppText}" StrokeThickness="1.5" Stretch="Uniform"/>
                 </fluent:Button>
             </Grid>
-            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,4,0">
-                <StackPanel>
-                    <Border Background="{DynamicResource ControlHover}" CornerRadius="{DynamicResource Radius12}" Padding="12">
-                        <Grid>
-                            <Grid Visibility="{Binding HasCurrentGame, Converter={StaticResource BoolVisibility}}">
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="48"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                <Image Source="{Binding CurrentGame.DisplayIcon}" Width="44" Height="44" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
-                                <StackPanel Grid.Column="1" Margin="12,0,0,0">
-                                    <TextBlock Text="{Binding CurrentGame.Name}" FontSize="18" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding CurrentGame.Name}"/>
-                                    <TextBlock Text="{Binding CurrentGame.VersionText}" Style="{StaticResource Caption}" Margin="0,4,0,0"/>
-                                    <TextBlock Text="{Binding CurrentGame.ComponentsText}" Style="{StaticResource Caption}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
-                                </StackPanel>
-                            </Grid>
-                            <TextBlock Text="尚未选择游戏" FontWeight="SemiBold" Margin="0,12" Visibility="{Binding HasCurrentGame, Converter={StaticResource NotVisibility}}"/>
-                        </Grid>
-                    </Border>
-                    <StackPanel Margin="0,16,0,0" Visibility="{Binding HasSummaryTask, Converter={StaticResource BoolVisibility}}">
-                        <DockPanel>
-                            <fluent:Button DockPanel.Dock="Right" Content="查看任务" Command="{Binding OpenTasks}" Style="{StaticResource QuietButton}" MinHeight="26" Padding="6,2" Margin="8,0,0,0"/>
-                            <TextBlock Text="{Binding SummaryTask.Name}" FontWeight="Medium" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                        </DockPanel>
-                        <TextBlock Text="{Binding TaskDetail}" Style="{StaticResource Caption}" Margin="0,4,0,0" TextWrapping="Wrap" MaxHeight="36" TextTrimming="CharacterEllipsis" ToolTip="{Binding TaskDetail}" AutomationProperties.LiveSetting="Polite"/>
-                        <ProgressBar Value="{Binding SummaryTask.Percent, Mode=OneWay, FallbackValue=0}" IsIndeterminate="{Binding SummaryTask.IsIndeterminate, FallbackValue=False}" Height="4" Margin="0,8,0,0"
-                                     Visibility="{Binding SummaryTask.ShowProgress, Converter={StaticResource BoolVisibility}, FallbackValue=Collapsed}" AutomationProperties.Name="当前任务进度"/>
-                        <TextBlock Text="{Binding TransferText}" Style="{StaticResource Caption}" Margin="0,6,0,0" Visibility="{Binding TransferText, Converter={StaticResource TextVisibility}}"/>
-                    </StackPanel>
-                    <fluent:Button Content="{Binding FailureText}" Command="{Binding OpenTasks}" Style="{StaticResource QuietButton}" Foreground="{DynamicResource ErrorText}" MinHeight="28" Padding="0,5" Margin="0,6,0,0" HorizontalAlignment="Left" Visibility="{Binding HasFailures, Converter={StaticResource BoolVisibility}}"/>
-                    <StackPanel Margin="0,18,0,0" Visibility="{Binding HasQuickGames, Converter={StaticResource BoolVisibility}}">
-                        <TextBlock Text="{Binding QuickGamesTitle}" FontWeight="SemiBold" Margin="0,0,0,6"/>
-                        <ItemsControl ItemsSource="{Binding QuickGames}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <fluent:Button Command="{Binding DataContext.ChooseGame, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}" Style="{StaticResource QuietButton}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="8,6" Margin="0,2" AutomationProperties.Name="{Binding Name}">
-                                        <Grid>
-                                            <Grid.ColumnDefinitions><ColumnDefinition Width="28"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                            <Image Source="{Binding DisplayIcon}" Width="26" Height="26" VerticalAlignment="Center"/>
-                                            <StackPanel Grid.Column="1" Margin="10,0,0,0">
-                                                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
-                                                <TextBlock Text="{Binding VersionText}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis"/>
+            <Grid Grid.Row="1" visual:UiMotion.Route="{Binding IsPicking}">
+                <Grid Visibility="{Binding IsPicking, Converter={StaticResource NotVisibility}}">
+                    <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <ScrollViewer x:Name="OverviewScroll" Padding="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel x:Name="OverviewContent" VerticalAlignment="Top" SizeChanged="ContentSizeChanged">
+                            <fluent:Button x:Name="GameButton" Command="{Binding PickGames}" Style="{StaticResource QuietButton}" Background="{DynamicResource ControlHover}"
+                                           HorizontalContentAlignment="Stretch" Padding="12" ToolTip="切换版本" AutomationProperties.Name="切换版本">
+                                <DockPanel>
+                                    <Path DockPanel.Dock="Right" Data="M2,2 L7,7 L2,12" Stroke="{DynamicResource MutedText}" StrokeThickness="1.6" StrokeLineJoin="Round" Margin="10,0,2,0" VerticalAlignment="Center"/>
+                                    <Grid>
+                                        <Grid visual:UiMotion.Route="{Binding CurrentGame}" Visibility="{Binding HasCurrentGame, Converter={StaticResource BoolVisibility}}">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="48"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                            <Image Source="{Binding CurrentGame.DisplayIcon}" Width="44" Height="44" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                            <StackPanel Grid.Column="1" Margin="12,0,0,0">
+                                                <TextBlock Text="{Binding CurrentGame.Name}" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock Text="{Binding CurrentGame.VersionText}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Style="{StaticResource Caption}" Margin="0,4,0,0"/>
+                                                <TextBlock Text="{Binding CurrentGame.ComponentsText}" TextWrapping="NoWrap" Style="{StaticResource Caption}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
                                             </StackPanel>
                                         </Grid>
+                                        <TextBlock Text="尚未选择游戏" FontWeight="SemiBold" Margin="0,12" Visibility="{Binding HasCurrentGame, Converter={StaticResource NotVisibility}}"/>
+                                    </Grid>
+                                </DockPanel>
+                            </fluent:Button>
+                            <StackPanel Margin="0,16,0,0" Visibility="{Binding HasSummaryTask, Converter={StaticResource BoolVisibility}}">
+                                <DockPanel>
+                                    <fluent:Button x:Name="TaskButton" DockPanel.Dock="Right" Content="{Binding TaskEntryText}" Command="{Binding ShowPanelTasks}"
+                                                   MinHeight="28" Padding="6,2" Margin="8,0,0,0" ToolTip="查看进行中和失败的任务">
+                                        <fluent:Button.Style>
+                                            <Style TargetType="fluent:Button" BasedOn="{StaticResource QuietButton}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding HasFailures}" Value="True"><Setter Property="Foreground" Value="{DynamicResource ErrorText}"/></DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </fluent:Button.Style>
+                                    </fluent:Button>
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding SummaryTask.ProgressLabel}" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                                    <TextBlock Text="{Binding SummaryTask.Name}" ToolTip="{Binding SummaryTask.Name}" FontWeight="Medium" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                </DockPanel>
+                                <TextBlock Text="{Binding TaskDetail}" Style="{StaticResource Caption}" Margin="0,4,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding TaskDetail}" AutomationProperties.LiveSetting="Polite"/>
+                                <ProgressBar Value="{Binding SummaryTask.Percent, Mode=OneWay, FallbackValue=0}" IsIndeterminate="{Binding SummaryTask.IsIndeterminate, FallbackValue=False}" Height="4" Margin="0,8,0,0"
+                                             Visibility="{Binding SummaryTask.ShowProgress, Converter={StaticResource BoolVisibility}, FallbackValue=Collapsed}" AutomationProperties.Name="当前任务进度"/>
+                                <TextBlock Text="{Binding TransferText}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Style="{StaticResource Caption}" Margin="0,6,0,0" Visibility="{Binding TransferText, Converter={StaticResource TextVisibility}}"/>
+                            </StackPanel>
+                            <StackPanel Margin="0,18,0,0" Visibility="{Binding HasQuickGames, Converter={StaticResource BoolVisibility}}">
+                                <TextBlock Text="{Binding QuickGamesTitle}" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                <ItemsControl ItemsSource="{Binding QuickGames}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <fluent:Button Style="{StaticResource ChoiceButton}" CommandParameter="{Binding}" AutomationProperties.Name="{Binding Name}">
+                                                <ContentPresenter Content="{Binding CommandParameter, RelativeSource={RelativeSource AncestorType=fluent:Button}}"/>
+                                            </fluent:Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+                    <StackPanel x:Name="LaunchFooter" Grid.Row="1" Margin="0,14,0,0" SizeChanged="ContentSizeChanged">
+                        <TextBlock Text="{Binding LaunchHint}" Style="{StaticResource Caption}" TextWrapping="Wrap" MaxHeight="48" TextTrimming="CharacterEllipsis" ToolTip="{Binding LaunchHint}" Margin="0,0,0,8" Visibility="{Binding LaunchHint, Converter={StaticResource TextVisibility}}"/>
+                        <DockPanel>
+                            <fluent:Button DockPanel.Dock="Right" Command="{Binding OpenGameFolder}" Width="44" Height="44" Padding="11" Margin="8,0,0,0"
+                                           ToolTip="打开游戏目录" AutomationProperties.Name="打开游戏目录" Visibility="{Binding HasCurrentGame, Converter={StaticResource BoolVisibility}}">
+                                <Path Data="M2 6 Q2 4 4 4 H9 L11.5 7 H20 Q22 7 22 9 V18 Q22 20 20 20 H4 Q2 20 2 18 Z M2 10 H22"
+                                      Stroke="{DynamicResource AppText}" StrokeThickness="1.6" StrokeLineJoin="Round" Stretch="Uniform"/>
+                            </fluent:Button>
+                            <fluent:Button Content="{Binding LaunchText}" Command="{Binding LaunchGame}" Style="{StaticResource PrimaryButton}" Height="44" HorizontalAlignment="Stretch" AutomationProperties.Name="{Binding LaunchText}"/>
+                        </DockPanel>
+                    </StackPanel>
+                </Grid>
+                <Grid x:Name="PickerPanel" Visibility="{Binding IsPicking, Converter={StaticResource BoolVisibility}}" IsVisibleChanged="PickerVisibilityChanged">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <fluent:TextBox x:Name="SearchBox" SizeChanged="ContentSizeChanged" Tag="{Binding SearchHint}" Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8"
+                                    ClearButtonEnabled="True" Visibility="{Binding ShowSearch, Converter={StaticResource BoolVisibility}}" AutomationProperties.Name="{Binding SearchHint}"/>
+                    <Grid Grid.Row="1" x:Name="ChoiceArea" MaxHeight="336" Visibility="{Binding ShowingTasks, Converter={StaticResource NotVisibility}}">
+                        <ListBox x:Name="ChoiceList" ItemsSource="{Binding Choices}" IsTabStop="False" IsSynchronizedWithCurrentItem="False"
+                                 KeyboardNavigation.TabNavigation="Continue" ItemContainerStyle="{StaticResource TrayRow}" AutomationProperties.Name="{Binding PickerTitle}">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <fluent:Button Style="{StaticResource ChoiceButton}" CommandParameter="{Binding Value}" AutomationProperties.Name="{Binding Value.Name}">
+                                        <DockPanel>
+                                            <Path DockPanel.Dock="Right" Data="M1,8 L6,13 L15,3" Stroke="{DynamicResource AccentText}" StrokeThickness="2" StrokeLineJoin="Round"
+                                                  Margin="10,0,4,0" VerticalAlignment="Center" Visibility="{Binding IsCurrent, Converter={StaticResource BoolVisibility}}" AutomationProperties.Name="当前使用"/>
+                                            <ContentPresenter Content="{Binding CommandParameter, RelativeSource={RelativeSource AncestorType=fluent:Button}}"/>
+                                        </DockPanel>
                                     </fluent:Button>
                                 </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </StackPanel>
-                </StackPanel>
-            </ScrollViewer>
-            <StackPanel Grid.Row="2" Margin="0,14,0,0">
-                <TextBlock Text="{Binding LaunchHint}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,8" Visibility="{Binding LaunchHint, Converter={StaticResource TextVisibility}}"/>
-                <fluent:Button Content="{Binding LaunchText}" Command="{Binding LaunchGame}" Style="{StaticResource PrimaryButton}" Height="44" HorizontalAlignment="Stretch" AutomationProperties.Name="启动当前游戏"/>
-            </StackPanel>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        <TextBlock Text="{Binding EmptyText}" Style="{StaticResource Muted}" VerticalAlignment="Center" HorizontalAlignment="Center" IsHitTestVisible="False"/>
+                    </Grid>
+                    <Grid Grid.Row="1" x:Name="TaskArea" MaxHeight="336" Visibility="{Binding ShowingTasks, Converter={StaticResource BoolVisibility}}">
+                        <ListBox x:Name="TaskList" ItemsSource="{Binding PanelTasks}" IsTabStop="False" IsSynchronizedWithCurrentItem="False"
+                                 KeyboardNavigation.TabNavigation="Continue" ItemContainerStyle="{StaticResource TrayRow}" ItemTemplate="{StaticResource TrayTask}" AutomationProperties.Name="进行中和失败的任务"/>
+                        <TextBlock Text="当前没有进行中或失败的任务" Style="{StaticResource Muted}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   Visibility="{Binding HasSummaryTask, Converter={StaticResource NotVisibility}}"/>
+                    </Grid>
+                    <fluent:Button x:Name="AllTasksButton" Grid.Row="2" Content="全部任务" Command="{Binding OpenTasks}" Margin="0,8,0,0" ToolTip="在完整启动器中查看任务记录"
+                                   Visibility="{Binding ShowingTasks, Converter={StaticResource BoolVisibility}}"/>
+                    <fluent:Button x:Name="ManageButton" Grid.Row="2" Content="管理账号" Command="{Binding ManageAccounts}" Style="{StaticResource QuietButton}" Margin="0,8,0,0"
+                                   Visibility="{Binding PickingAccounts, Converter={StaticResource BoolVisibility}}"/>
+                </Grid>
+            </Grid>
         </Grid>
     </Border>
 </Window>

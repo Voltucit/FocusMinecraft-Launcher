@@ -16,16 +16,16 @@
         <Setter Property="Foreground" Value="{DynamicResource AppText}"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/>
         <Setter Property="MinHeight" Value="48"/><Setter Property="Padding" Value="12"/><Setter Property="FocusVisualStyle" Value="{StaticResource FocusVisual}"/>
         <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ToggleButton">
-            <Border x:Name="Frame" Padding="{TemplateBinding Padding}" Background="Transparent" BorderBrush="Transparent" BorderThickness="{DynamicResource OutlineThickness}" CornerRadius="{DynamicResource ControlCornerRadius}">
+            <ui:StateBorder x:Name="Frame" Padding="{TemplateBinding Padding}" Fill="Transparent" BorderBrush="Transparent" BorderThickness="{DynamicResource OutlineThickness}" CornerRadius="{DynamicResource ControlCornerRadius}">
                 <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="32"/></Grid.ColumnDefinitions>
                     <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Stretch" TextElement.Foreground="{DynamicResource AppText}"/>
                     <ui:DisclosureArrow IsExpanded="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=ToggleButton}}" x:Name="Arrow" Grid.Column="1" Data="M0,0 L4,4 8,0" Width="8" Height="4" Stretch="Uniform"
                           IsHitTestVisible="False" Stroke="{DynamicResource AppText}" StrokeThickness="1.5" HorizontalAlignment="Center" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5"/>
                 </Grid>
-            </Border>
+            </ui:StateBorder>
             <ControlTemplate.Triggers>
-                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="Background" Value="{DynamicResource ControlHover}"/><Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource FocusRing}"/></Trigger>
-                <Trigger Property="IsPressed" Value="True"><Setter TargetName="Frame" Property="Background" Value="{DynamicResource ControlPressed}"/></Trigger>
+                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="Fill" Value="{DynamicResource ControlHover}"/><Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource FocusRing}"/></Trigger>
+                <Trigger Property="IsPressed" Value="True"><Setter TargetName="Frame" Property="Fill" Value="{DynamicResource ControlPressed}"/></Trigger>
                 <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="{DynamicResource DisabledOpacity}"/></Trigger>
             </ControlTemplate.Triggers>
         </ControlTemplate></Setter.Value></Setter>
@@ -69,13 +69,13 @@
     <Style x:Key="DownloadChoice" TargetType="RadioButton">
         <Setter Property="Foreground" Value="{DynamicResource AppText}"/><Setter Property="Padding" Value="8,10"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="FocusVisualStyle" Value="{StaticResource FocusVisual}"/>
         <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">
-            <Border x:Name="Frame" Background="Transparent" CornerRadius="{DynamicResource ControlCornerRadius}" Padding="{TemplateBinding Padding}">
+            <ui:StateBorder x:Name="Frame" Fill="Transparent" CornerRadius="{DynamicResource ControlCornerRadius}" Padding="{TemplateBinding Padding}">
                 <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="28"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                    <Border Width="18" Height="18" CornerRadius="9" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" VerticalAlignment="Center"><Border x:Name="SelectedMark" Margin="4" CornerRadius="5" Background="{DynamicResource PrimaryBackground}" Visibility="Collapsed"/></Border>
+                    <Border Width="18" Height="18" CornerRadius="9" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" VerticalAlignment="Center"><ui:FadeBorder x:Name="SelectedMark" Margin="4" CornerRadius="5" Background="{DynamicResource PrimaryBackground}" TargetOpacity="0"/></Border>
                     <ContentPresenter Grid.Column="1" HorizontalAlignment="Stretch" VerticalAlignment="Center"/>
                 </Grid>
-            </Border>
-            <ControlTemplate.Triggers><Trigger Property="IsChecked" Value="True"><Setter TargetName="SelectedMark" Property="Visibility" Value="Visible"/><Setter TargetName="Frame" Property="Background" Value="{DynamicResource SelectionBackground}"/></Trigger><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="Background" Value="{DynamicResource ControlHover}"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="{DynamicResource DisabledOpacity}"/></Trigger></ControlTemplate.Triggers>
+            </ui:StateBorder>
+            <ControlTemplate.Triggers><Trigger Property="IsChecked" Value="True"><Setter TargetName="SelectedMark" Property="TargetOpacity" Value="1"/><Setter TargetName="Frame" Property="Fill" Value="{DynamicResource SelectionBackground}"/></Trigger><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="Fill" Value="{DynamicResource ControlHover}"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="{DynamicResource DisabledOpacity}"/></Trigger></ControlTemplate.Triggers>
         </ControlTemplate></Setter.Value></Setter>
     </Style>
     <DataTemplate x:Key="DependencyRow">

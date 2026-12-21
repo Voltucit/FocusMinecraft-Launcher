@@ -1,6 +1,5 @@
 using System.Windows;
 using System.Windows.Input;
-using System.Windows.Media.Animation;
 using FocusMinecraftLauncher.Infrastructure.Runtime;
 using FocusMinecraftLauncher.Presentation.Controls;
 
@@ -13,14 +12,9 @@ public partial class ManualPackFilesDialog : Window
     private ManualPackFilesDialog(IReadOnlyList<PackFile> files, CancellationToken token)
     {
         InitializeComponent();
+        UiMotion.PrepareDialog(this);
         MaxHeight = Math.Max(MinHeight, SystemParameters.WorkArea.Height - 40);
         DataContext = _model = new ManualPackFilesViewModel(this, files, token);
-        Loaded += (_, _) =>
-        {
-            if (ThemeVisuals.GetMotionAllowed(this) && SystemParameters.ClientAreaAnimation)
-                BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(140))
-                    { EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut } });
-        };
         Closed += (_, _) => _model.Dispose();
     }
 
@@ -34,7 +28,6 @@ public partial class ManualPackFilesDialog : Window
         if (!owner.IsVisible) owner.Show();
         if (owner.WindowState == WindowState.Minimized) owner.WindowState = WindowState.Normal;
         var dialog = new ManualPackFilesDialog(files, token) { Owner = owner };
-        ThemeVisuals.SetMotionAllowed(dialog, ThemeVisuals.GetMotionAllowed(owner));
         using var cancellation = token.Register(() => dialog.Dispatcher.BeginInvoke(new Action(() => { if (dialog.IsVisible) dialog.Close(); })));
         return dialog.ShowDialog() == true ? dialog._model.Sources : null;
     }

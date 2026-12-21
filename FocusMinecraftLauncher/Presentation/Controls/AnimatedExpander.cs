@@ -33,14 +33,15 @@ public sealed class DisclosureArrow : System.Windows.Shapes.Shape
     protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
     {
         base.OnPropertyChanged(e);
-        if (e.Property == ThemeVisuals.MotionAllowedProperty && e.NewValue is false) Update(false);
+        if ((e.Property == ThemeVisuals.MotionAllowedProperty || e.Property == ThemeVisuals.WindowActiveProperty) && e.NewValue is false) Update(false);
     }
     private void Update(bool animate)
     {
-        var from = _rotation.Angle; var target = IsExpanded ? ExpandedAngle : 0;
-        _rotation.BeginAnimation(RotateTransform.AngleProperty, null); _rotation.Angle = target;
-        if (animate && IsLoaded && ThemeVisuals.GetMotionAllowed(this) && SystemParameters.ClientAreaAnimation)
-            _rotation.BeginAnimation(RotateTransform.AngleProperty, RevealDecorator.Animation(from, target, IsExpanded), HandoffBehavior.SnapshotAndReplace);
+        var target = IsExpanded ? ExpandedAngle : 0;
+        var remaining = Math.Abs(target - _rotation.Angle) / Math.Max(1, Math.Abs(ExpandedAngle));
+        var ms = animate && IsLoaded && IsVisible && UiMotion.Allowed(this)
+            ? RevealDecorator.Duration(remaining, IsExpanded) : 0;
+        UiMotion.Move(_rotation, RotateTransform.AngleProperty, target, ms, !IsExpanded);
     }
 }
 
@@ -49,7 +50,13 @@ public sealed class RevealDecorator : Decorator
 {
     public static readonly DependencyProperty IsRevealedProperty = DependencyProperty.Register(nameof(IsRevealed), typeof(bool), typeof(RevealDecorator), new PropertyMetadata(false, (sender, _) => ((RevealDecorator)sender).Transition()));
     public static readonly DependencyProperty ProgressProperty = DependencyProperty.Register(nameof(Progress), typeof(double), typeof(RevealDecorator),
-        new FrameworkPropertyMetadata(0d, FrameworkPropertyMetadataOptions.AffectsMeasure, (sender, e) => ((RevealDecorator)sender).Opacity = Math.Clamp((double)e.NewValue, 0, 1)));
+        new FrameworkPropertyMetadata(0d, FrameworkPropertyMetadataOptions.AffectsArrange, (sender, e) =>
+        {
+            var host = (RevealDecorator)sender;
+            host.Opacity = Math.Clamp((double)e.NewValue, 0, 1);
+            if (!host.SlideFromLeft) host.InvalidateMeasure();
+        }));
+    internal bool SlideFromLeft { get; set; }
     public bool IsRevealed { get => (bool)GetValue(IsRevealedProperty); set => SetValue(IsRevealedProperty, value); }
     public double Progress { get => (double)GetValue(ProgressProperty); set => SetValue(ProgressProperty, value); }
     public RevealDecorator()
@@ -60,7 +67,7 @@ public sealed class RevealDecorator : Decorator
     protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
     {
         base.OnPropertyChanged(e);
-        if (e.Property == ThemeVisuals.MotionAllowedProperty && e.NewValue is false) Snap();
+        if ((e.Property == ThemeVisuals.MotionAllowedProperty || e.Property == ThemeVisuals.WindowActiveProperty) && e.NewValue is false) Snap();
     }
     private void InputState()
     {
@@ -80,24 +87,36 @@ public sealed class RevealDecorator : Decorator
     }
     private void Transition()
     {
-        if (!IsLoaded || !ThemeVisuals.GetMotionAllowed(this) || !SystemParameters.ClientAreaAnimation) { Snap(); return; }
-        var from = Progress; var target = IsRevealed ? 1d : 0d;
-        BeginAnimation(ProgressProperty, null); Progress = target; Visibility = Visibility.Visible; InputState();
-        var animation = Animation(from, target, IsRevealed);
-        animation.Completed += (_, _) => { if (!IsRevealed && Progress < .001) Visibility = Visibility.Collapsed; };
+        var from = Progress;
+        var target = IsRevealed ? 1d : 0d;
+        if (!IsLoaded || !UiMotion.Allowed(this) || Math.Abs(target - from) < .001 ||
+            VisualTreeHelper.GetParent(this) is UIElement { IsVisible: false })
+        {
+            Snap();
+            return;
+        }
+        Visibility = Visibility.Visible;
+        InputState();
+        Progress = target;
+        var animation = UiMotion.Tween(from, target, Duration(Math.Abs(target - from), IsRevealed), !IsRevealed);
+        if (!IsRevealed)
+            animation.Completed += (_, _) => { if (!IsRevealed && Progress < .001) Visibility = Visibility.Collapsed; };
         BeginAnimation(ProgressProperty, animation, HandoffBehavior.SnapshotAndReplace);
     }
-    internal static DoubleAnimation Animation(double from, double to, bool opening) => new(from, to, TimeSpan.FromMilliseconds(opening ? 220 : 180))
-    { EasingFunction = new CubicEase { EasingMode = opening ? EasingMode.EaseOut : EasingMode.EaseIn }, FillBehavior = FillBehavior.Stop };
+
+    internal static double Duration(double remaining, bool opening) =>
+        (opening ? 220 : 165) * Math.Sqrt(Math.Clamp(remaining, 0, 1));
+
     protected override Size MeasureOverride(Size constraint)
     {
         if (Child == null) return new Size();
         Child.Measure(new Size(constraint.Width, double.PositiveInfinity));
-        return new Size(Child.DesiredSize.Width, Child.DesiredSize.Height * Math.Clamp(Progress, 0, 1));
+        return new Size(Child.DesiredSize.Width, Child.DesiredSize.Height * (SlideFromLeft ? 1 : Math.Clamp(Progress, 0, 1)));
     }
     protected override Size ArrangeOverride(Size arrangeSize)
     {
-        if (Child != null) Child.Arrange(new Rect(0, 0, arrangeSize.Width, Child.DesiredSize.Height));
+        var left = SlideFromLeft ? (Progress - 1) * 10 : 0;
+        if (Child != null) Child.Arrange(new Rect(left, 0, arrangeSize.Width, Child.DesiredSize.Height));
         return arrangeSize;
     }
 }

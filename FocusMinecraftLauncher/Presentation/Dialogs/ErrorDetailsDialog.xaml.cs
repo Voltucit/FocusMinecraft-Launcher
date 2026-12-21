@@ -22,6 +22,7 @@ public partial class ErrorDetailsDialog : Window
     private ErrorDetailsDialog(LauncherError report, IReadOnlyList<ErrorRecoveryAction> recovery)
     {
         InitializeComponent();
+        UiMotion.PrepareDialog(this);
         _report = report;
         DataContext = report;
         DetailsText.Text = report.BuildText();
@@ -52,11 +53,7 @@ public partial class ErrorDetailsDialog : Window
         var owner = app.Windows.OfType<Window>().FirstOrDefault(window => window.IsActive)
             ?? (app.MainWindow?.IsVisible == true ? app.MainWindow : null);
         var dialog = new ErrorDetailsDialog(report, recovery);
-        if (owner != null)
-        {
-            dialog.Owner = owner;
-            ThemeVisuals.SetMotionAllowed(dialog, ThemeVisuals.GetMotionAllowed(owner));
-        }
+        if (owner != null) dialog.Owner = owner;
         else dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
         dialog.FitWorkArea(owner);
         dialog.ShowDialog();

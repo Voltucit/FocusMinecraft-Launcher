@@ -1,6 +1,5 @@
 using System.Windows;
 using System.Windows.Input;
-using System.Windows.Media.Animation;
 using FocusMinecraftLauncher.Presentation.Controls;
 
 namespace FocusMinecraftLauncher.Presentation.Dialogs;
@@ -14,6 +13,7 @@ public partial class MessageDialog : Window
     private MessageDialog(string headline, string body)
     {
         InitializeComponent();
+        UiMotion.PrepareDialog(this);
         Title = headline;
         System.Windows.Automation.AutomationProperties.SetName(this, headline);
         Headline.Text = headline;
@@ -33,8 +33,43 @@ public partial class MessageDialog : Window
         }
         if (application.MainWindow is not { IsLoaded: true } owner) return;
         var dialog = new MessageDialog(headline, body) { Owner = owner };
-        ThemeVisuals.SetMotionAllowed(dialog, ThemeVisuals.GetMotionAllowed(owner));
         dialog.ShowDialog();
+    }
+
+    internal static bool ShowCopyable(string headline, string value, string body, string copyLabel, string? action = null)
+    {
+        if (Application.Current?.MainWindow is not { IsLoaded: true } owner) return false;
+        var dialog = new MessageDialog(headline, "") { Owner = owner };
+        dialog.MessageIcon.Data = System.Windows.Media.Geometry.Parse("M12 2 A10 10 0 1 1 12 22 A10 10 0 1 1 12 2 M12 11 V17 M12 7 V7.5");
+        dialog.MessageIcon.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "AccentText");
+        var title = new System.Windows.Documents.Run(value) { FontWeight = FontWeights.SemiBold };
+        title.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "AppText");
+        dialog.Body.Inlines.Add(title);
+        dialog.Body.Inlines.Add(new System.Windows.Documents.Run("\n\n" + body));
+        dialog.CopyButton.Content = copyLabel;
+        dialog.CopyButton.Visibility = Visibility.Visible;
+        dialog.CopyButton.Click += (_, _) =>
+        {
+            try
+            {
+                Clipboard.SetText(value);
+                dialog.CopyButton.Content = "已复制";
+            }
+            catch (System.Runtime.InteropServices.ExternalException)
+            {
+                dialog.CopyButton.Content = "复制失败，重试";
+            }
+        };
+        if (action != null)
+        {
+            dialog.ConfirmButton.Content = action;
+            dialog.ConfirmButton.IsCancel = false;
+            System.Windows.Automation.AutomationProperties.SetName(dialog.ConfirmButton, action);
+            dialog.CancelButton.Content = "稍后";
+            dialog.CancelButton.Visibility = Visibility.Visible;
+            dialog.CancelButton.IsCancel = true;
+        }
+        return dialog.ShowDialog() == true;
     }
 
     /// <summary>显示需要明确同意的确认卡片；默认聚焦保留现状的按钮，Esc 或窗口关闭均不执行操作。</summary>
@@ -46,7 +81,6 @@ public partial class MessageDialog : Window
             return application.Dispatcher.Invoke(() => Confirm(headline, body, confirmText, cancelText));
         if (application.MainWindow is not { IsLoaded: true } owner) return false;
         var dialog = new MessageDialog(headline, body) { Owner = owner };
-        ThemeVisuals.SetMotionAllowed(dialog, ThemeVisuals.GetMotionAllowed(owner));
         dialog.ConfirmButton.Content = confirmText;
         dialog.ConfirmButton.IsDefault = false;
         dialog.ConfirmButton.IsCancel = false;
@@ -69,7 +103,6 @@ public partial class MessageDialog : Window
             return application.Dispatcher.Invoke(() => ChooseWindowClose(body));
         if (application.MainWindow is not { IsLoaded: true } owner) return CloseChoice.Cancel;
         var dialog = new MessageDialog("关闭启动器", body) { Owner = owner };
-        ThemeVisuals.SetMotionAllowed(dialog, ThemeVisuals.GetMotionAllowed(owner));
         dialog.ConfirmButton.Content = "关闭启动器";
         dialog.ConfirmButton.IsDefault = false;
         dialog.ConfirmButton.IsCancel = false;
@@ -84,11 +117,6 @@ public partial class MessageDialog : Window
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        if (ThemeVisuals.GetMotionAllowed(this) && SystemParameters.ClientAreaAnimation)
-            BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(140))
-            {
-                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
-            });
         if (MinimizeButton.Visibility == Visibility.Visible) MinimizeButton.Focus();
         else if (CancelButton.Visibility == Visibility.Visible) CancelButton.Focus();
         else ConfirmButton.Focus();

@@ -82,6 +82,12 @@ public sealed partial class PreviewSession : ObservableObject, IDisposable
     public string InstanceError { get => _error; set => Set(ref _error, value); }
     public bool CanLaunch => CurrentInstance != null && CurrentAccount?.IsValid == true && !IsBusy && !IsLoading && string.IsNullOrEmpty(InstanceError);
     public bool AnimationsEnabled { get => _animations; set { if (Set(ref _animations, value)) { Changed(nameof(MotionAllowed)); Changed(nameof(DynamicBlurHint)); SaveAppearance(); } } }
+    private bool _hideBarBackgrounds;
+    public bool HideBarBackgrounds
+    {
+        get => _hideBarBackgrounds;
+        set { if (Set(ref _hideBarBackgrounds, value)) SaveAppearance(); }
+    }
     public bool MotionAllowed => AnimationsEnabled && System.Windows.SystemParameters.ClientAreaAnimation;
     public string Theme
     {
@@ -90,6 +96,7 @@ public sealed partial class PreviewSession : ObservableObject, IDisposable
         {
             value = Presentation.UiTheme.NormalizeTheme(value);
             if (_theme == value) return;
+            _pendingSkinWallpaper = null;
             _theme = value; _glassTransparency = ReadThemeTransparency(value);
             SelectThemeBackground();
             Changed(); Changed(nameof(GlassTransparency));
@@ -132,6 +139,7 @@ public sealed partial class PreviewSession : ObservableObject, IDisposable
         OpenTasks = new(_ => { DownloadTab = 1; Navigate(MainPage.Downloads); });
         RefreshInstances = new(async _ => await RefreshInstancesAsync(), _ => !IsLoading);
         RestoreConfiguration();
+        StartHomeRules();
         RestorePendingInstallations();
     }
     public void Navigate(MainPage page) => NavigateRequested?.Invoke(page);
@@ -222,7 +230,7 @@ public sealed partial class PreviewSession : ObservableObject, IDisposable
         }
     }
     public void Signal() { Refresh(); CommandManager.InvalidateRequerySuggested(); }
-    public void Dispose() { _instanceWatcher?.Dispose(); DisposePersistence(); foreach (var operation in _operations.Where(pair=>!pair.Key.IsRunningGame)) operation.Value.Cancel(); }
+    public void Dispose() { StopHomeRules(); _instanceWatcher?.Dispose(); DisposePersistence(); foreach (var operation in _operations.Where(pair=>!pair.Key.IsRunningGame)) operation.Value.Cancel(); }
 }
 public sealed class PreviewSettings
 {

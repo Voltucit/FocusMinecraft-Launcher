@@ -30,5 +30,9 @@ public static class ThemeVisuals
     public static void SetWindowActive(DependencyObject target, bool value) => target.SetValue(WindowActiveProperty, value);
 
     private static void PreferenceChanged(DependencyObject sender, DependencyPropertyChangedEventArgs e)
-        => SoftMotion.RefreshPreferences(sender);
+    {
+        SoftMotion.RefreshPreferences(sender);
+        if (e.NewValue is false && (e.Property == MotionAllowedProperty || e.Property == WindowActiveProperty))
+            UiMotion.StopFeedback(sender);
+    }
 }

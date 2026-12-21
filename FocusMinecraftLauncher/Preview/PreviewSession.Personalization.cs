@@ -16,12 +16,15 @@ public sealed partial class PreviewSession
         public BitmapSource? Image;
         public string Path = "", Name = "", Error = "";
         public double Blur;
+        public string ImageMode = "Auto";
+        public double Zoom = 100;
         public bool Loaded, Loading;
         public int Revision;
     }
     private readonly Dictionary<string, ThemeBackground> _themeBackgrounds = new()
     { ["Glass"] = new(), ["MinimalistFlat"] = new(), ["SoftUI"] = new() };
     private ThemeBackground ActiveBackground => _themeBackgrounds[ThemeKey(Theme)];
+    private ThemeColorPreset _glassColorPreset = UiTheme.GlassColorPresets.First(preset => preset.IsDefault);
     private bool _dynamicBlurEnabled;
     private bool _wallpaperEnabled, _wallpaperLoading, _notifyWallpaperReady, _wallpaperStaticMode;
     private int _wallpaperRequestRevision, _wallpaperRefreshVersion;
@@ -34,6 +37,29 @@ public sealed partial class PreviewSession
     public BitmapSource? CustomBackgroundImage => ActiveBackground.Image;
     public bool HasCustomBackgroundImage => CustomBackgroundImage != null;
     public bool IsBlurTheme => Theme == UiTheme.GlassThemeName;
+    public string GlassColorPresetId
+    {
+        get => _glassColorPreset.Id;
+        set
+        {
+            var preset = UiTheme.GlassColorPresets.FirstOrDefault(option => option.Id == value);
+            if (preset == null || !Set(ref _glassColorPreset, preset)) return;
+            UiTheme.SetGlassAccent(preset);
+            SaveColorPreset("Glass", preset);
+        }
+    }
+
+    private void SaveColorPreset(string key, ThemeColorPreset preset)
+    {
+        if (_restoringConfiguration) return;
+        _configuration.ChangeLauncher(root =>
+        {
+            var profile = ThemeProfile(root, key);
+            profile["colorPreset"] = preset.Id;
+            profile["accentColor"] = preset.Color;
+        });
+    }
+
     public bool ShowCustomBackgroundImage => HasCustomBackgroundImage && !SystemParameters.HighContrast;
     public bool ShowImageBackground => ShowCustomBackgroundImage && !HasWallpaper;
     public bool WallpaperEnabled => _wallpaperEnabled && !SystemParameters.HighContrast;
@@ -62,10 +88,46 @@ public sealed partial class PreviewSession
     public string WallpaperPropertiesJson => _wallpaperPropertiesJson;
     public int WallpaperRefreshVersion => _wallpaperRefreshVersion;
     public bool HasBackgroundSelection => ActiveBackground.Path.Length > 0;
+    private bool HasWallpaperSelection => _wallpaperEnabled || _wallpaperLoading || _wallpaperError.Length > 0;
+    public bool CanResetBackground => HasWallpaperSelection || HasBackgroundSelection || ActiveBackground.Error.Length > 0;
     public bool CanAdjustBackgroundBlur => (ShowCustomBackgroundImage || HasWallpaper) && !DynamicBlurEnabled;
-    public string BackgroundImageName => ActiveBackground.Loading ? "正在读取背景…" : HasBackgroundSelection
+    public string BackgroundImageName => HasWallpaper ? "由 Wallpaper 控制" :
+        ActiveBackground.Loading ? "正在读取背景…" : HasBackgroundSelection
         ? ActiveBackground.Name.Length > 0 ? ActiveBackground.Name : "自定义图片" : IsBlurTheme ? "系统毛玻璃" : "默认背景";
     public string BackgroundError => ActiveBackground.Error;
+
+    public string BackgroundImageMode
+    {
+        get => ActiveBackground.ImageMode;
+        set
+        {
+            if (value is not ("Auto" or "Fit" or "Fill")) return;
+            var state = ActiveBackground;
+            if (!Set(ref state.ImageMode, value)) return;
+            var key = ThemeKey(Theme);
+            // 选择预设后回到该模式的基准尺寸，避免上一次放大导致“完整显示”仍有裁切。
+            BackgroundImageZoom = 100;
+            _configuration.ChangeLauncher(root => ThemeProfile(root, key)["backgroundImageMode"] = value);
+        }
+    }
+
+    private static double NormalizeImageZoom(double value) =>
+        double.IsFinite(value) ? Math.Clamp(Math.Round(value), 10, 300) : 100;
+
+    public double BackgroundImageZoom
+    {
+        get => ActiveBackground.Zoom;
+        set
+        {
+            var state = ActiveBackground;
+            var zoom = NormalizeImageZoom(value);
+            if (!Set(ref state.Zoom, zoom)) return;
+            Changed(nameof(BackgroundImageScale));
+            var key = ThemeKey(Theme);
+            _configuration.ChangeLauncher(root => ThemeProfile(root, key)["backgroundImageZoom"] = zoom);
+        }
+    }
+    public double BackgroundImageScale => BackgroundImageZoom / 100d;
     public string BackgroundBlurHint => SystemParameters.HighContrast ? "高对比度模式下停用" : !HasCustomBackgroundImage && !HasWallpaper ? "选择背景图片或壁纸后可调整"
         : DynamicBlurEnabled ? "关闭动态模糊后可调整" : "";
 
@@ -77,7 +139,7 @@ public sealed partial class PreviewSession
         {
             if (!IsBlurTheme || !Set(ref _dynamicBlurEnabled, value)) return;
             Changed(nameof(DynamicBlurHint)); Changed(nameof(CanAdjustBackgroundBlur)); Changed(nameof(BackgroundBlurHint));
-            _configuration.ChangeLauncher(root => BackgroundProfile(root, "Glass")["dynamicBlurEnabled"] = value);
+            _configuration.ChangeLauncher(root => ThemeProfile(root, "Glass")["dynamicBlurEnabled"] = value);
         }
     }
     public string DynamicBlurHint => !DynamicBlurEnabled ? "" : SystemParameters.HighContrast ? "高对比度模式下暂停"
@@ -95,11 +157,11 @@ public sealed partial class PreviewSession
             var blur = Math.Clamp(double.IsFinite(value) ? value : IsBlurTheme ? 50 : 0, 0, 100);
             if (!Set(ref state.Blur, blur)) return;
             Changed(nameof(BackgroundBlur)); Changed(nameof(BackgroundBlurRadius)); Changed(nameof(DynamicBlurHint));
-            _configuration.ChangeLauncher(root => BackgroundProfile(root, key)["backgroundBlur"] = blur);
+            _configuration.ChangeLauncher(root => ThemeProfile(root, key)["backgroundBlur"] = blur);
         }
     }
     public double BackgroundBlurRadius => BackgroundBlur / 2;
-    private static JsonObject BackgroundProfile(JsonObject root, string key) => LauncherConfiguration.Object(
+    private static JsonObject ThemeProfile(JsonObject root, string key) => LauncherConfiguration.Object(
         LauncherConfiguration.Object(LauncherConfiguration.Object(root, "appearance"), "themes"), key);
 
     /// <summary>恢复各主题独立的图片与模糊度；新增主题参数默认保持原有清晰效果。</summary>
@@ -111,9 +173,17 @@ public sealed partial class PreviewSession
             state.Path = LauncherConfiguration.Text(profile?["backgroundImage"]);
             state.Name = LauncherConfiguration.Text(profile?["backgroundImageName"]);
             state.Blur = Math.Clamp(LauncherConfiguration.Number(profile?["backgroundBlur"], key == "Glass" ? 50 : 0), 0, 100);
+            state.ImageMode = LauncherConfiguration.Text(profile?["backgroundImageMode"]) switch
+            {
+                "Fit" => "Fit", "Fill" => "Fill", _ => "Auto"
+            };
+            state.Zoom = NormalizeImageZoom(LauncherConfiguration.Number(profile?["backgroundImageZoom"], 100));
             state.Loaded = state.Path.Length == 0;
         }
         var glass = root["appearance"]?["themes"]?["Glass"];
+        _glassColorPreset = UiTheme.ResolveColorPreset(UiTheme.GlassColorPresets,
+            LauncherConfiguration.Text(glass?["colorPreset"]), LauncherConfiguration.Text(glass?["accentColor"]));
+        UiTheme.SetGlassAccent(_glassColorPreset);
         _dynamicBlurEnabled = LauncherConfiguration.Boolean(glass?["dynamicBlurEnabled"], false);
         _wallpaperEnabled = LauncherConfiguration.Boolean(root["appearance"]?["wallpaperEnabled"], false);
         _wallpaperStaticMode = LauncherConfiguration.Boolean(root["appearance"]?["wallpaperStaticMode"], false);
@@ -160,6 +230,7 @@ public sealed partial class PreviewSession
     /// <summary>捕获操作开始时的主题，异步导入期间切换主题也不会把图片保存到其他主题。</summary>
     public async Task SetCustomBackgroundAsync(string source)
     {
+        _pendingSkinWallpaper = null;
         var key = ThemeKey(Theme);
         var state = _themeBackgrounds[key];
         var revision = ++state.Revision;
@@ -190,9 +261,18 @@ public sealed partial class PreviewSession
         }
     }
 
-    /// <summary>仅恢复当前主题的默认背景，其他主题的图片和选择保持不变。</summary>
-    public async Task ResetCustomBackgroundAsync()
+    // 主题可能保留了一张被 Wallpaper Engine 覆盖的图片。一次恢复同时清除两者，只写入一次配置。
+    public Task ResetBackgroundAsync()
     {
+        if (!HasBackgroundSelection && ActiveBackground.Error.Length == 0) return ClearWallpaperAsync();
+        if (HasWallpaperSelection) DisableWallpaper();
+        return ResetCustomBackgroundAsync();
+    }
+
+    // 应用 Wallpaper Engine 时也要单独移除静态图片，不能关闭新壁纸。
+    private async Task ResetCustomBackgroundAsync()
+    {
+        _pendingSkinWallpaper = null;
         var key = ThemeKey(Theme);
         var state = _themeBackgrounds[key];
         var previous = state.Path;
@@ -209,7 +289,7 @@ public sealed partial class PreviewSession
         var name = state.Name;
         _configuration.ChangeLauncher(root =>
         {
-            var profile = BackgroundProfile(root, key);
+            var profile = ThemeProfile(root, key);
             profile["backgroundImage"] = selected; profile["backgroundImageName"] = name;
         });
         if (await _configuration.FlushAsync()) RemoveUnusedBackground(previous);
@@ -223,6 +303,7 @@ public sealed partial class PreviewSession
     private void RemoveUnusedBackground(string path)
     {
         // 多个主题若引用相同副本，不能在重置其中一个主题时误删另一个主题的图片。
+        if (string.Equals(path, LauncherConfiguration.Text(_previousSkin?["background"]), StringComparison.OrdinalIgnoreCase)) return;
         if (!_themeBackgrounds.Values.Any(state => string.Equals(state.Path, path, StringComparison.OrdinalIgnoreCase)))
             BackgroundImages.RemoveOwnedCopy(path);
     }
@@ -239,6 +320,7 @@ public sealed partial class PreviewSession
 
     private async Task LoadWallpaperAsync(Func<CancellationToken, Task<WallpaperDescriptor>> read, bool notify)
     {
+        _pendingSkinWallpaper = null;
         _wallpaperRead?.Cancel();
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         _wallpaperRead = cancellation;
@@ -253,7 +335,8 @@ public sealed partial class PreviewSession
             ApplyWallpaper(wallpaper);
             _wallpaperEnabled = true;
             NotifyWallpaper(); RefreshPersonalization();
-            await SaveWallpaperEnabledAsync(true);
+            StoreWallpaperSelection();
+            await _configuration.FlushAsync();
             if (revision != _wallpaperRequestRevision || cancellation.IsCancellationRequested) return;
             if (HasCustomBackgroundImage) await ResetCustomBackgroundAsync();
         }
@@ -277,15 +360,23 @@ public sealed partial class PreviewSession
             if (ReferenceEquals(_wallpaperRead, cancellation)) _wallpaperRead = null;
         }
     }
-    public async Task ClearWallpaperAsync()
+    private async Task ClearWallpaperAsync()
     {
+        DisableWallpaper();
+        RefreshPersonalization();
+        await _configuration.FlushAsync();
+    }
+
+    private void DisableWallpaper()
+    {
+        _pendingSkinWallpaper = null;
         _wallpaperRequestRevision++;
         _wallpaperRead?.Cancel(); _wallpaperRead = null;
         _wallpaperEnabled = _wallpaperLoading = _notifyWallpaperReady = false;
         _wallpaperError = "";
         ClearWallpaperFields();
-        NotifyWallpaper(); RefreshPersonalization();
-        await SaveWallpaperEnabledAsync(false);
+        StoreWallpaperSelection();
+        NotifyWallpaper();
     }
     private void ApplyWallpaper(WallpaperDescriptor wallpaper)
     {
@@ -376,19 +467,19 @@ public sealed partial class PreviewSession
         }
         _wallpaperPropertiesJson = result.ToJsonString();
     }
-    private async Task SaveWallpaperEnabledAsync(bool enabled)
+    private void StoreWallpaperSelection()
     {
         _configuration.ChangeLauncher(root =>
         {
             JsonObject appearance = LauncherConfiguration.Object(root, "appearance");
-            appearance["wallpaperEnabled"] = enabled;
+            appearance["wallpaperEnabled"] = _wallpaperEnabled;
             appearance["wallpaperProject"] = _wallpaperProject;
         });
-        await _configuration.FlushAsync();
     }
     private void NotifyWallpaper()
     {
         Changed(nameof(WallpaperEnabled)); Changed(nameof(WallpaperStaticMode)); Changed(nameof(HasWallpaper)); Changed(nameof(IsWallpaperLoading));
+        Changed(nameof(BackgroundImageName)); Changed(nameof(CanResetBackground));
         Changed(nameof(WallpaperKind)); Changed(nameof(WallpaperPath)); Changed(nameof(WallpaperPreviewPath));
         Changed(nameof(WallpaperProject)); Changed(nameof(WallpaperName)); Changed(nameof(WallpaperError)); Changed(nameof(ShowImageBackground));
         Changed(nameof(WallpaperProperties)); Changed(nameof(WallpaperPropertiesJson)); Changed(nameof(WallpaperRefreshVersion));

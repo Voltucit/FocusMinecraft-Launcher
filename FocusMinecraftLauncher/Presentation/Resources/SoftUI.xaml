@@ -63,25 +63,25 @@
             <Border x:Name="PART_SoftShadow" Background="{TemplateBinding Background}" CornerRadius="16" IsHitTestVisible="False" Opacity="0.65">
                 <Border.Effect><DropShadowEffect Color="{DynamicResource SoftShadowColor}" BlurRadius="18" ShadowDepth="3" Direction="270" Opacity="0.24"/></Border.Effect>
             </Border>
-            <Border x:Name="Frame" Background="{TemplateBinding Background}" CornerRadius="16" Padding="{TemplateBinding Padding}">
+            <visual:StateBorder x:Name="Frame" Fill="{TemplateBinding Background}" CornerRadius="16" Padding="{TemplateBinding Padding}">
                 <Grid HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                     <ContentPresenter x:Name="Icon" Content="{TemplateBinding Icon}" Margin="0,0,8,0" VerticalAlignment="Center"/>
                     <ContentPresenter Grid.Column="1" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" VerticalAlignment="Center" RecognizesAccessKey="True"/>
                 </Grid>
-            </Border>
+            </visual:StateBorder>
             <Border x:Name="Focus" BorderBrush="{DynamicResource SoftFocusRing}" BorderThickness="2" CornerRadius="16" Visibility="Collapsed" IsHitTestVisible="False"/>
         </Grid>
         <ControlTemplate.Triggers>
             <Trigger Property="Icon" Value="{x:Null}"><Setter TargetName="Icon" Property="Visibility" Value="Collapsed"/><Setter TargetName="Icon" Property="Margin" Value="0"/></Trigger>
-            <Trigger Property="Appearance" Value="Primary"><Setter TargetName="Frame" Property="Background" Value="{DynamicResource PrimaryBackground}"/><Setter TargetName="PART_SoftShadow" Property="Background" Value="{DynamicResource PrimaryBackground}"/><Setter Property="Foreground" Value="{DynamicResource PrimaryForeground}"/></Trigger>
-            <Trigger Property="Appearance" Value="Transparent"><Setter TargetName="Frame" Property="Background" Value="Transparent"/><Setter TargetName="PART_SoftShadow" Property="Visibility" Value="Collapsed"/></Trigger>
-            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="Background" Value="{DynamicResource ControlHover}"/></Trigger>
-            <MultiTrigger><MultiTrigger.Conditions><Condition Property="Appearance" Value="Primary"/><Condition Property="IsMouseOver" Value="True"/></MultiTrigger.Conditions><Setter TargetName="Frame" Property="Background" Value="{DynamicResource PrimaryHover}"/></MultiTrigger>
-            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Frame" Property="Background" Value="{DynamicResource ControlPressed}"/></Trigger>
-            <MultiTrigger><MultiTrigger.Conditions><Condition Property="Appearance" Value="Primary"/><Condition Property="IsPressed" Value="True"/></MultiTrigger.Conditions><Setter TargetName="Frame" Property="Background" Value="{DynamicResource PrimaryPressed}"/></MultiTrigger>
+            <Trigger Property="Appearance" Value="Primary"><Setter TargetName="Frame" Property="Fill" Value="{DynamicResource PrimaryBackground}"/><Setter TargetName="PART_SoftShadow" Property="Background" Value="{DynamicResource PrimaryBackground}"/><Setter Property="Foreground" Value="{DynamicResource PrimaryForeground}"/></Trigger>
+            <Trigger Property="Appearance" Value="Transparent"><Setter TargetName="Frame" Property="Fill" Value="Transparent"/><Setter TargetName="PART_SoftShadow" Property="Visibility" Value="Collapsed"/></Trigger>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="Fill" Value="{DynamicResource ControlHover}"/></Trigger>
+            <MultiTrigger><MultiTrigger.Conditions><Condition Property="Appearance" Value="Primary"/><Condition Property="IsMouseOver" Value="True"/></MultiTrigger.Conditions><Setter TargetName="Frame" Property="Fill" Value="{DynamicResource PrimaryHover}"/></MultiTrigger>
+            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Frame" Property="Fill" Value="{DynamicResource ControlPressed}"/></Trigger>
+            <MultiTrigger><MultiTrigger.Conditions><Condition Property="Appearance" Value="Primary"/><Condition Property="IsPressed" Value="True"/></MultiTrigger.Conditions><Setter TargetName="Frame" Property="Fill" Value="{DynamicResource PrimaryPressed}"/></MultiTrigger>
             <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Focus" Property="Visibility" Value="Visible"/></Trigger>
-            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Frame" Property="Background" Value="{DynamicResource SoftDisabledBackground}"/><Setter TargetName="PART_SoftShadow" Property="Visibility" Value="Collapsed"/><Setter Property="Foreground" Value="{DynamicResource CaptionText}"/></Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Frame" Property="Fill" Value="{DynamicResource SoftDisabledBackground}"/><Setter TargetName="PART_SoftShadow" Property="Visibility" Value="Collapsed"/><Setter Property="Foreground" Value="{DynamicResource CaptionText}"/></Trigger>
         </ControlTemplate.Triggers>
     </ControlTemplate>
 
@@ -90,18 +90,18 @@
             <Border x:Name="PART_SoftHalo" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource SoftFocusRing}" BorderThickness="2" CornerRadius="16" Opacity="0" IsHitTestVisible="False">
                 <Border.Effect><DropShadowEffect Color="{DynamicResource SoftShadowColor}" BlurRadius="18" ShadowDepth="0" Opacity="0.18"/></Border.Effect>
             </Border>
-            <Border x:Name="Frame" Background="{DynamicResource SoftInputBackground}" CornerRadius="16" Padding="{TemplateBinding Padding}" BorderThickness="2" BorderBrush="Transparent">
+            <visual:StateBorder x:Name="Frame" Fill="{DynamicResource SoftInputBackground}" CornerRadius="16" Padding="{TemplateBinding Padding}" BorderThickness="2" BorderBrush="Transparent">
                 <Grid>
                     <TextBlock x:Name="Placeholder" Text="{TemplateBinding Tag}" Foreground="{DynamicResource MutedText}" IsHitTestVisible="False" Visibility="Collapsed" VerticalAlignment="Center"/>
                     <ScrollViewer x:Name="PART_ContentHost" Focusable="False" HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}" VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}"/>
                 </Grid>
-            </Border>
+            </visual:StateBorder>
         </Grid>
         <ControlTemplate.Triggers>
             <Trigger Property="Text" Value=""><Setter TargetName="Placeholder" Property="Visibility" Value="Visible"/></Trigger>
-            <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Frame" Property="Background" Value="{DynamicResource SoftFocusedInputBackground}"/><Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource SoftFocusRing}"/></Trigger>
-            <Trigger Property="IsReadOnly" Value="True"><Setter TargetName="Frame" Property="Background" Value="{DynamicResource SidebarBackground}"/></Trigger>
-            <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{DynamicResource CaptionText}"/><Setter TargetName="Frame" Property="Background" Value="{DynamicResource SoftDisabledBackground}"/></Trigger>
+            <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Frame" Property="Fill" Value="{DynamicResource SoftFocusedInputBackground}"/><Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource SoftFocusRing}"/></Trigger>
+            <Trigger Property="IsReadOnly" Value="True"><Setter TargetName="Frame" Property="Fill" Value="{DynamicResource SidebarBackground}"/></Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{DynamicResource CaptionText}"/><Setter TargetName="Frame" Property="Fill" Value="{DynamicResource SoftDisabledBackground}"/></Trigger>
             <Trigger Property="Validation.HasError" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource ErrorText}"/></Trigger>
         </ControlTemplate.Triggers>
     </ControlTemplate>
@@ -129,10 +129,10 @@
     <ControlTemplate x:Key="SoftLayoutOptionTemplate" TargetType="ListBoxItem">
         <Grid x:Name="PART_SoftRoot">
             <Border x:Name="PART_SoftShadow" Background="{DynamicResource Surface}" CornerRadius="24" IsHitTestVisible="False" Opacity="0.65"><Border.Effect><DropShadowEffect Color="{DynamicResource SoftShadowColor}" BlurRadius="18" ShadowDepth="3" Direction="270" Opacity="0.18"/></Border.Effect></Border>
-            <Border x:Name="Frame" Background="{DynamicResource Surface}" CornerRadius="24" Padding="12" BorderBrush="Transparent" BorderThickness="1"><ContentPresenter/></Border>
+            <visual:StateBorder x:Name="Frame" Fill="{DynamicResource Surface}" CornerRadius="24" Padding="12" BorderBrush="Transparent" BorderThickness="1"><ContentPresenter/></visual:StateBorder>
         </Grid>
         <ControlTemplate.Triggers>
-            <Trigger Property="IsSelected" Value="True"><Setter TargetName="Frame" Property="Background" Value="{DynamicResource SelectionBackground}"/><Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource SoftFocusRing}"/></Trigger>
+            <Trigger Property="IsSelected" Value="True"><Setter TargetName="Frame" Property="Fill" Value="{DynamicResource SelectionBackground}"/><Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource SoftFocusRing}"/></Trigger>
             <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource FocusRing}"/></Trigger>
         </ControlTemplate.Triggers>
     </ControlTemplate>
@@ -142,8 +142,8 @@
         </Border>
     </ControlTemplate>
     <ControlTemplate x:Key="SoftMenuItemTemplate" TargetType="MenuItem">
-        <Border x:Name="Frame" Background="Transparent" CornerRadius="12" Padding="12,8"><ContentPresenter ContentSource="Header" RecognizesAccessKey="True"/></Border>
-        <ControlTemplate.Triggers><Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Frame" Property="Background" Value="{DynamicResource SelectionBackground}"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{DynamicResource CaptionText}"/></Trigger></ControlTemplate.Triggers>
+        <visual:StateBorder x:Name="Frame" Fill="Transparent" CornerRadius="12" Padding="12,8"><ContentPresenter ContentSource="Header" RecognizesAccessKey="True"/></visual:StateBorder>
+        <ControlTemplate.Triggers><Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Frame" Property="Fill" Value="{DynamicResource SelectionBackground}"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{DynamicResource CaptionText}"/></Trigger></ControlTemplate.Triggers>
     </ControlTemplate>
     <ContextMenu x:Key="SoftEditMenu" x:Shared="False" HasDropShadow="False" Foreground="{DynamicResource AppText}" Template="{StaticResource SoftContextMenuTemplate}">
         <ContextMenu.ItemContainerStyle><Style TargetType="MenuItem"><Setter Property="Template" Value="{StaticResource SoftMenuItemTemplate}"/><Setter Property="CommandTarget" Value="{Binding PlacementTarget, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/></Style></ContextMenu.ItemContainerStyle>

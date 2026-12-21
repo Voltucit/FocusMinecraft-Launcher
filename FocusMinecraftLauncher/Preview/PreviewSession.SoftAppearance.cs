@@ -5,7 +5,7 @@ namespace FocusMinecraftLauncher.Preview;
 
 public sealed partial class PreviewSession
 {
-    private ThemeColorPreset _softColorPreset = UiTheme.SoftColorPresets[0];
+    private ThemeColorPreset _softColorPreset = UiTheme.SoftColorPresets.First(preset => preset.IsDefault);
     private bool _softNightMode;
     public bool IsSoftTheme => Theme == UiTheme.SoftThemeName;
     /// <summary>选择固定配色子预设，即时应用并只保存到当前主题的配置。</summary>
@@ -17,14 +17,7 @@ public sealed partial class PreviewSession
             var preset = UiTheme.SoftColorPresets.FirstOrDefault(option => option.Id == value);
             if (preset == null || !Set(ref _softColorPreset, preset)) return;
             UiTheme.SetSoftAccent(preset.Color);
-            if (!_restoringConfiguration)
-                _configuration.ChangeLauncher(root =>
-                {
-                    var profile = LauncherConfiguration.Object(
-                        LauncherConfiguration.Object(LauncherConfiguration.Object(root, "appearance"), "themes"), "SoftUI");
-                    profile["colorPreset"] = preset.Id;
-                    profile["accentColor"] = preset.Color;
-                });
+            SaveColorPreset("SoftUI", preset);
         }
     }
     /// <summary>柔和主题使用独立夜间偏好，不覆盖极简主题的模式。</summary>

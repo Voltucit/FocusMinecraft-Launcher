@@ -1,0 +1,107 @@
+<Window x:Class="FocusMinecraftLauncher.Features.Home.Views.HomeLayoutDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:fluent="http://schemas.lepo.co/wpfui/2022/xaml"
+        xmlns:ui="clr-namespace:FocusMinecraftLauncher.Presentation.Controls"
+        WindowStyle="None" ResizeMode="NoResize" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Width="596" SizeToContent="Height" AllowsTransparency="True" Background="Transparent"
+        FontFamily="Segoe UI Variable Text, Microsoft YaHei UI" FontSize="14" Foreground="{DynamicResource AppText}"
+        UseLayoutRounding="True" SnapsToDevicePixels="True" KeyboardNavigation.TabNavigation="Cycle"
+        ui:ThemeVisuals.IsSoft="{DynamicResource SoftEnabled}" ui:ThemeVisuals.IsFlat="{DynamicResource FlatEnabled}">
+    <Border Margin="20" Padding="22" Background="{DynamicResource AppBackground}" CornerRadius="{DynamicResource CardCornerRadius}"
+            BorderBrush="{DynamicResource SubtleBorder}" BorderThickness="{DynamicResource OutlineThickness}"
+            Style="{StaticResource ThemePopupSurface}">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <TextBlock FontSize="20" FontWeight="SemiBold" Text="{Binding Title, RelativeSource={RelativeSource AncestorType=Window}}"
+                       MouseLeftButtonDown="MoveDialog" Margin="0,0,0,14"/>
+            <ScrollViewer x:Name="Body" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel>
+                    <StackPanel x:Name="Library">
+                        <TextBlock Text="预设方案" FontWeight="SemiBold"/>
+                        <UniformGrid x:Name="Presets" Columns="4" Margin="-3,8,-3,12"/>
+                        <DockPanel Margin="0,0,0,6">
+                            <fluent:Button x:Name="Delete" DockPanel.Dock="Right" Content="删除" Style="{StaticResource DangerButton}"
+                                           IsEnabled="False" Click="DeleteProfile"/>
+                            <fluent:Button x:Name="Replace" DockPanel.Dock="Right" Content="用当前布局覆盖" Style="{StaticResource QuietButton}"
+                                           IsEnabled="False" Click="ReplaceProfile"/>
+                            <TextBlock Text="我的方案" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </DockPanel>
+                        <Grid MinHeight="58" MaxHeight="146" Margin="0,0,0,12">
+                            <ListBox x:Name="Profiles" SelectionChanged="SelectProfile" AutomationProperties.Name="我的方案">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding}" ToolTip="{Binding}" TextTrimming="CharacterEllipsis"/>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                            <TextBlock x:Name="Empty" Style="{StaticResource Muted}" Text="尚未保存本机方案"
+                                       VerticalAlignment="Center" HorizontalAlignment="Center" IsHitTestVisible="False"/>
+                        </Grid>
+                    </StackPanel>
+                    <DockPanel x:Name="ExportHeader" Visibility="Collapsed" Margin="0,0,0,6">
+                        <CheckBox x:Name="OnlyJson" DockPanel.Dock="Right" Content="仅导出布局 JSON" Click="ChangeFormat"/>
+                        <TextBlock x:Name="NameLabel" Text="皮肤名称（用作文件名）" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <DockPanel>
+                        <fluent:Button x:Name="SaveAs" DockPanel.Dock="Right" Content="保存为新方案" Margin="8,0,0,0" Click="SaveNew"/>
+                        <fluent:TextBox x:Name="FileName" Tag="方案名称" MaxLength="60" AutomationProperties.Name="方案名称"/>
+                    </DockPanel>
+                    <StackPanel x:Name="Share" Visibility="Collapsed" Margin="0,12,0,0">
+                        <StackPanel x:Name="PackageFields">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="2*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Margin="0,0,12,0">
+                                    <TextBlock Text="作者" Margin="0,0,0,6"/>
+                                    <fluent:TextBox x:Name="SkinAuthor" MaxLength="60" AutomationProperties.Name="作者"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Text="版本" Margin="0,0,0,6"/>
+                                    <fluent:TextBox x:Name="SkinVersion" MaxLength="32" Text="1.0" AutomationProperties.Name="版本"/>
+                                </StackPanel>
+                            </Grid>
+                            <TextBlock Text="简介" Margin="0,12,0,6"/>
+                            <fluent:TextBox x:Name="SkinDescription" Height="68" MaxLength="512" TextWrapping="Wrap" AcceptsReturn="True"
+                                            VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="简介"/>
+                            <TextBlock Text="随布局导出" FontWeight="SemiBold" Margin="0,16,0,6"/>
+                            <UniformGrid Columns="2">
+                                <CheckBox x:Name="IncludeImages" MinHeight="32" Content="本地图片和 GIF"/>
+                                <CheckBox x:Name="IncludeWallpaper" MinHeight="32" Content="当前静态壁纸" ToolTipService.ShowOnDisabled="True"/>
+                                <CheckBox x:Name="IncludeFonts" MinHeight="32" Content="字体名称" IsChecked="True"/>
+                                <CheckBox x:Name="IncludeAccent" MinHeight="32" Content="当前主题色"/>
+                                <CheckBox x:Name="IncludeAnimations" MinHeight="32" Content="组件动画" IsChecked="True"/>
+                                <CheckBox x:Name="IncludeSounds" MinHeight="32" Content="本地 WAV 音效" ToolTipService.ShowOnDisabled="True"/>
+                            </UniformGrid>
+                            <TextBlock x:Name="WallpaperHint" Visibility="Collapsed" Style="{StaticResource Muted}"
+                                       Margin="0,6,0,0" TextWrapping="Wrap"/>
+                        </StackPanel>
+                        <TextBlock Style="{StaticResource Muted}" Margin="0,8,0,0" TextWrapping="Wrap"
+                                   Text="保存到 FMLauncher\skin。分享前请检查自定义文字和所选资源。"/>
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+            <TextBlock x:Name="Status" Grid.Row="2" TextWrapping="Wrap" Margin="0,8,0,0"
+                       Foreground="{DynamicResource MutedText}" AutomationProperties.LiveSetting="Polite"/>
+            <DockPanel x:Name="Actions" Grid.Row="3" Margin="0,12,0,0">
+                <fluent:Button x:Name="Accept" DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}"
+                               Content="应用所选" MinWidth="88" Margin="10,0,0,0" Click="ApplyOrExport" IsEnabled="False"/>
+                <fluent:Button DockPanel.Dock="Right" Content="取消" IsCancel="True" MinWidth="72"/>
+                <fluent:Button x:Name="Folder" Content="打开皮肤包目录" Style="{StaticResource QuietButton}"
+                               HorizontalAlignment="Left" Click="OpenSkinFolder"/>
+            </DockPanel>
+            <StackPanel x:Name="Confirmation" Grid.Row="3" Visibility="Collapsed" Margin="0,12,0,0"
+                        Orientation="Horizontal" HorizontalAlignment="Right">
+                <fluent:Button x:Name="Abort" Content="取消" Click="CancelConfirmation"/>
+                <fluent:Button x:Name="Confirm" Margin="8,0,0,0" Style="{StaticResource DangerOutlineButton}" Click="ConfirmAction"/>
+            </StackPanel>
+        </Grid>
+    </Border>
+</Window>

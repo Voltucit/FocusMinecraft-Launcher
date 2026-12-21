@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using FMCore.Accounts;
+using FocusMinecraftLauncher.Presentation.Controls;
 
 namespace FocusMinecraftLauncher.Presentation.Dialogs;
 
@@ -15,6 +16,7 @@ public partial class YggdrasilProfileDialog : Window
     private YggdrasilProfileDialog(IReadOnlyList<YggdrasilProfile> profiles)
     {
         InitializeComponent();
+        UiMotion.PrepareDialog(this);
         foreach (var (profile, index) in profiles.Select((profile, index) => (profile, index)))
         {
             var button = new RadioButton

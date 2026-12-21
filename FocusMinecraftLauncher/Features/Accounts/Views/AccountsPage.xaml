@@ -38,7 +38,7 @@
         </Grid>
         <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,4,0">
             <StackPanel>
-                <ComboBox ItemsSource="{Binding Session.Accounts}" SelectedItem="{Binding Selected, Mode=TwoWay}" DisplayMemberPath="Label" AutomationProperties.Name="查看账号" Visibility="{Binding IsCompact, Converter={StaticResource BoolVisibility}}" Margin="0,0,0,24"/>
+                <ui:AnimatedComboBox ItemsSource="{Binding Session.Accounts}" SelectedItem="{Binding Selected, Mode=TwoWay}" DisplayMemberPath="Label" AutomationProperties.Name="查看账号" Visibility="{Binding IsCompact, Converter={StaticResource BoolVisibility}}" Margin="0,0,0,24"/>
                 <StackPanel Visibility="{Binding HasSelection, Converter={StaticResource BoolVisibility}}">
                     <accounts:PlayerModelView Account="{Binding Selected}"/>
                     <TextBlock Text="{Binding Selected.Name}" Style="{StaticResource PageTitle}" Margin="0,16,0,8"/>

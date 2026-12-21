@@ -3,7 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
+using FocusMinecraftLauncher.Presentation.Controls;
 using System.Windows.Threading;
 using FocusMinecraftLauncher.Features.Multiplayer.ViewModels;
 
@@ -21,7 +21,7 @@ public partial class MultiplayerPage : UserControl
         if (_viewModel != null) _viewModel.PropertyChanged -= ViewModelChanged;
         _viewModel = null;
         PageBody.BeginAnimation(OpacityProperty, null);
-        PageShift.BeginAnimation(TranslateTransform.YProperty, null);
+        PageShift.BeginAnimation(TranslateTransform.XProperty, null);
     }
     private void ObserveViewModel()
     {
@@ -37,15 +37,8 @@ public partial class MultiplayerPage : UserControl
         Dispatcher.InvokeAsync(() =>
         {
             if (!IsLoaded || viewModel == null || !ReferenceEquals(DataContext, viewModel)) return;
-            PageBody.BeginAnimation(OpacityProperty, null);
-            PageShift.BeginAnimation(TranslateTransform.YProperty, null);
-            if (viewModel.Session.MotionAllowed && SystemParameters.ClientAreaAnimation)
-            {
-                var duration = TimeSpan.FromMilliseconds(190);
-                var easing = new CubicEase { EasingMode = EasingMode.EaseOut };
-                PageBody.BeginAnimation(OpacityProperty, new DoubleAnimation(.5, 1, duration) { EasingFunction = easing, FillBehavior = FillBehavior.Stop });
-                PageShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(12, 0, duration) { EasingFunction = easing, FillBehavior = FillBehavior.Stop });
-            }
+            if (!IsVisible) return;
+            UiMotion.Arrive(PageBody, viewModel.IsRoomPage ? 8 : -8);
             if (viewModel.IsRoomPage) BackButton.Focus();
             else PageBody.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
         }, DispatcherPriority.Loaded);

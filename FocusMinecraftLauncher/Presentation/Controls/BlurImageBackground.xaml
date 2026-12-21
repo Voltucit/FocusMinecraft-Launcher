@@ -2,6 +2,26 @@
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  IsHitTestVisible="False" Focusable="False" ClipToBounds="True"
  Visibility="{Binding Session.ShowImageBackground, Converter={StaticResource BoolVisibility}}">
+    <UserControl.Resources>
+        <Style x:Key="BackgroundImageLayer" TargetType="Image">
+            <Setter Property="Source" Value="{Binding Session.CustomBackgroundImage}"/>
+            <Setter Property="RenderOptions.BitmapScalingMode" Value="HighQuality"/>
+            <Setter Property="Stretch" Value="UniformToFill"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Session.BackgroundImageMode}" Value="Fit">
+                    <Setter Property="Stretch" Value="Uniform"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="StillImageLayer" TargetType="Image" BasedOn="{StaticResource BackgroundImageLayer}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Session.BackgroundImageMode}" Value="Auto">
+                    <Setter Property="Stretch" Value="Uniform"/>
+                    <Setter Property="StretchDirection" Value="DownOnly"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </UserControl.Resources>
     <Grid>
         <!-- 铺底：同一张图重度模糊后拉伸填满，让未铺满的空白处与画面同色，避免出现硬边。 -->
         <Image x:Name="Backdrop" Source="{Binding Session.CustomBackgroundImage}" Stretch="UniformToFill" Margin="-60"
@@ -9,20 +29,30 @@
             <Image.CacheMode><BitmapCache RenderAtScale="0.25" EnableClearType="False"/></Image.CacheMode>
             <Image.Effect><BlurEffect Radius="40" KernelType="Gaussian" RenderingBias="Performance"/></Image.Effect>
         </Image>
-        <!-- 清晰层只向下缩放，小图按原始像素居中显示，不再被放大成模糊的壁画。 -->
-        <Image x:Name="Picture" Source="{Binding Session.CustomBackgroundImage}" Stretch="Uniform" StretchDirection="DownOnly"
-               Margin="-60" RenderOptions.BitmapScalingMode="HighQuality"/>
-        <!-- 缓存宿主包含固定模糊效果；透明度动画放在缓存外，避免每帧重新生成模糊表面。 -->
-        <Grid x:Name="DynamicLayers" Margin="-60" Visibility="Collapsed">
-            <Border x:Name="LowCacheHost" Background="{DynamicResource AppBackground}">
-                <Image x:Name="LowPicture" Source="{Binding Session.CustomBackgroundImage}" Stretch="UniformToFill"
-                       RenderOptions.BitmapScalingMode="HighQuality"/>
-            </Border>
-            <Grid x:Name="HighBlend" Opacity="0.5">
-                <Border x:Name="HighCacheHost" Background="{DynamicResource AppBackground}">
-                    <Image x:Name="HighPicture" Source="{Binding Session.CustomBackgroundImage}" Stretch="UniformToFill"
-                           RenderOptions.BitmapScalingMode="HighQuality"/>
+        <!-- 缩放作用于固定模糊和动态模糊的共同父层，拖动滑块时复用原图和缓存。 -->
+        <Grid RenderTransformOrigin="0.5,0.5">
+            <Grid.Style>
+                <Style TargetType="Grid">
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding Session.BackgroundImageMode}" Value="Auto">
+                            <Setter Property="Margin" Value="-60"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Grid.Style>
+            <Grid.RenderTransform>
+                <ScaleTransform ScaleX="{Binding Session.BackgroundImageScale}" ScaleY="{Binding Session.BackgroundImageScale}"/>
+            </Grid.RenderTransform>
+            <Image x:Name="Picture" Style="{StaticResource StillImageLayer}"/>
+            <Grid x:Name="DynamicLayers" Visibility="Collapsed">
+                <Border x:Name="LowCacheHost">
+                    <Image x:Name="LowPicture" Style="{StaticResource BackgroundImageLayer}"/>
                 </Border>
+                <Grid x:Name="HighBlend" Opacity="0.5">
+                    <Border x:Name="HighCacheHost">
+                        <Image x:Name="HighPicture" Style="{StaticResource BackgroundImageLayer}"/>
+                    </Border>
+                </Grid>
             </Grid>
         </Grid>
         <Border Background="{DynamicResource BackgroundImageScrim}"/>

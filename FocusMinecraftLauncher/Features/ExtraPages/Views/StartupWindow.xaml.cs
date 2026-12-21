@@ -1,7 +1,7 @@
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
+using FocusMinecraftLauncher.Presentation.Controls;
 
 namespace FocusMinecraftLauncher.Features.ExtraPages.Views;
 
@@ -23,19 +23,13 @@ public partial class StartupWindow : Window
         ContentRendered += FirstFrameRendered;
     }
 
-    /// <summary>在 250ms 内同步淡入并下滑 12 DIP，以减速曲线自然落位。</summary>
+    /// <summary>在 250ms 内同步淡入并下滑 6 DIP，以减速曲线自然落位。</summary>
     private void FirstFrameRendered(object? sender, EventArgs e)
     {
         ContentRendered -= FirstFrameRendered;
-        var entrance = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(250))
-        {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-        };
-        var slide = new DoubleAnimation(-12, 0, TimeSpan.FromMilliseconds(250))
-        {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-            FillBehavior = FillBehavior.Stop
-        };
+        Opacity = 1;
+        var entrance = UiMotion.Tween(0, 1, UiMotion.Enter);
+        var slide = UiMotion.Tween(-6, 0, UiMotion.Enter);
         EntranceOffset.BeginAnimation(TranslateTransform.YProperty, slide);
         entrance.Completed += (_, _) => FadeOut();
         BeginAnimation(OpacityProperty, entrance);
@@ -46,10 +40,8 @@ public partial class StartupWindow : Window
     {
         if (!IsVisible) return;
 
-        var exit = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(200))
-        {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
-        };
+        Opacity = 0;
+        var exit = UiMotion.Tween(1, 0, UiMotion.Exit, exiting: true);
         exit.Completed += (_, _) =>
         {
             if (!IsVisible) return;

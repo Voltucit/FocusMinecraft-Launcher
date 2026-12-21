@@ -1,0 +1,80 @@
+<Window x:Class="FocusMinecraftLauncher.Features.Home.Views.HomePerformanceWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:fluent="http://schemas.lepo.co/wpfui/2022/xaml"
+        xmlns:ui="clr-namespace:FocusMinecraftLauncher.Presentation.Controls"
+        Title="主页组件性能" Width="574" Height="542" ShowInTaskbar="False"
+        WindowStyle="None" ResizeMode="NoResize" WindowStartupLocation="CenterOwner"
+        AllowsTransparency="True" Background="Transparent" UseLayoutRounding="True"
+        FontFamily="Segoe UI Variable Text, Microsoft YaHei UI" FontSize="14" Foreground="{DynamicResource AppText}"
+        ui:ThemeVisuals.IsSoft="{DynamicResource SoftEnabled}" ui:ThemeVisuals.IsFlat="{DynamicResource FlatEnabled}">
+    <Border Margin="20" Padding="22" Background="{DynamicResource AppBackground}" CornerRadius="{DynamicResource CardCornerRadius}"
+            BorderBrush="{DynamicResource SubtleBorder}" BorderThickness="{DynamicResource OutlineThickness}"
+            Style="{StaticResource ThemePopupSurface}">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <TextBlock Text="主页组件性能" FontSize="20" FontWeight="SemiBold" MouseLeftButtonDown="MoveWindow" Margin="0,0,0,16"/>
+            <Grid Grid.Row="1" Margin="0,0,0,16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <DockPanel Margin="0,0,22,6"><TextBlock Text="系统 CPU"/><TextBlock x:Name="Cpu" TextAlignment="Right"/></DockPanel>
+                    <DockPanel Margin="0,0,22,6"><TextBlock Text="系统内存"/><TextBlock x:Name="Memory" TextAlignment="Right"/></DockPanel>
+                    <DockPanel Margin="0,0,22,0"><TextBlock Text="启动器工作集"/><TextBlock x:Name="WorkingSet" TextAlignment="Right"/></DockPanel>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Margin="16,0,0,0">
+                    <DockPanel Margin="0,0,0,6"><TextBlock Text="图片缓存"/><TextBlock x:Name="Images" TextAlignment="Right"/></DockPanel>
+                    <DockPanel Margin="0,0,0,6"><TextBlock Text="资源缓存"/><TextBlock x:Name="ResourcesSize" TextAlignment="Right"/></DockPanel>
+                    <DockPanel><TextBlock Text="视频磁盘缓存"/><TextBlock x:Name="Movies" TextAlignment="Right"/></DockPanel>
+                </StackPanel>
+            </Grid>
+            <DockPanel Grid.Row="2" Margin="0,0,0,16">
+                <ui:AnimatedComboBox x:Name="FrameRate" DockPanel.Dock="Right" MinWidth="92" AutomationProperties.Name="动画帧率上限"/>
+                <TextBlock Text="动画帧率上限" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                <TextBlock x:Name="EffectiveLimit" Foreground="{DynamicResource MutedText}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+            </DockPanel>
+            <Grid Grid.Row="3" TextElement.Foreground="{DynamicResource MutedText}" Margin="0,0,18,6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition/>
+                    <ColumnDefinition Width="86"/>
+                    <ColumnDefinition Width="112"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="ComponentCount"/>
+                <TextBlock Grid.Column="1" Text="状态" TextAlignment="Right"/>
+                <TextBlock Grid.Column="2" Text="创建耗时" TextAlignment="Right" ToolTip="最近一次创建组件界面的耗时，包含子组件，不含异步资源加载"/>
+            </Grid>
+            <Grid Grid.Row="4">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <ItemsControl x:Name="Components" AutomationProperties.Name="组件创建耗时">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="0,6,2,6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition/>
+                                        <ColumnDefinition Width="86"/>
+                                        <ColumnDefinition Width="112"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{Binding Name}" ToolTip="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding State}" TextAlignment="Right"/>
+                                    <TextBlock Grid.Column="2" Text="{Binding Duration}" TextAlignment="Right"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+                <TextBlock x:Name="Empty" Text="当前布局没有组件" Foreground="{DynamicResource MutedText}"
+                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Grid>
+            <fluent:Button Grid.Row="5" Content="关闭" Click="CloseWindow" MinWidth="80" HorizontalAlignment="Right" Margin="0,14,0,0"/>
+        </Grid>
+    </Border>
+</Window>

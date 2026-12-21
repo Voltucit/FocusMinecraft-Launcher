@@ -5,7 +5,7 @@ namespace FocusMinecraftLauncher.Preview;
 
 public sealed partial class PreviewSession
 {
-    private ThemeColorPreset _flatColorPreset = UiTheme.FlatColorPresets[0];
+    private ThemeColorPreset _flatColorPreset = UiTheme.FlatColorPresets.First(preset => preset.IsDefault);
     private bool _flatNightMode;
     public bool IsFlatTheme => Theme == UiTheme.FlatThemeName;
     /// <summary>选择固定配色子预设，即时应用并只保存到当前主题的配置。</summary>
@@ -17,14 +17,7 @@ public sealed partial class PreviewSession
             var preset = UiTheme.FlatColorPresets.FirstOrDefault(option => option.Id == value);
             if (preset == null || !Set(ref _flatColorPreset, preset)) return;
             UiTheme.SetFlatAccent(preset.Color);
-            if (!_restoringConfiguration)
-                _configuration.ChangeLauncher(root =>
-                {
-                    var profile = LauncherConfiguration.Object(
-                        LauncherConfiguration.Object(LauncherConfiguration.Object(root, "appearance"), "themes"), "MinimalistFlat");
-                    profile["colorPreset"] = preset.Id;
-                    profile["accentColor"] = preset.Color;
-                });
+            SaveColorPreset("MinimalistFlat", preset);
         }
     }
     /// <summary>极简主题的夜间模式即时生效，并只保存到自身配置。</summary>

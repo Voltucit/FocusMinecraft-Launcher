@@ -1,0 +1,120 @@
+<Window x:Class="FocusMinecraftLauncher.Features.Settings.Views.HomeRulesDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:fluent="http://schemas.lepo.co/wpfui/2022/xaml"
+        xmlns:ui="clr-namespace:FocusMinecraftLauncher.Presentation.Controls"
+        Title="自动切换主页方案" WindowStyle="None" ResizeMode="NoResize" WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False" Width="650" Height="480" AllowsTransparency="True" Background="Transparent"
+        FontFamily="Segoe UI Variable Text, Microsoft YaHei UI" FontSize="14" Foreground="{DynamicResource AppText}"
+        UseLayoutRounding="True" SnapsToDevicePixels="True" KeyboardNavigation.TabNavigation="Cycle"
+        ui:ThemeVisuals.IsSoft="{DynamicResource SoftEnabled}" ui:ThemeVisuals.IsFlat="{DynamicResource FlatEnabled}">
+    <Border Margin="20" Padding="22" Background="{DynamicResource AppBackground}" CornerRadius="{DynamicResource CardCornerRadius}"
+            BorderBrush="{DynamicResource SubtleBorder}" BorderThickness="{DynamicResource OutlineThickness}"
+            Style="{StaticResource ThemePopupSurface}">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <DockPanel Margin="0,0,0,12">
+                <fluent:ToggleSwitch x:Name="EnabledSwitch" DockPanel.Dock="Right" OnContent="已开启" OffContent="已关闭"
+                                     Foreground="{DynamicResource AppText}" FocusVisualStyle="{StaticResource FocusVisual}"
+                                     AutomationProperties.Name="自动切换主页方案"/>
+                <TextBlock x:Name="Heading" FontSize="20" FontWeight="SemiBold" Text="自动切换主页方案"
+                           MouseLeftButtonDown="MoveDialog" VerticalAlignment="Center"/>
+            </DockPanel>
+            <DockPanel x:Name="Overview" Grid.Row="1">
+                <TextBlock DockPanel.Dock="Top" Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,10"
+                           Text="依次匹配游戏状态、指定实例和时段。同级优先使用靠前的规则，未命中时恢复原布局。"/>
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                        <fluent:Button x:Name="Edit" Style="{StaticResource QuietButton}" Content="编辑" Click="EditRule"/>
+                        <fluent:Button x:Name="Up" Style="{StaticResource QuietButton}" Content="上移" Click="MoveRule"/>
+                        <fluent:Button x:Name="Down" Style="{StaticResource QuietButton}" Content="下移" Click="MoveRule"/>
+                        <fluent:Button x:Name="Remove" Style="{StaticResource DangerButton}" Content="删除" Click="DeleteRule"/>
+                    </StackPanel>
+                    <fluent:Button x:Name="Add" Content="新增规则" HorizontalAlignment="Left" IsEnabled="False" Click="AddRule"/>
+                </DockPanel>
+                <Grid>
+                    <ListBox x:Name="RuleList" AutomationProperties.Name="主页切换规则" SelectionChanged="SelectionChangedRule"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="2,3">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="3*"/>
+                                        <ColumnDefinition Width="2*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{Binding Condition}" ToolTip="{Binding Details}" VerticalAlignment="Center"
+                                               Margin="0,0,12,0" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding Target}" ToolTip="{Binding Target}"
+                                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Missing}" Value="True">
+                                                        <Setter Property="Foreground" Value="{DynamicResource ErrorText}"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    <TextBlock x:Name="Empty" Text="正在读取本机方案…" Style="{StaticResource Muted}" TextWrapping="Wrap"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" Margin="16" IsHitTestVisible="False"/>
+                </Grid>
+            </DockPanel>
+            <ScrollViewer x:Name="Editor" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled">
+                <StackPanel>
+                    <TextBlock Text="切换条件" Margin="0,0,0,6"/>
+                    <ui:AnimatedComboBox x:Name="TriggerKind" AutomationProperties.Name="切换条件"/>
+                    <StackPanel x:Name="InstancePanel" Visibility="Collapsed" Margin="0,12,0,0">
+                        <TextBlock Text="游戏实例" Margin="0,0,0,6"/>
+                        <ui:AnimatedComboBox x:Name="Instance" AutomationProperties.Name="游戏实例">
+                            <ui:AnimatedComboBox.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Label}" ToolTip="{Binding Label}" TextTrimming="CharacterEllipsis" MaxWidth="490"/>
+                                </DataTemplate>
+                            </ui:AnimatedComboBox.ItemTemplate>
+                        </ui:AnimatedComboBox>
+                    </StackPanel>
+                    <StackPanel x:Name="PeriodPanel" Visibility="Collapsed" Margin="0,10,0,0">
+                        <DockPanel Margin="0,0,0,4">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                <fluent:Button Content="早上" ToolTip="06:00 – 12:00" Style="{StaticResource QuietButton}" Tag="6" Click="UsePeriod"/>
+                                <fluent:Button Content="下午" ToolTip="12:00 – 18:00" Style="{StaticResource QuietButton}" Tag="12" Click="UsePeriod"/>
+                                <fluent:Button Content="晚上" ToolTip="18:00 – 次日 06:00" Style="{StaticResource QuietButton}" Tag="18" Click="UsePeriod"/>
+                            </StackPanel>
+                            <TextBlock Text="每天时段" VerticalAlignment="Center"/>
+                        </DockPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition/>
+                            </Grid.ColumnDefinitions>
+                            <ui:AnimatedComboBox x:Name="StartHour" AutomationProperties.Name="开始时间"/>
+                            <TextBlock Grid.Column="1" x:Name="Until" Text="至" Margin="12,0" VerticalAlignment="Center"/>
+                            <ui:AnimatedComboBox Grid.Column="2" x:Name="EndHour" AutomationProperties.Name="结束时间"/>
+                        </Grid>
+                    </StackPanel>
+                    <TextBlock Text="切换到本机方案" Margin="0,12,0,6"/>
+                    <ui:AnimatedComboBox x:Name="Profile" AutomationProperties.Name="本机方案"/>
+                </StackPanel>
+            </ScrollViewer>
+            <TextBlock x:Name="Status" Grid.Row="2" TextWrapping="Wrap" Margin="0,8,0,0"
+                       Foreground="{DynamicResource MutedText}" AutomationProperties.LiveSetting="Polite"/>
+            <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+                <fluent:Button x:Name="Back" Content="取消" MinWidth="72" Click="BackOrCancel"/>
+                <fluent:Button x:Name="Accept" Style="{StaticResource PrimaryButton}" Content="保存" IsDefault="True"
+                               IsEnabled="False" MinWidth="88" Margin="8,0,0,0" Click="AcceptChanges"/>
+            </StackPanel>
+        </Grid>
+    </Border>
+</Window>

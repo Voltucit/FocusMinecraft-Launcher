@@ -21,6 +21,7 @@ public partial class DiskUsageDialog : Window
         _session = session;
         _affectedRoot = affectedRoot;
         InitializeComponent();
+        UiMotion.PrepareDialog(this);
         Width = Math.Min(680, SystemParameters.WorkArea.Width - 24);
         MaxHeight = SystemParameters.WorkArea.Height - 24;
         UsageScroll.MaxHeight = Math.Clamp(MaxHeight - 150, 90, 490);
@@ -34,11 +35,7 @@ public partial class DiskUsageDialog : Window
         var owner = app.Windows.OfType<Window>().FirstOrDefault(window => window.IsActive)
             ?? (app.MainWindow?.IsVisible == true ? app.MainWindow : null);
         var dialog = new DiskUsageDialog(session, affectedRoot);
-        if (owner != null)
-        {
-            dialog.Owner = owner;
-            ThemeVisuals.SetMotionAllowed(dialog, ThemeVisuals.GetMotionAllowed(owner));
-        }
+        if (owner != null) dialog.Owner = owner;
         else dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
         dialog.ShowDialog();
     }

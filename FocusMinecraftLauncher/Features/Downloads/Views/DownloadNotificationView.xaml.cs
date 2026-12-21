@@ -1,7 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using FocusMinecraftLauncher.Features.Downloads.Models;
 using FocusMinecraftLauncher.Presentation.Controls;
@@ -17,7 +16,7 @@ public partial class DownloadNotificationView : UserControl
         typeof(DownloadNotification), typeof(DownloadNotificationView), new PropertyMetadata(null,
             (target, e) => { if (e.NewValue != null) ((DownloadNotificationView)target).ShowNotification(); }));
     public DownloadNotification? Notification { get => (DownloadNotification?)GetValue(NotificationProperty); set => SetValue(NotificationProperty, value); }
-    private bool MotionAllowed => ThemeVisuals.GetMotionAllowed(this) && SystemParameters.ClientAreaAnimation;
+    private bool _leaving;
 
     public DownloadNotificationView()
     {
@@ -29,15 +28,17 @@ public partial class DownloadNotificationView : UserControl
     {
         if (!IsLoaded || Notification == null) return;
         _timer.Stop();
-        BeginAnimation(OpacityProperty, null); Slide.BeginAnimation(TranslateTransform.XProperty, null);
+        var showing = IsVisible;
+        var offset = showing ? Slide.X : 20;
+        var opacity = showing ? Opacity : 0;
+        _leaving = false;
         NoticeBar.Severity = Notification.IsError ? InfoBarSeverity.Error : InfoBarSeverity.Success;
-        NoticeBar.IsOpen = true; Visibility = Visibility.Visible;
-        Opacity = 1; Slide.X = 0;
-        if (MotionAllowed)
-        {
-            Slide.BeginAnimation(TranslateTransform.XProperty, Animate(512, 0, true));
-            BeginAnimation(OpacityProperty, Animate(0, 1, true));
-        }
+        NoticeBar.IsOpen = true;
+        Visibility = Visibility.Visible;
+        var animate = UiMotion.Allowed(this);
+        // 更新正在展示的消息时只替换内容，淡出中的消息从当前位置返回。
+        Slide.BeginAnimation(TranslateTransform.XProperty, animate && offset > 0 ? UiMotion.Tween(offset, 0, 210) : null);
+        BeginAnimation(OpacityProperty, animate && opacity < 1 ? UiMotion.Tween(opacity, 1, 160) : null);
         _timer.Interval = TimeSpan.FromSeconds(Notification.IsError ? 15 : 5);
         _timer.Start();
     }
@@ -45,22 +46,33 @@ public partial class DownloadNotificationView : UserControl
     private void HideNotification()
     {
         _timer.Stop();
-        if (!MotionAllowed) { Stop(); return; }
+        if (!UiMotion.Allowed(this)) { Stop(); return; }
+        _leaving = true;
         var notification = Notification;
-        var exit = Animate(Slide.X, 512, false);
-        exit.Completed += (_, _) => { if (ReferenceEquals(notification, Notification)) Stop(); };
-        Slide.BeginAnimation(TranslateTransform.XProperty, exit);
-        BeginAnimation(OpacityProperty, Animate(Opacity, 0, false));
+        var exit = UiMotion.Tween(Opacity, 0, 150, exiting: true);
+        exit.Completed += (_, _) => { if (_leaving && ReferenceEquals(notification, Notification)) Stop(); };
+        Slide.BeginAnimation(TranslateTransform.XProperty, UiMotion.Tween(Slide.X, 14, 150, exiting: true));
+        BeginAnimation(OpacityProperty, exit);
     }
 
-    private static DoubleAnimation Animate(double from, double to, bool entering) =>
-        new(from, to, TimeSpan.FromMilliseconds(entering ? 250 : 200))
-        { EasingFunction = new CubicEase { EasingMode = entering ? EasingMode.EaseOut : EasingMode.EaseIn }, FillBehavior = FillBehavior.Stop };
+    protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        if (e.Property != ThemeVisuals.MotionAllowedProperty || e.NewValue is not false || Slide == null) return;
+        if (_leaving) Stop();
+        else
+        {
+            BeginAnimation(OpacityProperty, null);
+            Slide.BeginAnimation(TranslateTransform.XProperty, null);
+        }
+    }
+
     private void NoticeVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
     { if (e.NewValue is false) Stop(); }
     private void StopNotification(object sender, RoutedEventArgs e) => Stop();
     private void Stop()
     {
+        _leaving = false;
         _timer.Stop(); Visibility = Visibility.Collapsed;
         BeginAnimation(OpacityProperty, null); Slide.BeginAnimation(TranslateTransform.XProperty, null);
     }

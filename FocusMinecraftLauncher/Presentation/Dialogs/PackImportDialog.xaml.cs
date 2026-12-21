@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Input;
-using System.Windows.Media.Animation;
 using FocusMinecraftLauncher.Infrastructure.Runtime;
 using FocusMinecraftLauncher.Presentation.Controls;
 
@@ -13,6 +12,7 @@ public partial class PackImportDialog : Window
     public PackImportDialog(PackManifest manifest, string instanceName, int optionalFiles)
     {
         InitializeComponent();
+        UiMotion.PrepareDialog(this);
         PackName.Text = Trim(manifest.Name);
         MinecraftValue.Text = string.IsNullOrWhiteSpace(manifest.Minecraft) ? "未知" : manifest.Minecraft;
         LoaderValue.Text = DescribeLoader(manifest.Loader, manifest.LoaderVersion);
@@ -25,11 +25,6 @@ public partial class PackImportDialog : Window
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        if (ThemeVisuals.GetMotionAllowed(this))
-            BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(140))
-            {
-                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
-            });
         ConfirmButton.Focus();
     }
 

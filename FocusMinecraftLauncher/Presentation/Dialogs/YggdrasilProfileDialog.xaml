@@ -33,16 +33,16 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
-                        <Border x:Name="Chrome" Background="Transparent" CornerRadius="{DynamicResource Radius8}"
+                        <visual:StateBorder x:Name="Chrome" Fill="Transparent" CornerRadius="{DynamicResource Radius8}"
                                 BorderBrush="Transparent" BorderThickness="1" Padding="{TemplateBinding Padding}">
                             <ContentPresenter VerticalAlignment="Center"/>
-                        </Border>
+                        </visual:StateBorder>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource ControlHover}"/>
+                                <Setter TargetName="Chrome" Property="Fill" Value="{DynamicResource ControlHover}"/>
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource SelectionBackground}"/>
+                                <Setter TargetName="Chrome" Property="Fill" Value="{DynamicResource SelectionBackground}"/>
                                 <Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource FocusRing}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>

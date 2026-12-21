@@ -47,18 +47,16 @@ public static partial class UiTheme
             {
                 ["AppBackground"] = "#08090D", ["SidebarBackground"] = "#6608090D",
                 ["Surface"] = "#B312131A", ["ControlHover"] = "#E6232535",
-                ["ControlPressed"] = "#F02B2D40", ["SelectionBackground"] = "#337C5CFF",
+                ["ControlPressed"] = "#F02B2D40",
                 ["AppText"] = "#FFFFFF", ["SelectedText"] = "#FFFFFF", ["MutedText"] = "#B3FFFFFF",
-                ["BorderBrush"] = "#33FFFFFF", ["SubtleBorder"] = "#1AFFFFFF",
-                ["FocusRing"] = "#7C5CFF", ["PrimaryBackground"] = "#7C5CFF",
-                ["PrimaryForeground"] = "#FFFFFF", ["AccentText"] = "#B5A4FF"
+                ["BorderBrush"] = "#33FFFFFF", ["SubtleBorder"] = "#1AFFFFFF"
             }) colors[key] = value;
         }
         colors["TitleBarBackground"] = glass ? "#6608090D" : colors["AppBackground"];
         colors["ContentScrim"] = glass ? "#8012131A" : colors["AppBackground"];
         colors["CaptionText"] = glass ? "#80FFFFFF" : colors["MutedText"];
-        colors["PrimaryHover"] = glass ? "#7354ED" : colors["PrimaryBackground"];
-        colors["PrimaryPressed"] = glass ? "#6949D8" : colors["PrimaryBackground"];
+        colors["PrimaryHover"] = colors["PrimaryBackground"];
+        colors["PrimaryPressed"] = colors["PrimaryBackground"];
         colors["PopupSurface"] = colors["Surface"];
         // 图片只作为背景氛围；日间用浅遮罩、夜间用深遮罩，面板与控件继续使用各主题表面。
         colors["BackgroundImageScrim"] = glass ? "#3308090D" : dark ? "#A608090D" : "#B3FFFFFF";
@@ -66,12 +64,7 @@ public static partial class UiTheme
         colors["WallpaperScrim"] = glass ? "#2608090D" : dark ? "#4D08090D" : "#1F000000";
         foreach (var (key, value) in colors)
         {
-            // 先完成画刷配置再发布到资源中；WPF 使用资源后可能冻结画刷，不能再修改它。
-            var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(value))
-            {
-                Opacity = glass && key == "PrimaryBackground" ? 0.94 : 1d
-            };
-            Application.Current.Resources[key] = brush;
+            Application.Current.Resources[key] = FrozenBrush((Color)ColorConverter.ConvertFromString(value));
         }
         if (SystemParameters.HighContrast)
         {
@@ -87,6 +80,8 @@ public static partial class UiTheme
             Application.Current.Resources["PrimaryHover"] = SystemColors.HighlightBrush;
             Application.Current.Resources["PrimaryPressed"] = SystemColors.HighlightBrush;
         }
+        _glassApplied = glass && !SystemParameters.HighContrast;
+        if (_glassApplied) ApplyGlassAccent();
         if (theme == SoftThemeName && !SystemParameters.HighContrast) ApplySoftPreset();
         Application.Current.Resources["SoftEnabled"] = theme == SoftThemeName && !SystemParameters.HighContrast;
         if (theme == FlatThemeName && !SystemParameters.HighContrast) ApplyFlatPreset();
@@ -110,16 +105,12 @@ public static partial class UiTheme
             ["ControlElevationBorderBrush"]="BorderBrush", ["ControlStrokeColorDefaultBrush"]="BorderBrush",
             ["TextControlBackground"]="Surface", ["TextControlBackgroundPointerOver"]="ControlHover",
             ["TextControlBackgroundFocused"]="Surface", ["TextControlForeground"]="AppText",
-            ["TextControlElevationBorderBrush"]="BorderBrush", ["TextControlFocusedBorderBrush"]="FocusRing",
+            ["TextControlElevationBorderBrush"]="BorderBrush",
             ["TextControlPlaceholderForeground"]="CaptionText", ["TextControlForegroundDisabled"]="CaptionText",
-            ["AccentButtonBackground"]="PrimaryBackground", ["AccentButtonForeground"]="PrimaryForeground",
-            ["AccentButtonBackgroundPointerOver"]="PrimaryHover", ["AccentButtonBackgroundPressed"]="PrimaryPressed",
-            ["AccentButtonForegroundPointerOver"]="PrimaryForeground", ["AccentButtonForegroundPressed"]="PrimaryForeground",
-            ["SliderThumbBackground"]="PrimaryBackground", ["SliderThumbBackgroundPointerOver"]="PrimaryHover",
             ["SliderOuterThumbBackground"]="Surface", ["SliderTrackFill"]="BorderBrush",
             ["SliderTrackFillPointerOver"]="MutedText"
         }) Application.Current.Resources[libraryKey] = Application.Current.Resources[appKey];
-        ApplyCheckBoxPalette();
+        ApplyAccentResources();
         ApplyGlassTransparency(theme, glassTransparency, hasCustomBackground);
         if (Application.Current.MainWindow is FluentWindow window) ApplyWindowMaterial(window, theme, hasCustomBackground);
     }
@@ -127,11 +118,16 @@ public static partial class UiTheme
     /// <summary>已移除或无效的主题统一回到默认模糊主题，不再载入废弃资源。</summary>
     public static string NormalizeTheme(string? theme) => theme is FlatThemeName or SoftThemeName ? theme : GlassThemeName;
 
-    /// <summary>复用 WPF UI 勾选框模板，把状态画刷接入当前主题；选色后同样即时更新。</summary>
-    private static void ApplyCheckBoxPalette()
+    /// <summary>换色时只刷新强调色相关控件，沿用当前背景、窗口材质和主题模板。</summary>
+    private static void ApplyAccentResources()
     {
         foreach (var (libraryKey, appKey) in new Dictionary<string, string>
         {
+            ["TextControlFocusedBorderBrush"]="FocusRing",
+            ["AccentButtonBackground"]="PrimaryBackground", ["AccentButtonForeground"]="PrimaryForeground",
+            ["AccentButtonBackgroundPointerOver"]="PrimaryHover", ["AccentButtonBackgroundPressed"]="PrimaryPressed",
+            ["AccentButtonForegroundPointerOver"]="PrimaryForeground", ["AccentButtonForegroundPressed"]="PrimaryForeground",
+            ["SliderThumbBackground"]="PrimaryBackground", ["SliderThumbBackgroundPointerOver"]="PrimaryHover",
             ["CheckBoxForeground"] = "AppText", ["CheckBoxBackground"] = "Surface", ["CheckBoxBorderBrush"] = "BorderBrush",
             ["CheckBoxCheckBackgroundFillChecked"] = "PrimaryBackground", ["CheckBoxCheckBorderBrush"] = "PrimaryBackground",
             ["CheckBoxCheckGlyphForeground"] = "PrimaryForeground",

@@ -44,10 +44,42 @@ public sealed class HomeViewModel : ObservableObject, IDisposable
     public bool IsSelectingInstance { get => _selecting; set {if(Set(ref _selecting,value))HomeVisibilityChanged();} }
     public bool IsManagingInstance { get=>_managing;private set {if(Set(ref _managing,value))HomeVisibilityChanged();} }
     public bool IsHome=>!IsSelectingInstance&&!IsManagingInstance;
-    public bool ShowPageSurface => !IsHome || Session.HomeLayout == HomeLayout.Classic;
-    public bool IsClassicHome => IsHome && Session.HomeLayout == HomeLayout.Classic;
-    public bool IsMinimalHome => IsHome && Session.HomeLayout == HomeLayout.Minimal;
-    public bool IsCenteredHome => IsHome && Session.HomeLayout == HomeLayout.Centered;
+    // 从其他布局拖入皮肤包时，只在主页预览，点击完成后才持久化选择。
+    private bool _previewCustomHome;
+    internal bool PreviewCustomHome
+    {
+        get => _previewCustomHome;
+        set { if (Set(ref _previewCustomHome, value)) HomeVisibilityChanged(); }
+    }
+    internal bool CustomHomeFailed { get; private set; }
+    private HomeLayout VisibleLayout => CustomHomeFailed ? HomeLayout.Classic :
+        PreviewCustomHome || Session.AutomaticHomePlan != null ? HomeLayout.Custom : Session.HomeLayout;
+
+    // 故障回退只改变当前视图，磁盘中的布局和用户的主页选择均保持不变。
+    internal void FallbackHome(Exception error)
+    {
+        Trace.TraceWarning("自定义主页加载失败：{0}", error);
+        if (CustomHomeFailed) return;
+        CustomHomeFailed = true;
+        Session.HomeEditorActive = false;
+        _previewCustomHome = false;
+        Notice = "自定义主页加载失败，已临时显示经典主页。原配置已保留，可在设置中重新编辑。";
+        HomeVisibilityChanged();
+        LoadSelectedUpdates();
+    }
+
+    internal void RetryCustomHome()
+    {
+        if (!CustomHomeFailed) return;
+        CustomHomeFailed = false;
+        Notice = "";
+        HomeVisibilityChanged();
+    }
+    public bool ShowPageSurface => !IsHome || VisibleLayout == HomeLayout.Classic;
+    public bool IsClassicHome => IsHome && VisibleLayout == HomeLayout.Classic;
+    public bool IsMinimalHome => IsHome && VisibleLayout == HomeLayout.Minimal;
+    public bool IsCustomHome => IsHome && VisibleLayout == HomeLayout.Custom;
+    public bool IsCenteredHome => IsHome && VisibleLayout == HomeLayout.Centered;
     public InstanceWorkspaceViewModel? Workspace { get=>_workspace;private set=>Set(ref _workspace,value); }
     public bool IsCompactHeight { get => _compactHeight; set { if (Set(ref _compactHeight, value)) { Changed(nameof(AvatarSize)); Changed(nameof(SimpleAvatarSize)); Changed(nameof(CenteredFeedbackHeight)); } } }
     public bool IsNarrowHome { get => _narrowHome; set { if (Set(ref _narrowHome, value)) Changed(nameof(SimpleAvatarSize)); } }
@@ -180,7 +212,9 @@ public sealed class HomeViewModel : ObservableObject, IDisposable
         session.PropertyChanged += SessionChanged;
         session.Accounts.CollectionChanged += AccountsChanged;
         UpdateAccountMenu();
-        LoadSelectedUpdates();
+        if (session.HomeLayout == HomeLayout.Custom && session.HomeLayoutReadError is { } error)
+            FallbackHome(error);
+        else LoadSelectedUpdates();
         // 提前读一次披风，外观菜单展开时才能直接列出可选项。
         EnsureCapesLoaded();
     }
@@ -267,16 +301,24 @@ public sealed class HomeViewModel : ObservableObject, IDisposable
     }
     private void SessionChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(PreviewSession.ShowLauncherUpdates) or nameof(PreviewSession.ShowGameUpdates)) LoadSelectedUpdates();
+        if (e.PropertyName is nameof(PreviewSession.ShowLauncherUpdates) or nameof(PreviewSession.ShowGameUpdates)
+            or nameof(PreviewSession.HomeLayout) or nameof(PreviewSession.HomeTiles) or nameof(PreviewSession.AutomaticHomePlan)) LoadSelectedUpdates();
         if(e.PropertyName==nameof(PreviewSession.CurrentAccount)){CapeOptions.Clear();EnsureCapesLoaded();}
         if(e.PropertyName==nameof(PreviewSession.ProfileRevision)){CapeOptions.Clear();EnsureCapesLoaded();}
         if (e.PropertyName == nameof(PreviewSession.HomeLayout))
-        { IsSelectingInstance = false; IsManagingInstance = false; }
+        {
+            if (Session.HomeLayout == HomeLayout.Custom && Session.HomeLayoutReadError is { } error)
+                FallbackHome(error);
+            else RetryCustomHome();
+            PreviewCustomHome = false;
+            IsSelectingInstance = false;
+            IsManagingInstance = false;
+        }
         UpdateAccountMenu(); Refresh();
     }
     private void HomeVisibilityChanged()
     {
-        Changed(nameof(IsHome)); Changed(nameof(ShowPageSurface)); Changed(nameof(IsClassicHome)); Changed(nameof(IsMinimalHome)); Changed(nameof(IsCenteredHome));
+        Changed(nameof(IsHome)); Changed(nameof(ShowPageSurface)); Changed(nameof(IsClassicHome)); Changed(nameof(IsMinimalHome)); Changed(nameof(IsCenteredHome)); Changed(nameof(IsCustomHome));
     }
     /// <summary>只在来源或账号列表改变时重建菜单，任务进度通知不会打断菜单键盘选择。</summary>
     private void UpdateAccountMenu()
@@ -295,8 +337,14 @@ public sealed class HomeViewModel : ObservableObject, IDisposable
     /// <summary>只在对应记录被选中后读取；已读取内容保持原对象，不因切换显示而丢失展开状态。</summary>
     private void LoadSelectedUpdates()
     {
-        if (Session.ShowLauncherUpdates) _ = LoadLauncherUpdatesAsync();
-        if (Session.ShowGameUpdates) _ = LoadNewsAsync();
+        var auto = Session.AutomaticHomePlan;
+        var standard = auto?.Tiles ?? Session.HomeTiles;
+        var small = auto == null ? Session.SmallHome : auto.Small;
+        var large = auto == null ? Session.LargeHome : auto.Large;
+        var tiles = VisibleLayout == HomeLayout.Custom ? HomeTileLayout.Flatten(
+            standard.Concat(small?.Tiles ?? []).Concat(large?.Tiles ?? [])) : null;
+        if (tiles?.Any(t => t.Kind == HomeTileKind.LauncherNews) ?? Session.ShowLauncherUpdates) _ = LoadLauncherUpdatesAsync();
+        if (tiles?.Any(t => t.Kind == HomeTileKind.GameNews) ?? Session.ShowGameUpdates) _ = LoadNewsAsync();
     }
     private async Task LoadNewsAsync()
     {

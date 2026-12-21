@@ -2,13 +2,7 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                     xmlns:chrome="clr-namespace:FocusMinecraftLauncher.Presentation.Controls">
-    <DrawingImage x:Key="LauncherIcon">
-        <DrawingImage.Drawing>
-            <GeometryDrawing Geometry="M10,1 L18,5.5 V14.5 L10,19 2,14.5 V5.5 Z M2,5.5 L10,10 18,5.5 M10,10 V19">
-                <GeometryDrawing.Pen><Pen Brush="{DynamicResource AppText}" Thickness="1.5" LineJoin="Round"/></GeometryDrawing.Pen>
-            </GeometryDrawing>
-        </DrawingImage.Drawing>
-    </DrawingImage>
+    <BitmapImage x:Key="LauncherIcon" UriSource="/FocusMinecraftLauncher;component/Assets/FMLauncher.png" CacheOption="OnLoad"/>
     <Style x:Key="CaptionButton" TargetType="ui:TitleBarButton"
            BasedOn="{StaticResource {x:Type ui:TitleBarButton}}">
         <Setter Property="Width" Value="46"/>
@@ -21,7 +15,7 @@
             <Setter.Value>
                 <ControlTemplate TargetType="ui:TitleBarButton">
                     <Grid x:Name="CaptionSurface" Background="{TemplateBinding Background}" SnapsToDevicePixels="True">
-                        <Border x:Name="PressFeedback" Background="{DynamicResource ControlPressed}" Opacity="0"/>
+                        <chrome:FadeBorder x:Name="PressFeedback" Background="{DynamicResource ControlPressed}" TargetOpacity="0"/>
                         <Viewbox Width="12" Height="12" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <Canvas Width="12" Height="12">
                                 <Path x:Name="Glyph" Stroke="{TemplateBinding RenderButtonsForeground}" StrokeThickness="1"
@@ -56,10 +50,10 @@
                             <Setter Property="AutomationProperties.Name" Value="关闭"/>
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="PressFeedback" Property="Opacity" Value="1"/>
+                            <Setter TargetName="PressFeedback" Property="TargetOpacity" Value="1"/>
                         </Trigger>
                         <Trigger Property="chrome:CaptionButtonFeedback.IsNativePressed" Value="True">
-                            <Setter TargetName="PressFeedback" Property="Opacity" Value="1"/>
+                            <Setter TargetName="PressFeedback" Property="TargetOpacity" Value="1"/>
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
                             <Setter TargetName="FocusFrame" Property="BorderBrush" Value="{DynamicResource FocusRing}"/>

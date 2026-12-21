@@ -1,6 +1,5 @@
 using System.Windows;
 using System.Windows.Input;
-using System.Windows.Media.Animation;
 using FocusMinecraftLauncher.Presentation.Controls;
 
 namespace FocusMinecraftLauncher.Presentation.Dialogs;
@@ -19,6 +18,7 @@ public partial class JavaRuntimeDialog : Window
     private JavaRuntimeDialog(int? required, int? higher, bool canDownload, bool installing, bool allowManual)
     {
         InitializeComponent();
+        UiMotion.PrepareDialog(this);
         var action = installing ? "安装" : "启动";
         Title = required.HasValue ? "需要 Java " + required : "需要 Java";
         System.Windows.Automation.AutomationProperties.SetName(this, Title);
@@ -65,7 +65,6 @@ public partial class JavaRuntimeDialog : Window
             return application.Dispatcher.Invoke(() => Ask(required, higher, canDownload, installing, allowManual));
         if (application.MainWindow is not { IsLoaded: true } owner) return JavaRuntimeChoice.Cancel;
         var dialog = new JavaRuntimeDialog(required, higher, canDownload, installing, allowManual) { Owner = owner };
-        ThemeVisuals.SetMotionAllowed(dialog, ThemeVisuals.GetMotionAllowed(owner));
         dialog.ShowDialog();
         return dialog.Choice;
     }
@@ -74,11 +73,6 @@ public partial class JavaRuntimeDialog : Window
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        if (ThemeVisuals.GetMotionAllowed(this) && SystemParameters.ClientAreaAnimation)
-            BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(140))
-            {
-                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
-            });
         (DownloadButton.Visibility == Visibility.Visible ? DownloadButton
             : ManualButton.Visibility == Visibility.Visible ? ManualButton
             : HigherButton).Focus();

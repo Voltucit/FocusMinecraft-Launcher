@@ -16,41 +16,54 @@ internal sealed class MinecraftPlayerModel
     private readonly List<(AxisAngleRotation3D Joint, double Neutral, double From, double To, double Seconds)> _joints = [];
     private const double WalkHalfPeriod = .7;
     private bool _walking;
+    private int? _walkFps;
 
-    public MinecraftPlayerModel(byte[]? skinPng, bool slim, byte[]? capePng)
+    internal sealed record Geometry(Model3DGroup Head, Model3DGroup Body,
+        Model3DGroup RightArm, Model3DGroup LeftArm, Model3DGroup RightLeg, Model3DGroup LeftLeg,
+        double ArmX, Model3DGroup? Cape);
+
+    // 耗时的像素裁剪和网格生成可在线程池完成。跨线程共享只读几何，每个视口独享动作和视角。
+    internal static Geometry Prepare(byte[]? skinPng, bool slim, byte[]? capePng)
     {
         var skin = skinPng == null ? Atlas.Steve() : Atlas.Decode(skinPng, false);
         var modern = skin.Height == skin.Width;
         var armWidth = slim && skinPng != null && modern ? 3 : 4;
         var armX = 4 + armWidth / 2.0;
-        var parts = new Model3DGroup();
         var head = Part(skin, 0, 28, 0, 8, 8, 8, 0, 0, 32, 0, .5, true);
-        parts.Children.Add(head);
-        parts.Children.Add(Part(skin, 0, 18, 0, 8, 12, 4, 16, 16, 16, 32, .25, modern));
+        var body = Part(skin, 0, 18, 0, 8, 12, 4, 16, 16, 16, 32, .25, modern);
         var rightArm = Part(skin, -armX, 18, 0, armWidth, 12, 4, 40, 16, 40, 32, .25, modern);
-        rightArm.Transform = ArmJoints(-armX);
-        parts.Children.Add(rightArm);
         var leftArm = Part(skin, armX, 18, 0, armWidth, 12, 4, modern ? 32 : 40, modern ? 48 : 16, 48, 48, .25, modern, !modern);
-        leftArm.Transform = ArmJoints(armX);
-        parts.Children.Add(leftArm);
         var rightLeg = Part(skin, -2, 6, 0, 4, 12, 4, 0, 16, 0, 32, .25, modern);
-        rightLeg.Transform = Joint(1, 0, 0, -2, 12, 0, -28, 28, WalkHalfPeriod);
-        parts.Children.Add(rightLeg);
         var leftLeg = Part(skin, 2, 6, 0, 4, 12, 4, modern ? 16 : 0, modern ? 48 : 16, 0, 48, .25, modern, !modern);
-        leftLeg.Transform = Joint(1, 0, 0, 2, 12, 0, 28, -28, WalkHalfPeriod);
-        parts.Children.Add(leftLeg);
+        Model3DGroup? flipped = null;
         if (capePng != null)
         {
             var cape = Atlas.Decode(capePng, true);
-            var flipped = new Model3DGroup
+            flipped = new Model3DGroup
             {
                 Transform = new RotateTransform3D(new AxisAngleRotation3D(new Vector3D(0, 1, 0), 180), 0, 16, -2.9)
             };
             flipped.Children.Add(Box(cape, 0, 16, -2.9, 10, 16, 1, 0, 0, 0, true));
-            var movingCape = new Model3DGroup { Transform = Joint(1, 0, 0, 0, 24, -2.4, 8, 16, WalkHalfPeriod, 12) };
-            movingCape.Children.Add(flipped);
-            parts.Children.Add(movingCape);
+            flipped.Freeze();
         }
+        return new(head, body, rightArm, leftArm, rightLeg, leftLeg, armX, flipped);
+    }
+
+    public MinecraftPlayerModel(byte[]? skinPng, bool slim, byte[]? capePng) : this(Prepare(skinPng, slim, capePng)) { }
+
+    internal MinecraftPlayerModel(Geometry geometry)
+    {
+        var parts = new Model3DGroup();
+        void Attach(Model3DGroup part, Transform3D joint) =>
+            parts.Children.Add(new Model3DGroup { Children = { part }, Transform = joint });
+        parts.Children.Add(geometry.Head);
+        parts.Children.Add(geometry.Body);
+        Attach(geometry.RightArm, ArmJoints(-geometry.ArmX));
+        Attach(geometry.LeftArm, ArmJoints(geometry.ArmX));
+        Attach(geometry.RightLeg, Joint(1, 0, 0, -2, 12, 0, -28, 28, WalkHalfPeriod));
+        Attach(geometry.LeftLeg, Joint(1, 0, 0, 2, 12, 0, 28, -28, WalkHalfPeriod));
+        if (geometry.Cape != null)
+            Attach(geometry.Cape, Joint(1, 0, 0, 0, 24, -2.4, 8, 16, WalkHalfPeriod, 12));
         var view = new Transform3DGroup();
         view.Children.Add(new TranslateTransform3D(0, -16, 0));
         view.Children.Add(new RotateTransform3D(Yaw));
@@ -76,10 +89,11 @@ internal sealed class MinecraftPlayerModel
         return new RotateTransform3D(joint, x, y, z);
     }
 
-    public void SetWalking(bool enabled)
+    public void SetWalking(bool enabled, int? frameRate = null)
     {
-        if (_walking == enabled) return;
+        if (_walking == enabled && (!enabled || frameRate == _walkFps)) return;
         _walking = enabled;
+        _walkFps = frameRate;
         foreach (var (joint, rest, from, to, seconds) in _joints)
         {
             DoubleAnimationUsingKeyFrames? animation = null;
@@ -89,6 +103,7 @@ internal sealed class MinecraftPlayerModel
                 {
                     Duration = TimeSpan.FromSeconds(seconds * 2), RepeatBehavior = RepeatBehavior.Forever
                 };
+                if (frameRate.HasValue) Timeline.SetDesiredFrameRate(animation, frameRate);
                 // 从静止姿态开始并回到同一姿态，不在开关或循环边界突然跳到摆动端点。
                 animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(rest, KeyTime.FromTimeSpan(TimeSpan.Zero)));
                 AddFrame(to, seconds * .5, EasingMode.EaseOut);
@@ -110,6 +125,7 @@ internal sealed class MinecraftPlayerModel
         // 旧皮肤的整块不透明未使用区域不是帽子；与游戏的旧格式语义一致。
         if (outer && !(skin.Height * 2 == skin.Width && skin.IsOpaque(32, 0, 32, 32)))
             part.Children.Add(Box(skin, x, y, z, width, height, depth, outerU, outerV, inflation, true));
+        part.Freeze();
         return part;
     }
 

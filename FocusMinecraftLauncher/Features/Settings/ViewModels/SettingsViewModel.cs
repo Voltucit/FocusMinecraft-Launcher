@@ -38,11 +38,16 @@ public sealed class SettingsViewModel : ObservableObject
     public PreviewSession Session { get; }
     public OtherSettingsViewModel Other { get; }
     public string[] Themes { get; } = [Presentation.UiTheme.GlassThemeName, Presentation.UiTheme.FlatThemeName, Presentation.UiTheme.SoftThemeName];
+    public IReadOnlyList<BackgroundSizeOption> BackgroundSizeOptions { get; } =
+    [
+        new("Auto", "默认"), new("Fit", "完整显示"), new("Fill", "铺满窗口")
+    ];
     public IReadOnlyList<HomeLayoutOption> HomeLayouts { get; } =
     [
         new(HomeLayout.Classic, "经典布局", "保留完整主页", true),
         new(HomeLayout.Minimal, "留白布局", "头像在左下，启动操作在右下"),
-        new(HomeLayout.Centered, "居中启动", "头像与启动操作集中显示")
+        new(HomeLayout.Centered, "居中启动", "头像与启动操作集中显示"),
+        new(HomeLayout.Custom, "自定义布局", "自由排列磁贴、文字和图片")
     ];
     private VersionIsolationMode _isolation;
     public VersionIsolationMode VersionIsolation { get => _isolation; set { if (Set(ref _isolation, value)) QueueSave(); } }
@@ -74,7 +79,6 @@ public sealed class SettingsViewModel : ObservableObject
     public JavaDetectionViewModel JavaDetection { get; }
     public string JvmArguments { get => _jvm; set { if (Set(ref _jvm, value)) QueueSave(); } }
     public UiCommand RefreshWallpaper { get; }
-    public UiCommand ClearWallpaper { get; }
     public UiCommand RefreshWallpaperList { get; }
     public UiCommand LoadMoreWallpapers { get; }
     public UiCommand SelectWallpaper { get; }
@@ -127,6 +131,7 @@ public sealed class SettingsViewModel : ObservableObject
     public string AuthlibInjectorPath { get => _authlib; set { if (Set(ref _authlib, value)) { QueueSave(); System.Windows.Input.CommandManager.InvalidateRequerySuggested(); } } }
     public string JavaError { get => _javaError; private set => Set(ref _javaError, value); }
     public string Notice { get => _notice; private set => Set(ref _notice, value); }
+    public IReadOnlyList<Presentation.ThemeColorPreset> GlassColorPresets => Presentation.UiTheme.GlassColorPresets;
     public IReadOnlyList<Presentation.ThemeColorPreset> FlatColorPresets => Presentation.UiTheme.FlatColorPresets;
     public IReadOnlyList<Presentation.ThemeColorPreset> SoftColorPresets => Presentation.UiTheme.SoftColorPresets;
     public UiCommand BrowseJava { get; }
@@ -135,8 +140,11 @@ public sealed class SettingsViewModel : ObservableObject
     public UiCommand ClearAuthlibInjector { get; }
     public UiCommand BrowseBackground { get; }
     public UiCommand ResetBackground { get; }
-    public SettingsViewModel(PreviewSession session)
+    public UiCommand ResetBackgroundSize { get; }
+    public UiCommand EditHomeLayout { get; }
+    public SettingsViewModel(PreviewSession session, Action editHomeLayout)
     {
+        EditHomeLayout = new(_ => editHomeLayout(), _ => session.HomeLayout == HomeLayout.Custom);
         JavaDetection = new(path => JavaPath = path, () => session.FileSource == FMCore.Downloads.DownloadSource.BmclApi, javas => _ = session.SaveJavaScanCacheAsync(javas));
         Session = session;
         Other = new(session);
@@ -167,13 +175,13 @@ public sealed class SettingsViewModel : ObservableObject
             if (dialog.ShowDialog(System.Windows.Application.Current.MainWindow) != true) return;
             await ChangeBackgroundAsync(dialog.FileName);
         }, _ => !_importingBackground);
-        ResetBackground = new(async _ => await ChangeBackgroundAsync(null), _ => !_importingBackground && session.HasBackgroundSelection);
-        RefreshWallpaper = new(async _ => await Session.RefreshWallpaperAsync());
-        ClearWallpaper = new(async _ =>
+        ResetBackground = new(async _ => await ChangeBackgroundAsync(null), _ => !_importingBackground && session.CanResetBackground);
+        ResetBackgroundSize = new(_ =>
         {
-            await Session.ClearWallpaperAsync();
-            LoadWallpaperProperties();
+            Session.BackgroundImageMode = "Auto";
+            Session.BackgroundImageZoom = 100;
         });
+        RefreshWallpaper = new(async _ => await Session.RefreshWallpaperAsync());
         RefreshWallpaperList = new(async _ => await LoadWallpapersAsync(true));
         LoadMoreWallpapers = new(_ => LoadMoreWallpapersCore(), _ => HasMoreWallpapers);
         SelectWallpaper = new(parameter =>
@@ -214,7 +222,10 @@ public sealed class SettingsViewModel : ObservableObject
         if (e.PropertyName is nameof(PreviewSession.WallpaperStaticMode))
             Changed(nameof(HasWallpaperProperties));
         if (e.PropertyName is nameof(PreviewSession.WallpaperProject))
+        {
+            if (!Session.IsWallpaperLoading && !_wallpapersLoading) SyncWallpaperSelection();
             LoadWallpaperProperties();
+        }
         if (e.PropertyName is nameof(PreviewSession.SelectedRoot))
         {
             _initializing = true;
@@ -250,18 +261,11 @@ public sealed class SettingsViewModel : ObservableObject
         try
         {
             IReadOnlyList<WallpaperOption> wallpapers = await Task.Run(() => WallpaperEngineService.GetLocalWallpapers(force));
+            if (force) await Session.RetrySkinWallpaperAsync(wallpapers);
             _allWallpapers = wallpapers;
             VisibleWallpapers.Clear();
             WallpaperRows.Clear();
             AddNextWallpapers();
-            _suppressWallpaperApply = true;
-            try
-            {
-                SelectedWallpaper = VisibleWallpapers.FirstOrDefault(item =>
-                        string.Equals(item.Option.ProjectPath, Session.WallpaperProject, StringComparison.OrdinalIgnoreCase))
-                    ?? VisibleWallpapers.FirstOrDefault();
-            }
-            finally { _suppressWallpaperApply = false; }
             LoadWallpaperProperties();
             UpdateWallpaperStatus();
             _wallpapersLoaded = true;
@@ -293,8 +297,20 @@ public sealed class SettingsViewModel : ObservableObject
             VisibleWallpapers.Add(new WallpaperChoiceViewModel(option));
         for (int index = start; index < VisibleWallpapers.Count; index += 3)
             WallpaperRows.Add(new WallpaperRowViewModel(VisibleWallpapers.Skip(index).Take(3).ToArray()));
+        SyncWallpaperSelection();
         Changed(nameof(HasMoreWallpapers));
         System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+    }
+    private void SyncWallpaperSelection()
+    {
+        // 皮肤切换和列表分页只同步选中态，不重新加载已经在播放的壁纸。
+        _suppressWallpaperApply = true;
+        try
+        {
+            SelectedWallpaper = VisibleWallpapers.FirstOrDefault(item =>
+                string.Equals(item.Option.ProjectPath, Session.WallpaperProject, StringComparison.OrdinalIgnoreCase));
+        }
+        finally { _suppressWallpaperApply = false; }
     }
     private void UpdateWallpaperStatus()
     {
@@ -309,7 +325,7 @@ public sealed class SettingsViewModel : ObservableObject
         System.Windows.Input.CommandManager.InvalidateRequerySuggested();
         try
         {
-            if (path == null) await Session.ResetCustomBackgroundAsync();
+            if (path == null) await Session.ResetBackgroundAsync();
             else await Session.SetCustomBackgroundAsync(path);
         }
         finally
@@ -361,4 +377,5 @@ public sealed class SettingsViewModel : ObservableObject
     }
 }
 
+public sealed record BackgroundSizeOption(string Value, string Label);
 public sealed record GcOption(string Value, string Label);

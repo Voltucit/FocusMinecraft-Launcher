@@ -30,7 +30,7 @@ public static partial class UiTheme
     public static void SetFlatAccent(string value)
     {
         _flatAccent = TryNormalizeFlatAccent(value, out var normalized) ? normalized : DefaultFlatAccent;
-        if (_flatApplied) { ApplyFlatAccent(); ApplyCheckBoxPalette(); }
+        if (_flatApplied) { ApplyFlatAccent(); ApplyAccentResources(); }
     }
 
     /// <summary>独立切换极简夜间配色；重新应用主题，确保日间资源不残留。</summary>
@@ -65,34 +65,18 @@ public static partial class UiTheme
         _flatApplied = false;
     }
 
-    private static SolidColorBrush FlatBrush(Color color)
-    {
-        var brush = new SolidColorBrush(color);
-        brush.Freeze();
-        return brush;
-    }
-
-    /// <summary>按 WCAG 相对亮度在黑白文字中选择更高对比度的一种，颜色在发布后不再修改。</summary>
+    /// <summary>主按钮使用可读的深色底，焦点框和其他强调标记保留原始配色。</summary>
     private static void ApplyFlatAccent()
     {
         var color = (Color)ColorConverter.ConvertFromString(_flatAccent);
-        static double Linear(byte component)
-        {
-            var value = component / 255d;
-            return value <= .04045 ? value / 12.92 : Math.Pow((value + .055) / 1.055, 2.4);
-        }
-        var luminance = .2126 * Linear(color.R) + .7152 * Linear(color.G) + .0722 * Linear(color.B);
-        var foreground = (luminance + .05) / .05 >= 1.05 / (luminance + .05) ? Colors.Black : Colors.White;
-        var accent = FlatBrush(color);
-        foreach (var key in new[] { "PrimaryBackground", "FlatAccent", "AccentButtonBackground", "SliderThumbBackground" })
-            Application.Current.Resources[key] = accent;
+        var luminance = Luminance(color);
+        var accent = FrozenBrush(color);
+        ApplyPrimaryPalette(color);
+        Application.Current.Resources["FlatAccent"] = accent;
         // 焦点色按当前纸色校验；日夜模式均避免自定义强调色与背景融为一体。
         var background = _flatNightMode ? Color.FromRgb(0x11, 0x11, 0x13) : Colors.White;
-        var backgroundLuminance = .2126 * Linear(background.R) + .7152 * Linear(background.G) + .0722 * Linear(background.B);
+        var backgroundLuminance = Luminance(background);
         var contrast = (Math.Max(luminance, backgroundLuminance) + .05) / (Math.Min(luminance, backgroundLuminance) + .05);
-        Application.Current.Resources["FocusRing"] = contrast >= 3 ? accent : FlatBrush(_flatNightMode ? Colors.White : Colors.Black);
-        var text = FlatBrush(foreground);
-        Application.Current.Resources["PrimaryForeground"] = text;
-        Application.Current.Resources["AccentButtonForeground"] = text;
+        Application.Current.Resources["FocusRing"] = contrast >= 3 ? accent : FrozenBrush(_flatNightMode ? Colors.White : Colors.Black);
     }
 }

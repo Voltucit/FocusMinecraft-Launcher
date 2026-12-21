@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Input;
-using System.Windows.Media.Animation;
 using FocusMinecraftLauncher.Features.More.ViewModels;
 using FocusMinecraftLauncher.Infrastructure.Updates;
 using FocusMinecraftLauncher.Presentation.Controls;
@@ -16,6 +15,7 @@ public partial class UpdateDialog : Window
     private UpdateDialog(LauncherUpdateViewModel updates, UpdateRelease release)
     {
         InitializeComponent();
+        UiMotion.PrepareDialog(this);
         _updates = updates;
         DataContext = updates;
         Title = "发现新版本";
@@ -36,7 +36,6 @@ public partial class UpdateDialog : Window
         var application = Application.Current;
         if (application?.MainWindow is not { IsLoaded: true } owner) return;
         var dialog = new UpdateDialog(updates, release) { Owner = owner };
-        ThemeVisuals.SetMotionAllowed(dialog, ThemeVisuals.GetMotionAllowed(owner));
         dialog.ShowDialog();
     }
 
@@ -59,11 +58,6 @@ public partial class UpdateDialog : Window
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        if (ThemeVisuals.GetMotionAllowed(this) && SystemParameters.ClientAreaAnimation)
-            BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(140))
-            {
-                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
-            });
         SyncActions();
         ActionButton.Focus();
     }

@@ -3,8 +3,7 @@ using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Media;
-using System.Windows.Media.Animation;
+using FocusMinecraftLauncher.Presentation.Controls;
 
 namespace FocusMinecraftLauncher.Presentation.Dialogs;
 
@@ -23,6 +22,7 @@ public partial class AccountTypeDialog : Window
     public AccountTypeDialog()
     {
         InitializeComponent();
+        UiMotion.PrepareDialog(this);
         ServerPreset.ItemsSource = Presets;
         ServerPreset.SelectionChanged += (_, _) => ApplyPreset();
         ServerPreset.SelectedIndex = 0;
@@ -80,6 +80,7 @@ public partial class AccountTypeDialog : Window
 
         TypeStep.Visibility = Visibility.Collapsed;
         FormStep.Visibility = Visibility.Visible;
+        if (IsLoaded) UiMotion.Arrive(FormStep, 8);
         BackButton.Visibility = Visibility.Visible;
         ErrorText.Visibility = Visibility.Collapsed;
 
@@ -112,6 +113,7 @@ public partial class AccountTypeDialog : Window
     {
         FormStep.Visibility = Visibility.Collapsed;
         TypeStep.Visibility = Visibility.Visible;
+        UiMotion.Arrive(TypeStep, -8);
         BackButton.Visibility = Visibility.Collapsed;
         ErrorText.Visibility = Visibility.Collapsed;
         Subtitle.Text = "选择账号类型。";
@@ -180,23 +182,5 @@ public partial class AccountTypeDialog : Window
     {
         if (e.ButtonState != MouseButtonState.Pressed) return;
         try { DragMove(); } catch (InvalidOperationException) { }
-    }
-
-    protected override void OnContentRendered(EventArgs e)
-    {
-        base.OnContentRendered(e);
-        if (!SystemParameters.ClientAreaAnimation || Content is not FrameworkElement content) return;
-
-        content.RenderTransformOrigin = new Point(0.5, 0.45);
-        var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
-        var scale = new DoubleAnimation(0.96, 1, TimeSpan.FromMilliseconds(220))
-        {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-        };
-        var transform = new ScaleTransform(0.96, 0.96);
-        content.RenderTransform = transform;
-        BeginAnimation(OpacityProperty, fade);
-        transform.BeginAnimation(ScaleTransform.ScaleXProperty, scale);
-        transform.BeginAnimation(ScaleTransform.ScaleYProperty, scale);
     }
 }

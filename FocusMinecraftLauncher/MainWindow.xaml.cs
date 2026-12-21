@@ -8,6 +8,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Shell;
+using FocusMinecraftLauncher.Features.Home.Views;
 using FocusMinecraftLauncher.Navigation;
 using FocusMinecraftLauncher.Presentation;
 using FocusMinecraftLauncher.Presentation.Controls;
@@ -35,7 +36,7 @@ public partial class MainWindow : FluentWindow
     {
         InitializeComponent();
         ((App)Application.Current).Updates.Attach(_navigation.Session);
-        _settings = new(_navigation.Session);
+        _settings = new(_navigation.Session, EditHomeLayout);
         AppTitleBar.WndProcInvoked += FixedWindowHitTest;
         UiTheme.Apply(_navigation.Session.Theme, _navigation.Session.GlassTransparency, _navigation.Session.HasCustomBackgroundImage || _navigation.Session.HasWallpaper);
         _navigation.PropertyChanged += NavigationChanged;
@@ -44,6 +45,7 @@ public partial class MainWindow : FluentWindow
         SystemParameters.StaticPropertyChanged += SystemPreferenceChanged;
         Application.Current.SessionEnding += SystemSessionEnding;
         DataContext = _navigation;
+        UpdateBarBackgrounds();
         PresentPage();
         Loaded += InitializeBackendOnLoaded;
     }
@@ -195,20 +197,38 @@ public partial class MainWindow : FluentWindow
         }
         return null;
     }
+    private static bool IsHomeSkin(string path) => path.EndsWith(".fmlskin", StringComparison.OrdinalIgnoreCase);
+
     private void WindowDragOver(object sender,DragEventArgs e)
     {
         if(!e.Data.GetDataPresent(DataFormats.FileDrop))return;
         if(IsContentDrop(e.OriginalSource,e))return;
         var files=e.Data.GetData(DataFormats.FileDrop) as string[];
-        e.Effects=files is {Length:1}&&IsPack(files[0])&&!_navigation.Session.IsBusy?DragDropEffects.Copy:DragDropEffects.None;e.Handled=true;
+        bool allowed = files is { Length: 1 } && (IsHomeSkin(files[0])
+            ? !_changingHomeSkin && !HomeSkinPackage.IsImporting
+            : IsPack(files[0]) && !Session.IsBusy);
+        e.Effects = allowed ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
     }
     private async void WindowDrop(object sender,DragEventArgs e)
     {
         if(!e.Data.GetDataPresent(DataFormats.FileDrop))return;
         if(IsContentDrop(e.OriginalSource,e))return;
         e.Handled=true;
-        if(e.Data.GetData(DataFormats.FileDrop) is string[] {Length:1} files&&IsPack(files[0])&&!_navigation.Session.IsBusy)await _navigation.Session.ImportModpackAsync(files[0]);
-        else _navigation.Session.NotifyTask("请一次拖入一个整合包，或把 Mod、资源包、光影包拖到对应的管理页，并等待当前任务结束。",true);
+        var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+        if (files is { Length: 1 } && IsHomeSkin(files[0]))
+        {
+            e.Effects = DragDropEffects.Copy;
+            await PreviewHomeSkinAsync(files[0]);
+            return;
+        }
+        if (files is { Length: 1 } && IsPack(files[0]) && !Session.IsBusy)
+            await Session.ImportModpackAsync(files[0]);
+        else
+        {
+            e.Effects = DragDropEffects.None;
+            Session.NotifyTask("请一次拖入一个 .fmlskin 皮肤包或整合包。Mod、资源包和光影包请拖到对应的管理页。",true);
+        }
     }
     /// <summary>贴靠形成窄窗口时收起导航，恢复宽度后还原此前选择，为内容保留空间。</summary>
     protected override void OnRenderSizeChanged(SizeChangedInfo sizeInfo)
@@ -226,6 +246,12 @@ public partial class MainWindow : FluentWindow
         else _navigation.IsExpanded = _expandedBeforeCompact;
         MenuToggle.IsEnabled = !compact;
     }
+    private void EditHomeLayout()
+    {
+        NavigateTo(MainPage.Home);
+        if (PageContent.Content is Features.Home.Views.HomePage home) home.EditLayout();
+    }
+
     private void NavigateTo(MainPage page) => _navigation.SelectedItem = _navigation.Items.First(i => i.Page == page);
     internal void OpenDownloadSettings()
     {
@@ -251,11 +277,21 @@ public partial class MainWindow : FluentWindow
         if (e.PropertyName == nameof(NavigationViewModel.IsExpanded)) AnimateSidebar();
         else if (e.PropertyName == nameof(NavigationViewModel.SelectedItem)) PresentPage();
     }
+    private void UpdateBarBackgrounds()
+    {
+        // 仅影响这两个宿主，保留导航选中态、按钮反馈和标题栏的拖动区域。
+        bool hide = Session.HideBarBackgrounds && !SystemParameters.HighContrast;
+        ThemeVisuals.SetPageSurfaceVisible(Sidebar, !hide);
+        if (hide) AppTitleBar.Background = Brushes.Transparent;
+        else AppTitleBar.SetResourceReference(Wpf.Ui.Controls.TitleBar.BackgroundProperty, "TitleBarBackground");
+    }
+
     private void SessionChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(Preview.PreviewSession.HideBarBackgrounds)) UpdateBarBackgrounds();
         if (e.PropertyName == nameof(Preview.PreviewSession.AnimationsEnabled) && !_navigation.Session.AnimationsEnabled)
         {
-            Sidebar.BeginAnimation(WidthProperty, null); Sidebar.Width = _navigation.IsExpanded ? 236 : 72;
+            Sidebar.BeginAnimation(WidthProperty, null); Sidebar.Width = _navigation.IsExpanded ? Sidebar.MaxWidth : Sidebar.MinWidth;
             if (_isExiting) FinishAnimatedClose();
         }
     }
@@ -265,9 +301,10 @@ public partial class MainWindow : FluentWindow
         Dispatcher.InvokeAsync(() =>
         {
             UiTheme.Apply(_navigation.Session.Theme, _navigation.Session.GlassTransparency, _navigation.Session.HasCustomBackgroundImage || _navigation.Session.HasWallpaper); _navigation.Session.Refresh();
+            UpdateBarBackgrounds();
             if (!SystemParameters.ClientAreaAnimation)
             {
-                Sidebar.BeginAnimation(WidthProperty, null); Sidebar.Width = _navigation.IsExpanded ? 236 : 72;
+                Sidebar.BeginAnimation(WidthProperty, null); Sidebar.Width = _navigation.IsExpanded ? Sidebar.MaxWidth : Sidebar.MinWidth;
                 if (_isExiting) FinishAnimatedClose();
             }
         });
@@ -275,15 +312,12 @@ public partial class MainWindow : FluentWindow
     /// <summary>从当前宽度衔接下一次侧栏操作，关闭动画后立即呈现完整布局。</summary>
     private void AnimateSidebar()
     {
-        var from = Sidebar.ActualWidth;
-        var target = _navigation.IsExpanded ? 236d : 72d;
-        Sidebar.BeginAnimation(WidthProperty, null); Sidebar.Width = target;
-        if (!SystemParameters.ClientAreaAnimation || !_navigation.Session.AnimationsEnabled || _navigation.Session.IsFlatTheme) return;
-        Sidebar.BeginAnimation(WidthProperty, new DoubleAnimation(from, target, TimeSpan.FromMilliseconds(_navigation.IsExpanded ? 250 : 200))
-        {
-            EasingFunction = new CubicEase { EasingMode = _navigation.IsExpanded ? EasingMode.EaseOut : EasingMode.EaseIn },
-            FillBehavior = FillBehavior.Stop
-        });
+        var expanded = _navigation.IsExpanded;
+        var target = expanded ? Sidebar.MaxWidth : Sidebar.MinWidth;
+        var remaining = Math.Abs(Sidebar.Width - target) / (Sidebar.MaxWidth - Sidebar.MinWidth);
+        var duration = IsLoaded && IsVisible && UiMotion.Allowed(this)
+            ? (expanded ? UiMotion.Enter : UiMotion.Exit) * Math.Sqrt(remaining) : 0;
+        UiMotion.Move(Sidebar, WidthProperty, target, duration, !expanded);
     }
     /// <summary>缓存页面及会话；宿主直接绑定主页的表面状态，导航离开后恢复其他页面的面板。</summary>
     private void PresentPage()
@@ -304,9 +338,7 @@ public partial class MainWindow : FluentWindow
             };
             _pages.Add(selected.Page, page);
         }
-        var previous = PageContent.Content;
         PageContent.Content = page;
-        AnimatePageChange(page, previous != null && !ReferenceEquals(previous, page));
         // 直接使用当前页面的 ViewModel 作为来源，不从内容模板内部回查附加属性。
         // 重新绑定会释放上一个来源，页面切换不增加事件订阅。
         if (page.DataContext is Features.Home.ViewModels.HomeViewModel home)
@@ -314,24 +346,6 @@ public partial class MainWindow : FluentWindow
             { Source = home, Mode = BindingMode.OneWay });
         else
             ThemeVisuals.SetPageSurfaceVisible(InformationPanel, true);
-    }
-    /// <summary>换页时让新页面淡入并轻微上移收位；首次呈现和关闭动画时直接切换。</summary>
-    private void AnimatePageChange(UserControl page, bool animate)
-    {
-        if (!animate || !_navigation.Session.MotionAllowed) return;
-        if (page.RenderTransform is not TranslateTransform shift)
-        {
-            if (page.RenderTransform is not null && page.RenderTransform != Transform.Identity) return;
-            shift = new TranslateTransform();
-            page.RenderTransform = shift;
-        }
-        var duration = TimeSpan.FromMilliseconds(190);
-        var easing = new CubicEase { EasingMode = EasingMode.EaseOut };
-        page.Opacity = 1; shift.Y = 0;
-        page.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, duration)
-        { EasingFunction = easing, FillBehavior = FillBehavior.Stop });
-        shift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(12, 0, duration)
-        { EasingFunction = easing, FillBehavior = FillBehavior.Stop });
     }
     protected override void OnKeyDown(KeyEventArgs e)
     {
@@ -397,18 +411,13 @@ public partial class MainWindow : FluentWindow
         _isExiting = true;
         WindowSurface.IsHitTestVisible = false;
 
-        var duration = TimeSpan.FromMilliseconds(200);
-        var scale = new DoubleAnimation(1, 0.94, duration)
-        {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
-        };
+        var scale = UiMotion.Tween(1, .985, UiMotion.Exit, exiting: true);
+        scale.FillBehavior = FillBehavior.HoldEnd;
         ExitScale.BeginAnimation(ScaleTransform.ScaleXProperty, scale);
-        ExitScale.BeginAnimation(ScaleTransform.ScaleYProperty, scale.Clone());
+        ExitScale.BeginAnimation(ScaleTransform.ScaleYProperty, scale);
 
-        var fade = new DoubleAnimation(Opacity, 0, duration)
-        {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
-        };
+        var fade = UiMotion.Tween(Opacity, 0, UiMotion.Exit, exiting: true);
+        fade.FillBehavior = FillBehavior.HoldEnd;
         fade.Completed += (_, _) => FinishAnimatedClose();
         BeginAnimation(OpacityProperty, fade);
     }

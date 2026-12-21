@@ -5,6 +5,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using FocusMinecraftLauncher.Features.Home.ViewModels.Instances;
 using FocusMinecraftLauncher.Infrastructure.Runtime;
+using FocusMinecraftLauncher.Presentation.Controls;
 
 namespace FocusMinecraftLauncher.Features.Home.Views.Instances;
 
@@ -27,6 +28,7 @@ public partial class InstanceSavesPage : UserControl
         _mapButton = button;
         SaveList.Visibility = Visibility.Collapsed;
         WorldMap.Visibility = Visibility.Visible;
+        UiMotion.Arrive(WorldMap, 8);
         var profileId = (DataContext as InstanceSavesViewModel)?.CurrentPlayerId;
         await WorldMap.OpenWorldAsync(row, app.Configuration.ConfigDirectory, profileId);
     }
@@ -37,7 +39,11 @@ public partial class InstanceSavesPage : UserControl
         WorldMap.CloseWorld();
         WorldMap.Visibility = Visibility.Collapsed;
         SaveList.Visibility = Visibility.Visible;
-        if (IsLoaded) _mapButton?.Focus();
+        if (IsLoaded && IsVisible)
+        {
+            UiMotion.Arrive(SaveList, -8);
+            _mapButton?.Focus();
+        }
         _mapButton = null;
     }
 

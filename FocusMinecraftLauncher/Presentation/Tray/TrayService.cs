@@ -22,16 +22,16 @@ internal sealed class TrayService : IDisposable
     public TrayService(MainWindow mainWindow, PreviewSession session, Action exit, Func<bool> canInteract)
     {
         _mainWindow = mainWindow; _session = session; _exit = exit; _canInteract = canInteract;
-        _icon = new LauncherTrayIcon(mainWindow, TogglePanel, RestoreMainWindow, ShowPanel, ExitLauncher);
+        _icon = new LauncherTrayIcon(mainWindow, TryHidePanel, RestoreMainWindow, ShowPanel, ExitLauncher);
         _mainWindow.IsVisibleChanged += MainWindowVisibilityChanged;
         _mainWindow.StateChanged += MainWindowStateChanged;
     }
 
-    private void TogglePanel(TrayAnchor anchor)
+    private bool TryHidePanel()
     {
-        if (_disposed || !IsInTray || !_canInteract()) return;
-        if (_panel?.IsVisible == true) HidePanel();
-        else ShowPanel(anchor);
+        if (_panel is not { IsVisible: true, IsHitTestVisible: true }) return false;
+        _panel.HidePanel(animate: true);
+        return true;
     }
 
     private void ShowPanel(TrayAnchor anchor)
@@ -40,11 +40,7 @@ internal sealed class TrayService : IDisposable
         try
         {
             _viewModel ??= new TrayViewModel(_session, RestoreMainWindow, ExitLauncher);
-            if (_panel == null)
-            {
-                _panel = new TrayWindow(_viewModel, () => _icon.HasPendingInteraction);
-                _panel.IsVisibleChanged += PanelVisibilityChanged;
-            }
+            _panel ??= new TrayWindow(_viewModel, () => _icon.HasPendingInteraction);
             _panel.ShowAt(anchor);
         }
         catch (Exception error) when (error is InvalidOperationException or ArgumentException or System.ComponentModel.Win32Exception)
@@ -53,9 +49,6 @@ internal sealed class TrayService : IDisposable
             _session.NotifyTask("精简面板无法打开：" + Infrastructure.Runtime.RuntimeSupport.Error(error), true);
         }
     }
-
-    private void PanelVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e) =>
-        _viewModel?.SetVisible(e.NewValue is true);
 
     public void HidePanel() => _panel?.HidePanel();
 
@@ -103,11 +96,7 @@ internal sealed class TrayService : IDisposable
         _mainWindow.IsVisibleChanged -= MainWindowVisibilityChanged;
         _mainWindow.StateChanged -= MainWindowStateChanged;
         _icon.Dispose();
-        if (_panel != null)
-        {
-            _panel.IsVisibleChanged -= PanelVisibilityChanged;
-            _panel.CloseForExit();
-        }
+        _panel?.CloseForExit();
         _viewModel?.Dispose();
     }
 }

@@ -26,6 +26,7 @@ public sealed partial class PreviewSession
     private string _loginCode = "", _loginProgress = "", _loginError = "", _loginHint = "";
     private Uri? _loginUri;
     private HomeLayout _homeLayout;
+    private IReadOnlyList<HomeTile>? _homeTiles;
     private bool _showLauncherUpdates = true, _showGameUpdates = true;
     private static readonly JsonSerializerOptions AccountJson = new() { PropertyNameCaseInsensitive = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     public string ConfigurationMessage => _configuration.Status;
@@ -43,22 +44,106 @@ public sealed partial class PreviewSession
         set
         {
             var layout = Enum.IsDefined(value) ? value : HomeLayout.Classic;
-            if (Set(ref _homeLayout, layout)) { Changed(nameof(HomeLayoutName)); SaveAppearance(); }
+            if (Set(ref _homeLayout, layout))
+            {
+                // 用户在设置中主动切回内置布局后，不再让已隐藏的编辑器阻止自动切换。
+                if (layout != HomeLayout.Custom)
+                {
+                    HomeEditorActive = false;
+                    _pendingSkinWallpaper = null;
+                }
+                Changed(nameof(HomeLayoutName));
+                SaveAppearance();
+            }
         }
     }
 
-    public string HomeLayoutName => HomeLayout switch { HomeLayout.Minimal => "留白布局", HomeLayout.Centered => "居中启动", _ => "经典布局" };
+    public string HomeLayoutName => HomeLayout switch { HomeLayout.Minimal => "留白布局", HomeLayout.Centered => "居中启动", HomeLayout.Custom => "自定义布局", _ => "经典布局" };
+
+    private IReadOnlyList<HomeTile>? _defaultTiles;
+    public IReadOnlyList<HomeTile> HomeTiles => _homeTiles ?? (_defaultTiles ??= HomeTileLayout.Default(ShowGameUpdates, ShowLauncherUpdates));
+
+    internal int HomeGridDensity { get; private set; } = 1;
+    internal Exception? HomeLayoutReadError { get; private set; }
+    internal HomeLayoutPlan? SmallHome { get; private set; }
+    internal HomeLayoutPlan? LargeHome { get; private set; }
+    internal HomeLayoutPlan SavedHomePlan => new(HomeTiles.ToArray(),HomeGridDensity,SmallHome,LargeHome);
+    private int _homeAnimationFps = 30;
+    public int HomeAnimationFps
+    {
+        get => _homeAnimationFps;
+        set
+        {
+            if (!Set(ref _homeAnimationFps, NormalizeFps(value)) || _restoringConfiguration) return;
+            _configuration.ChangeLauncher(root => LauncherConfiguration.Object(root,"appearance")["homeAnimationFps"] = _homeAnimationFps);
+        }
+    }
+    private static int NormalizeFps(int value) => value is 15 or 24 or 30 or 45 or 60 ? value : 30;
+
+    public Task<bool> SaveHomeTilesAsync(IReadOnlyList<HomeTile> tiles, int density = 1) =>
+        SaveHomePlanAsync(new(tiles.ToArray(),density,SmallHome,LargeHome));
+
+    internal async Task<bool> SaveHomePlanAsync(HomeLayoutPlan plan)
+    {
+        _pendingSkinWallpaper = null;
+        var snapshot = plan.Tiles.ToArray();
+        int density = plan.Density;
+        var serialized = JsonSerializer.SerializeToNode(snapshot, JsonSerializerOptions.Web);
+        JsonNode? previous = null;
+        var backup = plan.Skin == null ? null : CapturePreviousSkin(plan.Skin);
+        var oldBackup = _previousSkin;
+        _configuration.ChangeLauncher(root =>
+        {
+            var layouts = LauncherConfiguration.Object(LauncherConfiguration.Object(root, "appearance"), "homeLayouts");
+            previous = layouts["Custom"]?.DeepClone();
+            if (backup != null) layouts["Previous"] = backup.DeepClone();
+            var custom = LauncherConfiguration.Object(layouts, "Custom");
+            custom["schema"] = HomeTileLayout.Schema;
+            custom["tiles"] = serialized;
+            custom["gridDensity"] = density;
+            custom["small"] = JsonSerializer.SerializeToNode(plan.Small, JsonSerializerOptions.Web);
+            custom["large"] = JsonSerializer.SerializeToNode(plan.Large, JsonSerializerOptions.Web);
+        });
+        if (!await _configuration.FlushAsync())
+        {
+            _configuration.ChangeLauncher(root =>
+            {
+                var layouts = LauncherConfiguration.Object(LauncherConfiguration.Object(root, "appearance"), "homeLayouts");
+                if (previous == null) layouts.Remove("Custom");
+                else layouts["Custom"] = previous;
+                if (backup != null)
+                {
+                    if (oldBackup == null) layouts.Remove("Previous");
+                    else layouts["Previous"] = oldBackup.DeepClone();
+                }
+            });
+            return false;
+        }
+        if (backup != null)
+        {
+            _previousSkin = backup;
+            Changed(nameof(HasPreviousSkin));
+            RemoveUnusedBackground(LauncherConfiguration.Text(oldBackup?["background"]));
+        }
+        _homeTiles = snapshot;
+        HomeGridDensity = density;
+        SmallHome = plan.Small;
+        LargeHome = plan.Large;
+        HomeLayoutReadError = null;
+        Changed(nameof(HomeTiles));
+        return true;
+    }
 
     /// <summary>主页两类更新记录独立选择并即时保存，不影响账号、实例或启动任务。</summary>
     public bool ShowLauncherUpdates
     {
         get => _showLauncherUpdates;
-        set { if (Set(ref _showLauncherUpdates, value)) SaveAppearance(); }
+        set { if (Set(ref _showLauncherUpdates, value)) { _defaultTiles = null; SaveAppearance(); } }
     }
     public bool ShowGameUpdates
     {
         get => _showGameUpdates;
-        set { if (Set(ref _showGameUpdates, value)) SaveAppearance(); }
+        set { if (Set(ref _showGameUpdates, value)) { _defaultTiles = null; SaveAppearance(); } }
     }
 
     private static string ThemeKey(string theme) => theme == UiTheme.SoftThemeName ? "SoftUI" : theme == UiTheme.FlatThemeName ? "MinimalistFlat" : "Glass";
@@ -74,10 +159,31 @@ public sealed partial class PreviewSession
     {
         var root = _configuration.ReadLauncher();
         _theme = ThemeLabel(LauncherConfiguration.Text(root["appearance"]?["theme"], "Glass"));
-        _homeLayout = LauncherConfiguration.Text(root["appearance"]?["homeLayout"]) switch { "Minimal" => HomeLayout.Minimal, "Centered" => HomeLayout.Centered, _ => HomeLayout.Classic };
+        _homeLayout = LauncherConfiguration.Text(root["appearance"]?["homeLayout"]) switch { "Minimal" => HomeLayout.Minimal, "Centered" => HomeLayout.Centered, "Custom" => HomeLayout.Custom, _ => HomeLayout.Classic };
+        _homeAnimationFps = NormalizeFps((int)LauncherConfiguration.Number(root["appearance"]?["homeAnimationFps"], 30));
+        try
+        {
+            _previousSkin = root["appearance"]?["homeLayouts"]?["Previous"]?.DeepClone() as JsonObject;
+            // 首次使用时默认配置只有一个空对象。已保存的空画布则含有 tiles: []。
+            if (root["appearance"]?["homeLayouts"]?["Custom"] is JsonObject { Count: > 0 } customHome)
+            {
+                var plan = HomeLayoutPlan.ReadNode(customHome);
+                _homeTiles = plan.Tiles;
+                HomeGridDensity = plan.Density;
+                SmallHome = plan.Small;
+                LargeHome = plan.Large;
+            }
+        }
+        catch (Exception error)
+        {
+            // 只回退显示，保留磁盘中的原始布局以便用户恢复。
+            HomeLayoutReadError = error;
+            Trace.TraceWarning("读取自定义主页失败：{0}",error);
+        }
         _showLauncherUpdates = LauncherConfiguration.Boolean(root["appearance"]?["homeContent"]?["showLauncherUpdates"], true);
         _showGameUpdates = LauncherConfiguration.Boolean(root["appearance"]?["homeContent"]?["showGameUpdates"], true);
         _animations = LauncherConfiguration.Boolean(root["appearance"]?["animationsEnabled"], true);
+        _hideBarBackgrounds = LauncherConfiguration.Boolean(root["appearance"]?["hideBarBackgrounds"], false);
         _glassTransparency = ReadThemeTransparency(_theme);
         RestorePersonalization(root);
         RestoreFlatAppearance(root);
@@ -132,6 +238,7 @@ public sealed partial class PreviewSession
             appearance["theme"] = ThemeKey(Theme);
             appearance["homeLayout"] = HomeLayout.ToString();
             appearance["animationsEnabled"] = AnimationsEnabled;
+            appearance["hideBarBackgrounds"] = HideBarBackgrounds;
             var homeContent = LauncherConfiguration.Object(appearance, "homeContent");
             homeContent["showLauncherUpdates"] = ShowLauncherUpdates;
             homeContent["showGameUpdates"] = ShowGameUpdates;

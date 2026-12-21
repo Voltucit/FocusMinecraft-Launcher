@@ -65,8 +65,11 @@ public sealed class BackgroundImageStore(string configurationDirectory)
         return path;
     }
 
-    private static BitmapSource Decode(Stream stream)
+    internal static BitmapSource Decode(Stream stream) => Decode(stream, MaximumDecodeEdge);
+
+    internal static BitmapSource Decode(Stream stream, int maximumEdge)
     {
+        maximumEdge = Math.Clamp(maximumEdge, 1, MaximumDecodeEdge);
         // 只读尺寸后再限制长边；避免把相机大图完整解码到界面内存。
         var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
         var frame = decoder.Frames[0];
@@ -77,10 +80,10 @@ public sealed class BackgroundImageStore(string configurationDirectory)
         image.BeginInit();
         image.CacheOption = BitmapCacheOption.OnLoad;
         image.StreamSource = stream;
-        if (Math.Max(width, height) > MaximumDecodeEdge)
+        if (Math.Max(width, height) > maximumEdge)
         {
-            if (width >= height) image.DecodePixelWidth = MaximumDecodeEdge;
-            else image.DecodePixelHeight = MaximumDecodeEdge;
+            if (width >= height) image.DecodePixelWidth = maximumEdge;
+            else image.DecodePixelHeight = maximumEdge;
         }
         image.EndInit();
         image.Freeze();

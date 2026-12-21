@@ -10,14 +10,14 @@ internal readonly record struct TrayAnchor(int X, int Y);
 
 internal static class TrayPositioner
 {
-    private enum Edge { Left, Top, Right, Bottom }
+    internal enum Edge { Left, Top, Right, Bottom }
     public static TrayAnchor CursorAnchor()
     {
         if (!GetCursorPos(out var point)) throw new Win32Exception(Marshal.GetLastWin32Error());
         return new(point.X, point.Y);
     }
 
-    public static void Place(Window window, TrayAnchor anchor, bool useWindowDpi = false)
+    public static Edge Place(Window window, TrayAnchor anchor, double desiredHeight, bool useWindowDpi = false)
     {
         var monitor = MonitorFromPoint(new NativePoint(anchor.X, anchor.Y), 2);
         var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
@@ -30,7 +30,7 @@ internal static class TrayPositioner
         var work = info.Work;
         var gap = Math.Max(1, Math.Min((int)Math.Round(8 * scale), Math.Min(work.Width, work.Height) / 4));
         var width = Math.Max(1, Math.Min((int)Math.Round(380 * scale), work.Width - gap * 2));
-        var height = Math.Max(1, Math.Min((int)Math.Round(520 * scale), work.Height - gap * 2));
+        var height = Math.Max(1, Math.Min((int)Math.Ceiling(desiredHeight * scale), work.Height - gap * 2));
         window.Width = width / scale; window.Height = height / scale;
         var align = (int)Math.Round(24 * scale);
         var edge = TaskbarEdge(monitor, info, anchor);
@@ -48,6 +48,7 @@ internal static class TrayPositioner
         // 直接以目标显示器的物理像素定位，绕开多 DPI 显示器原点换算的歧义。
         if (!SetWindowPos(hwnd, IntPtr.Zero, x, y, width, height, 0x0004 | 0x0010 | 0x0200))
             throw new Win32Exception(Marshal.GetLastWin32Error());
+        return edge;
     }
 
     private static Edge TaskbarEdge(IntPtr monitor, MonitorInfo info, TrayAnchor anchor)
