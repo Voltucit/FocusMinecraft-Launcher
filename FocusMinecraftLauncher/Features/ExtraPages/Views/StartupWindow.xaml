@@ -1,20 +1,65 @@
 <Window x:Class="FocusMinecraftLauncher.Features.ExtraPages.Views.StartupWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="FocusMinecraftLauncher"
-        Width="380" Height="184"
+        Title="FMLauncher" Icon="{StaticResource LauncherIcon}"
+        Width="380" Height="300" Opacity="0"
         WindowStyle="None" ResizeMode="NoResize"
         AllowsTransparency="True" Background="Transparent"
         WindowStartupLocation="CenterScreen" ShowInTaskbar="False"
         UseLayoutRounding="True">
-    <!-- Radix Gray 1 用于底色，Gray 12 用于高对比文字。 -->
-    <Border x:Name="StartupSurface" Background="#FCFCFC" CornerRadius="16" Padding="24" Margin="0,12">
-        <Border.RenderTransform>
-            <TranslateTransform x:Name="EntranceOffset"/>
-        </Border.RenderTransform>
-        <TextBlock x:Name="ProductName" Text="FocusMinecraftLauncher"
-                   FontFamily="Segoe UI Variable Text, Microsoft YaHei UI"
-                   FontSize="24" FontWeight="SemiBold" Foreground="#202020"
-                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
-    </Border>
+    <Grid IsHitTestVisible="False">
+        <Grid x:Name="Brand" RenderTransformOrigin="0.5,0.5">
+            <Grid.RenderTransform>
+                <ScaleTransform x:Name="BrandScale"/>
+            </Grid.RenderTransform>
+            <Grid x:Name="Mark" Width="96" Height="96">
+                <Grid.RenderTransform>
+                    <TranslateTransform x:Name="MarkOffset" Y="-22"/>
+                </Grid.RenderTransform>
+                <Canvas x:Name="Pieces" ClipToBounds="False" UseLayoutRounding="False"/>
+                <Grid x:Name="Logo" ClipToBounds="True">
+                    <Image Source="{StaticResource LauncherIcon}" RenderOptions.BitmapScalingMode="HighQuality"/>
+                    <Grid>
+                        <Grid.OpacityMask>
+                            <ImageBrush ImageSource="{StaticResource LauncherIcon}"/>
+                        </Grid.OpacityMask>
+                        <Rectangle>
+                            <Rectangle.RenderTransform>
+                                <TranslateTransform x:Name="Gleam" X="100"/>
+                            </Rectangle.RenderTransform>
+                            <Rectangle.Fill>
+                                <LinearGradientBrush StartPoint="0,0.35" EndPoint="1,0.65">
+                                    <GradientStop Color="#00FFFFFF" Offset="0.15"/>
+                                    <GradientStop Color="#52FFFFFF" Offset="0.5"/>
+                                    <GradientStop Color="#00FFFFFF" Offset="0.85"/>
+                                </LinearGradientBrush>
+                            </Rectangle.Fill>
+                        </Rectangle>
+                    </Grid>
+                </Grid>
+            </Grid>
+            <Grid Height="52" Margin="0,120,0,0" VerticalAlignment="Center" ClipToBounds="True">
+                <TextBlock x:Name="Wordmark" Text="FMLauncher" FontFamily="Segoe UI Variable Display, Segoe UI"
+                           FontSize="28" FontWeight="SemiBold" Foreground="White"
+                           HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <TextBlock.RenderTransform>
+                        <TranslateTransform x:Name="NameOffset"/>
+                    </TextBlock.RenderTransform>
+                    <TextBlock.Effect>
+                        <DropShadowEffect Color="#100D1A" Direction="270" ShadowDepth="1.5" BlurRadius="5" Opacity="0.95"/>
+                    </TextBlock.Effect>
+                </TextBlock>
+            </Grid>
+        </Grid>
+        <Border x:Name="ClassicSurface" Visibility="Collapsed" Height="160"
+                Background="#FCFCFC" CornerRadius="16" Padding="24">
+            <Border.RenderTransform>
+                <TranslateTransform x:Name="ClassicOffset"/>
+            </Border.RenderTransform>
+            <TextBlock x:Name="ProductName" Text="FocusMinecraftLauncher"
+                       FontFamily="Segoe UI Variable Text, Microsoft YaHei UI"
+                       FontSize="24" FontWeight="SemiBold" Foreground="#202020"
+                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        </Border>
+    </Grid>
 </Window>

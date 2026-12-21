@@ -50,6 +50,16 @@ public partial class MainWindow : FluentWindow
         Loaded += InitializeBackendOnLoaded;
     }
 
+    // 仅在启动画面交接时调用，托盘还原和后续导航不重播。
+    internal void PlayStartupTransition()
+    {
+        if (!Session.MotionAllowed || SystemParameters.HighContrast) return;
+        var scale = UiMotion.Tween(.985, 1, UiMotion.Enter);
+        ExitScale.BeginAnimation(ScaleTransform.ScaleXProperty, scale);
+        ExitScale.BeginAnimation(ScaleTransform.ScaleYProperty, scale);
+        BeginAnimation(OpacityProperty, UiMotion.Tween(0, 1, UiMotion.Enter));
+    }
+
     private void Wallpaper_OnRenderStateChanged(object? sender, WallpaperRenderEventArgs e)
         => _navigation.Session.ReportWallpaperRenderState(e.Version, e.Error);
 

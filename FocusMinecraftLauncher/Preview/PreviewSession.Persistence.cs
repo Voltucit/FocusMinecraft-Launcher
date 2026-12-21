@@ -68,6 +68,13 @@ public sealed partial class PreviewSession
     internal HomeLayoutPlan? SmallHome { get; private set; }
     internal HomeLayoutPlan? LargeHome { get; private set; }
     internal HomeLayoutPlan SavedHomePlan => new(HomeTiles.ToArray(),HomeGridDensity,SmallHome,LargeHome);
+    private StartupAnimationMode _startupAnimation;
+    public StartupAnimationMode StartupAnimation
+    {
+        get => _startupAnimation;
+        set { if (Set(ref _startupAnimation, value)) SaveAppearance(); }
+    }
+
     private int _homeAnimationFps = 30;
     public int HomeAnimationFps
     {
@@ -183,6 +190,7 @@ public sealed partial class PreviewSession
         _showLauncherUpdates = LauncherConfiguration.Boolean(root["appearance"]?["homeContent"]?["showLauncherUpdates"], true);
         _showGameUpdates = LauncherConfiguration.Boolean(root["appearance"]?["homeContent"]?["showGameUpdates"], true);
         _animations = LauncherConfiguration.Boolean(root["appearance"]?["animationsEnabled"], true);
+        _startupAnimation = LauncherConfiguration.ReadStartupAnimation(root["appearance"]);
         _hideBarBackgrounds = LauncherConfiguration.Boolean(root["appearance"]?["hideBarBackgrounds"], false);
         _glassTransparency = ReadThemeTransparency(_theme);
         RestorePersonalization(root);
@@ -238,6 +246,7 @@ public sealed partial class PreviewSession
             appearance["theme"] = ThemeKey(Theme);
             appearance["homeLayout"] = HomeLayout.ToString();
             appearance["animationsEnabled"] = AnimationsEnabled;
+            appearance["startupAnimation"] = StartupAnimation.ToString();
             appearance["hideBarBackgrounds"] = HideBarBackgrounds;
             var homeContent = LauncherConfiguration.Object(appearance, "homeContent");
             homeContent["showLauncherUpdates"] = ShowLauncherUpdates;

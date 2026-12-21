@@ -251,6 +251,12 @@
                         <ui:SettingRow Title="界面动画" Description="遵循 Windows 动画偏好">
                             <CheckBox Content="启用动画" IsChecked="{Binding Session.AnimationsEnabled, Mode=TwoWay}" AutomationProperties.Name="启用界面动画"/>
                         </ui:SettingRow>
+                        <ui:SettingRow Title="启动动画" Description="下次打开启动器时生效" IsEnabled="{Binding Session.MotionAllowed}">
+                            <ui:AnimatedComboBox ItemsSource="{Binding StartupAnimationOptions}"
+                                                 DisplayMemberPath="Label" SelectedValuePath="Value"
+                                                 SelectedValue="{Binding Session.StartupAnimation, Mode=TwoWay}"
+                                                 AutomationProperties.Name="启动动画"/>
+                        </ui:SettingRow>
                     </StackPanel>
                 </ui:AnimatedExpander>
                 <ui:AnimatedExpander Margin="0,16,0,0" IsExpanded="{Binding IsHomeLayoutsExpanded, Mode=TwoWay}" AutomationProperties.Name="主页布局">

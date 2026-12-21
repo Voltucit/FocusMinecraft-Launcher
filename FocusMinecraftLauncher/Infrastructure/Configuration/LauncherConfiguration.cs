@@ -7,6 +7,7 @@ using System.Text.Json.Nodes;
 namespace FocusMinecraftLauncher.Infrastructure.Configuration;
 
 public enum LauncherCloseBehavior { Ask, Close, Minimize }
+public enum StartupAnimationMode { Logo, Classic, Off }
 
 /// <summary>程序目录内的统一配置入口；串行原子写入，并合并高频修改，不依赖工作目录。</summary>
 public sealed class LauncherConfiguration
@@ -210,12 +211,22 @@ public sealed class LauncherConfiguration
         }
         return repaired;
     }
+    public static StartupAnimationMode ReadStartupAnimation(JsonNode? appearance) =>
+        Text(appearance?["startupAnimation"]) switch
+        {
+            nameof(StartupAnimationMode.Classic) => StartupAnimationMode.Classic,
+            nameof(StartupAnimationMode.Off) => StartupAnimationMode.Off,
+            // 旧版 Cubes、缺省值和未知值都使用二维拼合。
+            _ => StartupAnimationMode.Logo
+        };
+
     private JsonObject DefaultLauncher() => new()
     {
         ["schemaVersion"] = 1,
         ["appearance"] = new JsonObject
         {
             ["theme"] = "Glass", ["homeLayout"] = "Classic", ["animationsEnabled"] = true,
+            ["startupAnimation"] = nameof(StartupAnimationMode.Logo),
             ["homeContent"] = new JsonObject { ["showLauncherUpdates"] = true, ["showGameUpdates"] = true },
             ["themes"] = new JsonObject
             {

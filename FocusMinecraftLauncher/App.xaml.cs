@@ -3,7 +3,6 @@ using System.Windows.Media.Imaging;
 using FocusMinecraftLauncher.Presentation;
 using FocusMinecraftLauncher.Preview;
 using FocusMinecraftLauncher.Infrastructure.Configuration;
-using System.Text.Json.Nodes;
 using FocusMinecraftLauncher.Features.ExtraPages.Views;
 using FocusMinecraftLauncher.Features.More.ViewModels;
 using FocusMinecraftLauncher.Infrastructure.Updates;
@@ -43,16 +42,27 @@ public partial class App : Application
         {if(e.Args[index]=="--launch-instance")RequestedLaunchId=e.Args[++index];else if(e.Args[index]=="--launch-root")RequestedLaunchRoot=e.Args[++index];}
 
         Configuration = await LauncherConfiguration.OpenAsync();
+        var settings = Configuration.ReadLauncher();
+        var appearance = settings["appearance"];
+        var animation = LauncherConfiguration.ReadStartupAnimation(appearance);
+        StartupWindow? startup = null;
+        if (animation != StartupAnimationMode.Off && SystemParameters.ClientAreaAnimation
+            && LauncherConfiguration.Boolean(appearance?["animationsEnabled"], true))
+        {
+            startup = new StartupWindow(animation);
+            MainWindow = startup;
+            startup.Show();
+        }
+
         Multiplayer = new(Configuration);
         Infrastructure.Runtime.CommunitySource.Apply(Configuration);
         // 下载由 FMCore 统一发起，在这里补上镜像要求的 UA：名称固定、版本随发布更新。
         FMCore.Downloads.FileDownloader.UserAgent = Infrastructure.Runtime.CommunitySource.UserAgent;
         // 中文名默认开启，设置里关掉后本次启动不再请求 MC 百科。
         Infrastructure.Runtime.WikiNameService.Enabled =
-            LauncherConfiguration.Boolean(Configuration.ReadLauncher()["downloads"]?["wikiNames"], true);
+            LauncherConfiguration.Boolean(settings["downloads"]?["wikiNames"], true);
         if (updateError.Length > 0) Configuration.ReportNotice(updateError);
         Updates = new(Configuration);
-        var appearance = Configuration.ReadLauncher()["appearance"];
         BackgroundImages = new BackgroundImageStore(Configuration.ConfigDirectory);
         var storedTheme = LauncherConfiguration.Text(appearance?["theme"], "Glass");
         var backgroundKey = storedTheme is "MinimalistFlat" or "SoftUI" ? storedTheme : "Glass";
@@ -63,16 +73,24 @@ public partial class App : Application
             catch (Exception error) when (PreviewSession.IsBackgroundError(error))
             { InitialBackgroundError = "背景图片无法读取，已使用默认背景，请重新选择图片。"; }
         }
-        if (!SystemParameters.ClientAreaAnimation || !LauncherConfiguration.Boolean(appearance?["animationsEnabled"], true))
+
+        // 图片解码和动画并行。背景较慢时保留完整标志，提前关闭启动页则不再打开主窗口。
+        if (startup != null)
         {
-            ShowMainWindow();
-            return;
+            await startup.IntroFinished;
+            if (!startup.IsVisible || Dispatcher.HasShutdownStarted) return;
         }
 
-        var startup = new StartupWindow { Opacity = 0 };
-        startup.Completed += StartupCompleted;
-        MainWindow = startup;
-        startup.Show();
+        var window = new MainWindow();
+        MainWindow = window;
+        window.ContentRendered += MainWindowReady;
+        window.Show();
+        if (startup is { IsVisible: true })
+        {
+            startup.Owner = window;
+            window.PlayStartupTransition();
+            startup.Dismiss();
+        }
     }
 
     /// <summary>补齐最后一次尚在合并等待中的写入，失败时保留明确反馈。</summary>
@@ -86,21 +104,6 @@ public partial class App : Application
         base.OnExit(e);
     }
 
-    private void StartupCompleted(object? sender, EventArgs e)
-    {
-        if (sender is StartupWindow startup)
-            startup.Completed -= StartupCompleted;
-
-        ShowMainWindow();
-    }
-
-    /// <summary>在关闭启动画面前更换应用主窗口，保持关闭行为一致。</summary>
-    private void ShowMainWindow()
-    {
-        MainWindow = new MainWindow();
-        MainWindow.ContentRendered += MainWindowReady;
-        MainWindow.Show();
-    }
     private async void MainWindowReady(object? sender, EventArgs e)
     {
         if (sender is Window window) window.ContentRendered -= MainWindowReady;

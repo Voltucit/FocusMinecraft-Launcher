@@ -4,6 +4,7 @@ using System.IO;
 using System.Runtime.CompilerServices;
 using Microsoft.Win32;
 using FocusMinecraftLauncher.Common;
+using FocusMinecraftLauncher.Infrastructure.Configuration;
 using FocusMinecraftLauncher.Infrastructure.Runtime;
 using FocusMinecraftLauncher.Preview;
 using FocusMinecraftLauncher.Features.Home.Models;
@@ -38,6 +39,12 @@ public sealed class SettingsViewModel : ObservableObject
     public PreviewSession Session { get; }
     public OtherSettingsViewModel Other { get; }
     public string[] Themes { get; } = [Presentation.UiTheme.GlassThemeName, Presentation.UiTheme.FlatThemeName, Presentation.UiTheme.SoftThemeName];
+    public IReadOnlyList<StartupAnimationOption> StartupAnimationOptions { get; } =
+    [
+        new(StartupAnimationMode.Logo, "2D 图标拼合"),
+        new(StartupAnimationMode.Classic, "经典淡入"),
+        new(StartupAnimationMode.Off, "关闭")
+    ];
     public IReadOnlyList<BackgroundSizeOption> BackgroundSizeOptions { get; } =
     [
         new("Auto", "默认"), new("Fit", "完整显示"), new("Fill", "铺满窗口")
@@ -377,5 +384,6 @@ public sealed class SettingsViewModel : ObservableObject
     }
 }
 
+public sealed record StartupAnimationOption(StartupAnimationMode Value, string Label);
 public sealed record BackgroundSizeOption(string Value, string Label);
 public sealed record GcOption(string Value, string Label);
