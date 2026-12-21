@@ -16,8 +16,16 @@ public static class UpdateProduct
     public const string SignatureName = ManifestName + ".sig";
     public const string KeyResource = "FMLauncher.UpdatePublicKey";
     public static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true, WriteIndented = true };
-    public static string Version(Assembly assembly) => assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0]
-        ?? assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+    public static string Version(Assembly assembly)
+    {
+        var version = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+            ?? assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+        // 只保留发布工具写入的修订标记，普通 SDK 构建元数据不参与更新比较。
+        return version.Contains("+hotfix.", StringComparison.Ordinal) ? version : version.Split('+')[0];
+    }
+
+    public static string DisplayVersion(string version) => version.Replace("+hotfix.", " 修订 ", StringComparison.Ordinal);
+
     public static string PublicKey(Assembly assembly)
     {
         using var stream = assembly.GetManifestResourceStream(KeyResource);
@@ -35,6 +43,8 @@ public sealed class UpdateManifest
     public int SchemaVersion { get; set; } = 1;
     public string Product { get; set; } = UpdateProduct.Id;
     public string Version { get; set; } = "";
+    // 旧清单未声明此字段，按原版（修订 0）处理。完整版本字符串供旧版更新器校验标签。
+    public int Revision { get; set; }
     public string Runtime { get; set; } = UpdateProduct.Runtime;
     public string PackageName { get; set; } = "";
     public long PackageSize { get; set; }
@@ -54,7 +64,8 @@ public sealed class UpdateManifest
     }
     public void Validate()
     {
-        if (SchemaVersion != 1 || Product != UpdateProduct.Id || Runtime != UpdateProduct.Runtime || !ReleaseVersion.TryParse(Version, out _))
+        if (SchemaVersion != 1 || Product != UpdateProduct.Id || Runtime != UpdateProduct.Runtime ||
+            !ReleaseVersion.TryParse(Version, out var release) || release.Revision != Revision)
             throw new InvalidDataException("更新包不适用于此启动器或系统架构。");
         if (System.IO.Path.GetFileName(PackageName) != PackageName || !PackageName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
             || PackageSize <= 0 || PackageSize > 2L * 1024 * 1024 * 1024 || !IsHash(PackageSha256)) throw new InvalidDataException("更新包声明无效。");
@@ -80,16 +91,24 @@ public sealed class UpdateManifest
     }
 }
 
-/// <summary>比较三段式版本及预发布标识，避免按文本顺序比较版本号。</summary>
-public sealed record ReleaseVersion(int Major, int Minor, int Patch, string Prerelease) : IComparable<ReleaseVersion>
+/// <summary>优先比较三段版本号。同一正式版内只按 FML 的 +hotfix.N 标记比较修订号。</summary>
+public sealed record ReleaseVersion(int Major, int Minor, int Patch, string Prerelease, int Revision = 0) : IComparable<ReleaseVersion>
 {
     public bool IsPrerelease => Prerelease.Length > 0;
     public static bool TryParse(string text, out ReleaseVersion version)
     {
         version = new(0, 0, 0, "");
-        var match = Regex.Match(text, @"^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z.-]+)?$");
+        var match = Regex.Match(text, @"^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z.-]+))?\z");
         if (!match.Success || !int.TryParse(match.Groups[1].Value, out var major) || !int.TryParse(match.Groups[2].Value, out var minor) || !int.TryParse(match.Groups[3].Value, out var patch)) return false;
-        version = new(major, minor, patch, match.Groups[4].Value); return true;
+        int revision = 0;
+        var metadata = match.Groups[5].Value;
+        if (metadata.StartsWith("hotfix.", StringComparison.OrdinalIgnoreCase))
+        {
+            if (match.Groups[4].Success || !Regex.IsMatch(metadata, @"^hotfix\.[1-9][0-9]{0,4}\z") ||
+                !int.TryParse(metadata.AsSpan(7), out revision) || revision > 65534) return false;
+        }
+        version = new(major, minor, patch, match.Groups[4].Value, revision);
+        return true;
     }
     public int CompareTo(ReleaseVersion? other)
     {
@@ -97,7 +116,8 @@ public sealed record ReleaseVersion(int Major, int Minor, int Patch, string Prer
         var result = Major.CompareTo(other.Major); if (result != 0) return result;
         result = Minor.CompareTo(other.Minor); if (result != 0) return result;
         result = Patch.CompareTo(other.Patch); if (result != 0) return result;
-        if (!IsPrerelease || !other.IsPrerelease) return IsPrerelease == other.IsPrerelease ? 0 : IsPrerelease ? -1 : 1;
+        if (!IsPrerelease && !other.IsPrerelease) return Revision.CompareTo(other.Revision);
+        if (IsPrerelease != other.IsPrerelease) return IsPrerelease ? -1 : 1;
         var left = Prerelease.Split('.'); var right = other.Prerelease.Split('.');
         for (var i = 0; i < Math.Min(left.Length, right.Length); i++)
         {

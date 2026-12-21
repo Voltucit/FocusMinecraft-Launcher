@@ -39,7 +39,8 @@ public static class UpdateBootstrap
             var journal = UpdatePaths.ReadJournal(path);
             if (id == started && journal.Phase == "AwaitingStartup" && journal.Version == UpdateProduct.Version(typeof(App).Assembly))
             {
-                UpdateManifest.Verify(File.ReadAllBytes(Path.Combine(directory, "manifest.json")), File.ReadAllBytes(Path.Combine(directory, "manifest.sig")), UpdateProduct.PublicKey(typeof(App).Assembly));
+                var manifest = UpdateManifest.Verify(File.ReadAllBytes(Path.Combine(directory, "manifest.json")), File.ReadAllBytes(Path.Combine(directory, "manifest.sig")), UpdateProduct.PublicKey(typeof(App).Assembly));
+                if (manifest.Version != journal.Version) throw new InvalidDataException("启动版本与签名清单不匹配。");
                 StartupJob = id; continue;
             }
             if (id == recovered && journal.Phase == "RolledBack")
@@ -69,7 +70,7 @@ public static class UpdateBootstrap
             var journal = UpdatePaths.ReadJournal(Path.Combine(job, "job.json"));
             if (journal.Phase == "Completed")
             {
-                StartupNotice = "启动器已更新至 " + journal.Version;
+                StartupNotice = "启动器已更新至 " + UpdateProduct.DisplayVersion(journal.Version);
                 await Task.Delay(500, token);
                 CleanupCompleted(job, StartupJob); return;
             }

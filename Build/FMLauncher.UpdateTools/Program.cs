@@ -46,10 +46,14 @@ try
     if (args[0] == "pack")
     {
         var input = Path.GetFullPath(Required("--input")); var output = Path.GetFullPath(Required("--output")); var version = Required("--version");
-        if (!ReleaseVersion.TryParse(version, out _) || version.StartsWith('v')) throw new ArgumentException("版本号无效，不要带 v 前缀。");
+        if (!ReleaseVersion.TryParse(version, out var release) || version.StartsWith('v')) throw new ArgumentException("版本号无效，不要带 v 前缀。");
         using var key = ECDsa.Create(); key.ImportFromPem(PrivateKey()); if (key.KeySize != 256) throw new CryptographicException("发布密钥必须使用 ECDSA P-256。");
         if (output.Equals(input, StringComparison.OrdinalIgnoreCase) || output.StartsWith(input.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("更新包输出目录不能位于程序输入目录内。");
-        var manifest = new UpdateManifest { Version = version, PackageName = $"FMLauncher-{version}-{UpdateProduct.Runtime}.zip" };
+        var manifest = new UpdateManifest
+        {
+            Version = version, Revision = release.Revision,
+            PackageName = $"FMLauncher-{version.Replace('+', '-')}-{UpdateProduct.Runtime}.zip"
+        };
         foreach (var path in Directory.EnumerateFiles(input, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
         {
             var relative = Path.GetRelativePath(input, path).Replace('\\', '/');

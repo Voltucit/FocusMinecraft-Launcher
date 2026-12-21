@@ -49,10 +49,12 @@
         <AssemblyVersion>$(ReleaseNumber).0</AssemblyVersion>
 
         <!-- Windows 文件版本 -->
-        <FileVersion>$(ReleaseNumber).0</FileVersion>
+        <HotfixRevision Condition="'$(HotfixRevision)' == ''">0</HotfixRevision>
+        <FileVersion>$(ReleaseNumber).$(HotfixRevision)</FileVersion>
 
         <!-- Windows 产品版本 -->
         <InformationalVersion>$(Version)</InformationalVersion>
+        <InformationalVersion Condition="'$(HotfixRevision)' != '0'">$(Version)+hotfix.$(HotfixRevision)</InformationalVersion>
 
         <!-- 避免产品版本自动附带 Git 提交哈希 -->
         <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>

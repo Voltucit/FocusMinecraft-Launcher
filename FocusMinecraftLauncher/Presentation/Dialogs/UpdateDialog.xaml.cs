@@ -19,7 +19,7 @@ public partial class UpdateDialog : Window
         _updates = updates;
         DataContext = updates;
         Title = "发现新版本";
-        Headline.Text = "发现新版本 " + release.Version;
+        Headline.Text = "发现新版本 " + release.DisplayVersion;
         VersionLine.Text = "当前版本 " + updates.Version + "，可按需下载后重启安装。";
         NotesBlock.Text = string.IsNullOrWhiteSpace(release.Notes)
             ? (release.Manifest == null ? "此版本只能从发布页面手动下载。" : "此版本没有附带更新说明。")

@@ -1,11 +1,14 @@
 name: Release
 
-# 手动触发：从 CHANGELOG.md 读取说明，构建并签名更新附件后再公开 Release。
+# 常规版本手动发布。新建专用热修订标签时，同样先构建并签名，再公开 Release。
 on:
+  push:
+    tags:
+      - 'v*hotfix.*'
   workflow_dispatch:
     inputs:
       version:
-        description: 发布版本号，例如 1.2.0 或 1.2.0-beta.1（不要带 v 前缀）
+        description: 发布版本号，例如 2.1.7、2.1.7+hotfix.1 或 2.1.8-beta.1（不要带 v 前缀）
         required: true
         type: string
       prerelease:
@@ -24,6 +27,7 @@ concurrency:
 jobs:
   release:
     name: 发布
+    if: github.event_name == 'workflow_dispatch' || (github.event.created && contains(github.ref_name, '+hotfix.'))
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -39,25 +43,47 @@ jobs:
         shell: pwsh
         env:
           INPUT_VERSION: ${{ inputs.version }}
+          PRERELEASE: ${{ inputs.prerelease }}
         run: |
-          $version = $env:INPUT_VERSION.Trim()
-          if ($version.StartsWith('v') -or $version.StartsWith('V')) {
-            throw "版本号不要带 v 前缀：$version。请填写 $($version.Substring(1))。"
+          $isTag = $env:GITHUB_EVENT_NAME -eq 'push'
+          $releaseId = if ($isTag) { $env:GITHUB_REF_NAME.Substring(1) } else { $env:INPUT_VERSION.Trim() }
+          if ($releaseId -cnotmatch '^(?<base>[0-9]+\.[0-9]+\.[0-9]+)(?:-[0-9A-Za-z.-]+|\+hotfix\.(?<revision>[1-9][0-9]{0,4}))?\z') {
+            throw "请使用 1.2.3、1.2.3-beta.1 或 1.2.3+hotfix.1 这样的版本号。"
           }
-          if ($version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
-            throw "版本号格式不正确：$version。请使用 1.2.3 或 1.2.3-beta.1 这样的形式。"
+          $revision = [int]$Matches['revision']
+          $version = if ($revision -gt 0) { $Matches['base'] } else { $releaseId }
+          if (($isTag -and $revision -eq 0) -or $revision -gt 65534 -or ($revision -gt 0 -and $env:PRERELEASE -eq 'true')) {
+            throw "热修订只适用于正式版，修订号范围为 1 至 65534。"
           }
           "APP_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "RELEASE_TAG=v$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Write-Host "准备发布 $version（标签 v$version）。"
+          "REVISION=$revision" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "RELEASE_ID=$releaseId" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "RELEASE_TAG=v$releaseId" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "准备发布 v$releaseId。"
 
-      - name: 检查标签是否已被占用
+      - name: 核对发布标签和修订顺序
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $existing = git ls-remote --tags origin "refs/tags/$env:RELEASE_TAG"
+          $existing = git ls-remote --refs origin "refs/tags/$env:RELEASE_TAG"
           if ($LASTEXITCODE -ne 0) { throw "无法读取远端标签。" }
-          if ($existing) {
-            throw "标签 $env:RELEASE_TAG 已存在。请换一个版本号，或先删除旧标签和 Release。"
+          if ($env:GITHUB_EVENT_NAME -eq 'push') {
+            $head = git ls-remote --refs origin "refs/heads/v2.0"
+            if ($LASTEXITCODE -ne 0 -or ($head -split '\s+')[0] -ne $env:GITHUB_SHA -or ($existing -split '\s+')[0] -ne $env:GITHUB_SHA) {
+              throw "热修订标签必须指向 v2.0 分支的最新提交。"
+            }
+          } elseif ($existing) {
+            throw "标签 $env:RELEASE_TAG 已存在，请使用新版本或更高修订号。"
+          }
+
+          if ([int]$env:REVISION -gt 0) {
+            $latest = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" --jq '.tag_name'
+            $pattern = '^v' + [regex]::Escape($env:APP_VERSION) + '(?:\+hotfix\.([0-9]+))?$'
+            if ($LASTEXITCODE -ne 0 -or $latest -cnotmatch $pattern) {
+              throw "只能为当前最新正式版发布热修订。"
+            }
+            if ([int]$Matches[1] -ge [int]$env:REVISION) { throw "修订号必须高于 $latest。" }
           }
 
       - name: 从 CHANGELOG.md 读取更新内容
@@ -97,6 +123,10 @@ jobs:
             throw "CHANGELOG.md 中 $env:APP_VERSION 的小节是空的，请补充更新内容。"
           }
 
+          if ($env:APP_VERSION -eq '2.1.7' -and [int]$env:REVISION -gt 0) {
+            $body.Insert(0, '')
+            $body.Insert(0, '**已安装原版 2.1.7 的用户请手动更新一次。** 下载本页附件中的 FMLauncher 启动器 ZIP，完全退出启动器（包括系统托盘），解压到原目录并替换同名文件。保留原有的 FMLauncher 数据文件夹。安装本次修订后，启动器就能识别后续同版本的签名修订。')
+          }
           $notes = Join-Path $env:RUNNER_TEMP "release-notes.md"
           Set-Content -Path $notes -Value ($body -join "`n") -Encoding utf8
           "NOTES_FILE=$notes" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
@@ -108,7 +138,7 @@ jobs:
           FMLAUNCHER_UPDATE_PRIVATE_KEY: ${{ secrets.FMLAUNCHER_UPDATE_PRIVATE_KEY }}
           FMLAUNCHER_MICROSOFT_CLIENT_ID: ${{ secrets.FMLAUNCHER_MICROSOFT_CLIENT_ID }}
         run: |
-          & .\Build\Publish-Launcher.ps1 -Version $env:APP_VERSION
+          & .\Build\Publish-Launcher.ps1 -Version $env:APP_VERSION -Revision ([int]$env:REVISION)
 
       - name: 上传附件并公开 GitHub Release
         shell: pwsh
@@ -117,21 +147,28 @@ jobs:
           PRERELEASE: ${{ inputs.prerelease }}
         run: |
           $flags = @(
-            "--title", "v$env:APP_VERSION",
+            "--title", $env:RELEASE_TAG,
             "--notes-file", $env:NOTES_FILE,
             "--target", $env:GITHUB_SHA,
             "--draft"
           )
           if ($env:PRERELEASE -eq "true") { $flags += "--prerelease" }
 
-          $output = Join-Path $env:GITHUB_WORKSPACE "artifacts/release/$env:APP_VERSION"
+          if ($env:GITHUB_EVENT_NAME -eq 'push') { $flags += "--verify-tag" }
+
+          $output = Join-Path $env:GITHUB_WORKSPACE "artifacts/release/$env:RELEASE_ID"
+          $packageVersion = $env:RELEASE_ID.Replace('+', '-')
           $assets = @(
-            (Join-Path $output "FMLauncher-${env:APP_VERSION}-win-x64.zip"),
+            (Join-Path $output "FMLauncher-${packageVersion}-win-x64.zip"),
             (Join-Path $output "FMLauncher-win-x64.update.json"),
             (Join-Path $output "FMLauncher-win-x64.update.json.sig")
           )
           foreach ($asset in $assets) { if (-not (Test-Path -LiteralPath $asset)) { throw "发布附件缺失：$asset" } }
 
+          $manifest = Get-Content -LiteralPath $assets[1] -Raw -Encoding utf8 | ConvertFrom-Json
+          if ($manifest.version -cne $env:RELEASE_ID -or $manifest.revision -ne [int]$env:REVISION -or $manifest.packageName -cne [IO.Path]::GetFileName($assets[0])) {
+            throw "清单与发布版本、修订号或附件名称不一致。"
+          }
           gh release create $env:RELEASE_TAG @assets @flags
           if ($LASTEXITCODE -ne 0) { throw "创建 Release 失败，退出码 $LASTEXITCODE。" }
 

@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.IO;
 using System.Windows;
 using System.Windows.Input;
+using FMLauncher.UpdateShared;
 using FocusMinecraftLauncher.Common;
 using FocusMinecraftLauncher.Infrastructure.Configuration;
 using FocusMinecraftLauncher.Infrastructure.Runtime;
@@ -23,7 +24,7 @@ public sealed class LauncherUpdateViewModel : ObservableObject, IDisposable
     private string _job = "", _status = "尚未检查更新", _error = "", _transfer = "";
     private bool _working, _downloading, _applying, _ready;
     private double _percent;
-    public string Version => _service.CurrentVersion;
+    public string Version => UpdateProduct.DisplayVersion(_service.CurrentVersion);
     public string Status => _status;
     public string Error => _error;
     public string Transfer => _transfer;
@@ -107,7 +108,7 @@ public sealed class LauncherUpdateViewModel : ObservableObject, IDisposable
                 try
                 {
                     _release = await Task.Run(() => _service.RestorePreparedAsync(id, _lifetime.Token), _lifetime.Token);
-                    if (_release != null) { _job = id; _ready = true; _status = "更新已下载，重启后安装 " + _release.Version; return; }
+                    if (_release != null) { _job = id; _ready = true; _status = "更新已下载，重启后安装 " + _release.DisplayVersion; return; }
                     SavePrepared("");
                 }
                 catch (Exception error) when (error is not OperationCanceledException) { SavePrepared(""); _session?.Log("恢复更新缓存：" + error.Message); }
@@ -132,8 +133,8 @@ public sealed class LauncherUpdateViewModel : ObservableObject, IDisposable
                 if (_release?.Manifest?.PackageSha256 != release.Manifest?.PackageSha256 || _release?.Version != release.Version)
                 { _ready = false; _job = ""; SavePrepared(""); }
                 _release = release;
-                _status = _ready ? "更新已下载，重启后安装 " + release.Version : release.Manifest == null
-                    ? "发现新版本 " + release.Version + "，可从发布页面下载" : "发现新版本 " + release.Version;
+                _status = _ready ? "更新已下载，重启后安装 " + release.DisplayVersion : release.Manifest == null
+                    ? "发现新版本 " + release.DisplayVersion + "，可从发布页面下载" : "发现新版本 " + release.DisplayVersion;
             }
             _configuration.ChangeLauncher(root => LauncherConfiguration.Object(root, "updates")["lastCheckUtc"] = DateTimeOffset.UtcNow.ToString("O"));
         }
@@ -170,7 +171,7 @@ public sealed class LauncherUpdateViewModel : ObservableObject, IDisposable
             }), _operation!.Token);
             _ready = true; SavePrepared(_job);
             if (!await _configuration.FlushAsync()) throw new IOException("更新已下载，但无法保存更新状态，请检查配置目录权限。");
-            _status = "更新已下载，重启后安装 " + _release!.Version;
+            _status = "更新已下载，重启后安装 " + _release!.DisplayVersion;
             _session.NotifyTask("启动器更新已下载，可在“更多”中重启安装。", false);
         }
         catch (OperationCanceledException) { _status = "更新下载已取消或超时"; }

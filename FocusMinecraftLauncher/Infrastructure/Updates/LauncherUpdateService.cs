@@ -10,7 +10,10 @@ using FMLauncher.UpdateShared;
 
 namespace FocusMinecraftLauncher.Infrastructure.Updates;
 
-public sealed record UpdateRelease(string Version, string Notes, Uri Page, UpdateManifest? Manifest, byte[]? ManifestBytes, byte[]? Signature, Uri? Package);
+public sealed record UpdateRelease(string Version, string Notes, Uri Page, UpdateManifest? Manifest, byte[]? ManifestBytes, byte[]? Signature, Uri? Package)
+{
+    public string DisplayVersion => UpdateProduct.DisplayVersion(Version);
+}
 public sealed record UpdateTransfer(long Bytes, long Total, double BytesPerSecond, bool Accelerated);
 
 /// <summary>仅接受正式发布的更新。公益节点只转发公开附件，安装仍依赖内置公钥验证。</summary>
@@ -128,8 +131,10 @@ public sealed partial class LauncherUpdateService : IDisposable
         {
             var data = await BytesAsync(new Uri(ReleasePage.AbsoluteUri + ".atom"), 2 * 1024 * 1024, timeout.Token).ConfigureAwait(false);
             XNamespace atom = "http://www.w3.org/2005/Atom";
+            var address = Uri.UnescapeDataString(page.AbsoluteUri);
             var entry = XDocument.Parse(Encoding.UTF8.GetString(data)).Root?.Elements(atom + "entry")
-                .FirstOrDefault(item => item.Elements(atom + "link").Any(link => (string?)link.Attribute("href") == page.AbsoluteUri));
+                .FirstOrDefault(item => item.Elements(atom + "link").Any(link =>
+                    Uri.UnescapeDataString((string?)link.Attribute("href") ?? "") == address));
             var notes = entry?.Element(atom + "content")?.Value ?? "";
             notes = Regex.Replace(notes, @"</(?:p|div|h[1-6]|ul|ol)>|<br\s*/?>", "\n\n", RegexOptions.IgnoreCase);
             notes = Regex.Replace(notes, @"<li\b[^>]*>", "\n- ", RegexOptions.IgnoreCase);
@@ -191,6 +196,11 @@ public sealed partial class LauncherUpdateService : IDisposable
         }
         finally { if (File.Exists(partial)) File.Delete(partial); }
     }
+    private bool IsApplicable(UpdateManifest manifest, UpdateJournal journal) =>
+        manifest.Version == journal.Version &&
+        ReleaseVersion.TryParse(manifest.Version, out var next) && !next.IsPrerelease &&
+        ReleaseVersion.TryParse(CurrentVersion, out var current) && next.CompareTo(current) > 0;
+
     public async Task<UpdateRelease?> RestorePreparedAsync(string id, CancellationToken token)
     {
         var job = UpdatePaths.Job(_root, id);
@@ -199,7 +209,7 @@ public sealed partial class LauncherUpdateService : IDisposable
         var bytes = await File.ReadAllBytesAsync(Path.Combine(job, "manifest.json"), token);
         var signature = await File.ReadAllBytesAsync(Path.Combine(job, "manifest.sig"), token);
         var manifest = UpdateManifest.Verify(bytes, signature, _key);
-        if (!ReleaseVersion.TryParse(manifest.Version, out var next) || !ReleaseVersion.TryParse(CurrentVersion, out var current) || next.CompareTo(current) <= 0) return null;
+        if (!IsApplicable(manifest, journal)) return null;
         await UpdateManifest.VerifyFileAsync(Path.Combine(job, "package.zip"), manifest.PackageSize, manifest.PackageSha256, token);
         return new(manifest.Version, "", ReleasePage, manifest, bytes, signature, null);
     }
@@ -207,7 +217,8 @@ public sealed partial class LauncherUpdateService : IDisposable
     {
         var job = UpdatePaths.Job(_root, id); var path = Path.Combine(job, "job.json"); var journal = UpdatePaths.ReadJournal(path);
         if (journal.Phase != "Prepared") throw new InvalidOperationException("更新包尚未准备完成。");
-        await Task.Run(() => UpdatePackage.PrepareAsync(_root, id, _key, token), token);
+        var manifest = await Task.Run(() => UpdatePackage.PrepareAsync(_root, id, _key, token), token);
+        if (!IsApplicable(manifest, journal)) throw new InvalidDataException("此更新包与当前版本或更新记录不匹配，请重新检查更新。");
         using var current = Process.GetCurrentProcess();
         journal.ParentPid = current.Id; journal.ParentStartedUtcTicks = current.StartTime.ToUniversalTime().Ticks;
         journal.ParentExecutable = Environment.ProcessPath ?? throw new IOException("无法确定当前程序位置。");
