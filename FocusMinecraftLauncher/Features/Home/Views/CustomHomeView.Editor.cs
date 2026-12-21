@@ -14,9 +14,11 @@ public partial class CustomHomeView
     private int _childIndex;
     private readonly DispatcherTimer _previewTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
     private bool _syncFields;
-    private readonly HashSet<string> _expanded = ["常规", "内容"];
+    private const string CommonSettings = "常用设置", AdvancedSettings = "高级设置";
+    private readonly HashSet<string> _expanded = [CommonSettings];
     private readonly HashSet<string> _invalid = [];
-    private readonly List<(TileField Field, FrameworkElement Row)> _rows = [];
+    private readonly List<(TileField Field, DockPanel Row, string Section)> _rows = [];
+    private StackPanel? _childOptions;
     private readonly List<(string Group, Expander Panel)> _sections = [];
     private int _formVersion;
 
@@ -37,12 +39,18 @@ public partial class CustomHomeView
 
     private void EditDraft(HomeTile tile)
     {
+        if (_draft == null || _draft.Id != tile.Id || _draft.Kind != tile.Kind)
+        {
+            _expanded.Clear();
+            _expanded.Add(CommonSettings);
+        }
         _draft = tile;
         EditorTitle.Text = (_parentDraft != null ? "容器 / " : _editingFrame == null ? "添加" : "编辑") + tile.Title;
         Paste.IsEnabled = _copiedStyle != null;
         _formVersion++;
         _rows.Clear();
         _sections.Clear();
+        _childOptions = null;
         Search.Clear();
         FormScroll.ScrollToTop();
         RebuildForm();
@@ -112,9 +120,10 @@ public partial class CustomHomeView
         _syncFields = true;
         try
         {
-            foreach (var (field,row) in _rows)
+            foreach (var (field,row,_) in _rows)
             {
-                if (row is not DockPanel dock || dock.Children[^1] is not Border { Child: { } editor }) continue;
+                if (row.Children.Count == 0) continue;
+                var editor = row.Children[^1];
                 if (field.Key is "x" or "y" or "w" or "h" && editor is TextBox { IsKeyboardFocusWithin: false } box
                     && !_invalid.Contains(field.Key) && box.Text != FieldValue(_draft,field))
                     box.Text = FieldValue(_draft,field);
@@ -156,6 +165,7 @@ public partial class CustomHomeView
         _editingFrame = null;
         _rows.Clear();
         _sections.Clear();
+        _childOptions = null;
         _invalid.Clear();
         Form.Children.Clear();
         Editor.Visibility = Visibility.Collapsed;
@@ -207,7 +217,18 @@ public partial class CustomHomeView
 
     private bool Valid()
     {
-        if (_invalid.Count > 0) { FormError.Text = "请检查格式、数值范围和内容长度"; return false; }
+        if (_invalid.Count > 0)
+        {
+            // 即使用户收起了高级设置或搜索了别的属性，也能找到阻止应用的字段。
+            var (field,row,section) = _rows.First(r => _invalid.Contains(r.Field.Key));
+            _expanded.Add(section);
+            if (section != CommonSettings) _expanded.Add(AdvancedSettings);
+            Search.Clear();
+            FilterFields();
+            FormError.Text = $"请检查“{field.Label}”的格式和取值范围";
+            Dispatcher.InvokeAsync(() => row.BringIntoView(), DispatcherPriority.Loaded);
+            return false;
+        }
         return _draft != null;
     }
 
@@ -330,20 +351,32 @@ public partial class CustomHomeView
     {
         if (_draft is not { } t) return;
         string query = Search.Text.Trim();
-        foreach (var (f,row) in _rows)
+        bool searching = query.Length > 0;
+        var matches = new HashSet<string>();
+        if (_childOptions != null)
         {
-            bool visible = (f.When?.Invoke(t) ?? true) &&
-                (f.Group+f.Label+f.Key).Contains(query,StringComparison.OrdinalIgnoreCase);
-            row.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-            if (!(f.When?.Invoke(t) ?? true)) _invalid.Remove(f.Key);
+            bool show = !searching || (t.Kind == HomeTileKind.Container ? "子组件" : "替换组件").Contains(query);
+            _childOptions.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            if (show) matches.Add(CommonSettings);
         }
+        foreach (var (f,row,section) in _rows)
+        {
+            bool applies = f.When?.Invoke(t) ?? true;
+            bool visible = applies && (!searching || section.Contains(query) || f.Group.Contains(query)
+                || f.Label.Contains(query,StringComparison.OrdinalIgnoreCase) || f.Key.Contains(query,StringComparison.OrdinalIgnoreCase)
+                || (section != CommonSettings && query is "高级" or AdvancedSettings));
+            row.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            if (visible) matches.Add(section);
+            if (!applies) _invalid.Remove(f.Key);
+        }
+        if (matches.Any(name => name != CommonSettings)) matches.Add(AdvancedSettings);
         foreach (var (name,section) in _sections)
         {
-            bool any = _rows.Any(r => r.Field.Group == name && r.Row.Visibility == Visibility.Visible) ||
-                (name == "内容" && t.Kind is HomeTileKind.Container or HomeTileKind.Unknown && query.Length == 0);
+            bool any = matches.Contains(name);
             section.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
-            section.IsExpanded = query.Length > 0 || _expanded.Contains(name);
+            section.IsExpanded = searching ? any : _expanded.Contains(name);
         }
+        NoMatchingFields.Visibility = searching && matches.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void RebuildForm()
@@ -354,52 +387,81 @@ public partial class CustomHomeView
         FormError.Text = "";
         _rows.Clear();
         _sections.Clear();
+        _childOptions = null;
         Form.Children.Clear();
-        var fields = TileRegistry.Fields(tile,_parentDraft != null).DistinctBy(f => f.Key).ToList();
-        // 日常编辑优先展示组件本身的内容和常规选项，外观、交互及高级参数按需展开。
-        foreach (var name in TileRegistry.Groups.OrderBy(name => name == "内容" ? 0 : 1))
+
+        var fields = TileRegistry.Fields(tile,_parentDraft != null).DistinctBy(f => f.Key).ToDictionary(f => f.Key);
+        var common = AddSection(Form, CommonSettings);
+        if (tile.Kind is HomeTileKind.Container or HomeTileKind.Unknown)
         {
-            var body = new StackPanel { Margin = new Thickness(2,4,2,14) };
-            var group = new Expander { Header = name, Content = body, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                IsExpanded = _expanded.Contains(name), Margin = new Thickness(0,0,0,4) };
-            group.Expanded += (s,e) => { if (e.OriginalSource == group && Search.Text.Length == 0) _expanded.Add(name); };
-            group.Collapsed += (s,e) => { if (e.OriginalSource == group && Search.Text.Length == 0) _expanded.Remove(name); };
-            _sections.Add((name,group));
-            Form.Children.Add(group);
-            if (name == "内容" && tile.Kind is HomeTileKind.Container or HomeTileKind.Unknown) ChildrenEditor(body,tile);
-            foreach (var f in fields.Where(f => f.Group == name).OrderBy(f => f.Key is "gameId" or "value" or "chart" or "metric" ? 0 : 1))
-            {
-                var row = new DockPanel { Margin = new Thickness(0,3,0,3) };
-                var reset = IconTool("M3,3 V8 H8 M3,8 A7,7 0 1 1 3,14","恢复" + f.Label,() =>
-                {
-                    var defaults = TileRegistry.Get(tile.Kind);
-                    SetField(f,f.Key switch { "w" => Format(defaults.Width*tile.GridScale), "h" => Format(defaults.Height*tile.GridScale), _ => f.Default });
-                    RebuildForm();
-                });
-                DockPanel.SetDock(reset,Dock.Right);
-                row.Children.Add(reset);
-                var label = new TextBlock { Text = f.Label, Width = 102, TextWrapping = TextWrapping.Wrap,
-                    VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0,4,6,4) };
-                if (f.Label.Length > 10 || f.Kind is FieldKind.List or FieldKind.Gradient or FieldKind.Images or FieldKind.Multiline
-                    or FieldKind.Color or FieldKind.File or FieldKind.Folder or FieldKind.Zone or FieldKind.Font or FieldKind.Gpu
-                    or FieldKind.Instance or FieldKind.Adapter)
-                { DockPanel.SetDock(label,Dock.Top); label.Width = double.NaN; }
-                row.Children.Add(label);
-                // 折叠、搜索未命中和条件未满足的字段不创建选择器或枚举设备。
-                var slot = new Border();
-                slot.IsVisibleChanged += (_,args) =>
-                {
-                    if (args.NewValue is not true || slot.Child != null || _draft == null) return;
-                    var input = MakeInput(f,FieldValue(_draft,f));
-                    System.Windows.Automation.AutomationProperties.SetName(input,f.Label);
-                    slot.Child = input;
-                };
-                row.Children.Add(slot);
-                body.Children.Add(row);
-                _rows.Add((f,row));
-            }
+            _childOptions = new StackPanel();
+            ChildrenEditor(_childOptions,tile);
+            common.Children.Add(_childOptions);
+        }
+
+        // 每个字段只生成一个编辑器，搜索、收起分组都保留输入状态。
+        foreach (var key in TileRegistry.CommonKeys(tile.Kind))
+            if (fields.Remove(key, out var field)) AddField(common, CommonSettings, field);
+
+        var advanced = AddSection(Form, AdvancedSettings);
+        foreach (var group in fields.Values.GroupBy(TileRegistry.AdvancedGroup)
+                     .OrderBy(g => g.Key == "内容细节" ? 0 : g.Key == "显示条件" ? 2 : 1))
+        {
+            var body = AddSection(advanced,group.Key);
+            foreach (var field in group) AddField(body,group.Key,field);
         }
         FilterFields();
+    }
+
+    private StackPanel AddSection(StackPanel parent, string name)
+    {
+        var body = new StackPanel { Margin = new Thickness(2,4,2,10) };
+        var group = new Expander
+        {
+            Header = name, Content = body, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            IsExpanded = _expanded.Contains(name), Margin = new Thickness(0,0,0,4)
+        };
+        System.Windows.Automation.AutomationProperties.SetName(group,name);
+        // 搜索只临时展开命中的分组。嵌套 Expander 的事件会向上冒泡。
+        group.Expanded += (_,e) => { if (e.OriginalSource == group && string.IsNullOrWhiteSpace(Search.Text)) _expanded.Add(name); };
+        group.Collapsed += (_,e) => { if (e.OriginalSource == group && string.IsNullOrWhiteSpace(Search.Text)) _expanded.Remove(name); };
+        _sections.Add((name,group));
+        parent.Children.Add(group);
+        return body;
+    }
+
+    private void AddField(StackPanel body, string section, TileField field)
+    {
+        var row = new DockPanel { Margin = new Thickness(0,3,0,3), Visibility = Visibility.Collapsed };
+        row.IsVisibleChanged += (_,args) =>
+        {
+            if (args.NewValue is true && row.Children.Count == 0 && _draft is { } tile)
+                PopulateRow(row,field,tile);
+        };
+        body.Children.Add(row);
+        _rows.Add((field,row,section));
+    }
+
+    private void PopulateRow(DockPanel row, TileField f, HomeTile tile)
+    {
+        var reset = IconTool("M3,3 V8 H8 M3,8 A7,7 0 1 1 3,14","恢复" + f.Label,() =>
+        {
+            var defaults = TileRegistry.Get(tile.Kind);
+            SetField(f,f.Key switch { "w" => Format(defaults.Width*tile.GridScale), "h" => Format(defaults.Height*tile.GridScale), _ => f.Default });
+            RebuildForm();
+        });
+        DockPanel.SetDock(reset,Dock.Right);
+        row.Children.Add(reset);
+        var label = new TextBlock { Text = f.Label, Width = 102, TextWrapping = TextWrapping.Wrap,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0,4,6,4) };
+        if (f.Label.Length > 10 || f.Kind is FieldKind.List or FieldKind.Gradient or FieldKind.Images or FieldKind.Multiline
+            or FieldKind.Color or FieldKind.File or FieldKind.Folder or FieldKind.Zone or FieldKind.Font or FieldKind.Gpu
+            or FieldKind.Instance or FieldKind.Adapter)
+        { DockPanel.SetDock(label,Dock.Top); label.Width = double.NaN; }
+        row.Children.Add(label);
+        var input = MakeInput(f,FieldValue(tile,f));
+        System.Windows.Automation.AutomationProperties.SetName(input,f.Label);
+        row.Children.Add(input);
     }
 
     private FluentButton Tool(string caption,string hint,Action run)

@@ -249,7 +249,8 @@
                         <DockPanel>
                             <StackPanel DockPanel.Dock="Top">
                                 <TextBlock x:Name="EditorTitle" Style="{StaticResource SectionTitle}" TextTrimming="CharacterEllipsis"/>
-                                <TextBox x:Name="Search" Margin="0,10,0,6" TextChanged="SearchFields" AutomationProperties.Name="搜索属性" ToolTip="搜索属性"/>
+                                <fluent:TextBox x:Name="Search" Margin="0,10,0,6" TextChanged="SearchFields"
+                                                Tag="搜索常用和高级设置" ClearButtonEnabled="True" AutomationProperties.Name="搜索常用和高级设置"/>
                             </StackPanel>
                             <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
                                 <TextBlock x:Name="FormError" Style="{StaticResource ErrorMessage}" MaxHeight="48" TextWrapping="Wrap"/>
@@ -261,6 +262,8 @@
                             <ScrollViewer x:Name="FormScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                                 <StackPanel Margin="0,0,6,0">
                                     <StackPanel x:Name="Form"/>
+                                    <TextBlock x:Name="NoMatchingFields" Text="没有匹配的设置" Style="{StaticResource Muted}"
+                                               Margin="2,10" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
                                     <WrapPanel Margin="0,8,0,0">
                                         <fluent:Button Content="外观预设" Click="ChooseLook" Style="{StaticResource QuietButton}"/>
                                         <fluent:Button Content="复制组件" Click="DuplicateTile" Style="{StaticResource QuietButton}"/>

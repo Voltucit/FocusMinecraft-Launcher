@@ -38,7 +38,56 @@ internal static partial class TileRegistry
         _ => 0
     };
 
-    internal static readonly string[] Groups = ["常规", "布局", "内容", "外观", "动画", "交互", "高级"];
+    // 只决定编辑器中的顺序和层级，不改变字段原分组、存储键或外观复制范围。
+    internal static string[] CommonKeys(HomeTileKind kind)
+    {
+        string[] keys = kind switch
+        {
+            HomeTileKind.Launch => ["gameId", "launchLabel", "showGameName", "gameIcons"],
+            HomeTileKind.Account => ["avatar", "playerName", "accountKind", "accountSwitch"],
+            HomeTileKind.Versions => ["gameView", "gameSort", "gameFilter", "favorites"],
+            HomeTileKind.PlayerModel => ["skinMode", "skin", "model", "cape", "pose", "modelZoom"],
+            HomeTileKind.Recent => ["recentCount", "gameSort", "showLastStart", "showPlayTime"],
+            HomeTileKind.Instance => ["gameId", "gameName", "gameCover", "showVersion"],
+            HomeTileKind.Server => ["server", "port", "online", "ping"],
+            HomeTileKind.Multiplayer => ["roomCount", "showButtons"],
+            HomeTileKind.Cpu or HomeTileKind.Gpu or HomeTileKind.Memory or HomeTileKind.Disk or HomeTileKind.Network =>
+                ["gpu", "adapter", "drive", "metric", "chart", "chartColor", "monitorDetails"],
+            HomeTileKind.Clock => ["clockFace", "clockCycle", "seconds", "valueSize"],
+            HomeTileKind.Calendar => ["calendarMode", "weekStart", "weekday", "todayHighlight"],
+            HomeTileKind.Weather => ["city", "temperatureUnit", "forecast", "weatherIcon"],
+            HomeTileKind.Countdown => ["eventName", "target", "timeUnit", "repeat"],
+            HomeTileKind.Uptime => ["uptimeFormat", "timeUnit", "accuracy"],
+            HomeTileKind.Text => ["value", "bodyFont", "bodySize", "bodyColor", "alignX"],
+            HomeTileKind.Picture => ["value", "mediaFill", "mediaZoom"],
+            HomeTileKind.Gif => ["value", "mediaFill", "gifSpeed", "gifLoop"],
+            HomeTileKind.Video => ["videoPath", "mediaFill", "mediaAuto", "mediaMute", "mediaVolume"],
+            HomeTileKind.Carousel => ["slides", "slideMode", "slideSeconds", "mediaFill"],
+            HomeTileKind.Quote => ["quotes", "quoteAuthor", "quoteMinutes"],
+            HomeTileKind.Wallpaper => ["wallUrl", "wallCycle", "mediaFill"],
+            HomeTileKind.Music => ["musicFiles", "mediaLoop", "mediaAuto", "mediaMute", "mediaVolume"],
+            HomeTileKind.Spectrum => ["waveType", "waveColor", "waveGain"],
+            HomeTileKind.Pet => ["value", "petAction", "petScale", "petRange", "petInteraction"],
+            HomeTileKind.Divider => ["lineOrientation", "lineColor", "lineSize", "lineLength", "dashed"],
+            HomeTileKind.Spacer => ["w", "h", "collision", "opacity"],
+            HomeTileKind.Container => ["flow", "columns", "gap"],
+            HomeTileKind.Unknown => [],
+            _ => ["visible", "density", "showTitle", "title"]
+        };
+
+        // 选了图片、纯色或渐变后，紧跟背景类型显示对应的必填项。
+        return kind is HomeTileKind.Spacer or HomeTileKind.Divider or HomeTileKind.Unknown
+            ? keys : [..keys, "bg", "bgColor", "bgPath", "stops"];
+    }
+
+    internal static string AdvancedGroup(TileField field) => field.Group switch
+    {
+        "常规" => "显示选项",
+        "高级" => field.Key is "minW" or "minH" or "maxW" or "maxH" ? "布局" : "显示条件",
+        "内容" => "内容细节",
+        _ => field.Group
+    };
+
     internal static bool HasButtons(HomeTileKind kind) => kind is HomeTileKind.Launch or HomeTileKind.Account or HomeTileKind.Instance or HomeTileKind.Recent
         or HomeTileKind.Multiplayer or HomeTileKind.Versions or HomeTileKind.Music or HomeTileKind.Video or HomeTileKind.Server;
     internal static bool HasValue(HomeTileKind kind) => kind is HomeTileKind.Cpu or HomeTileKind.Gpu or HomeTileKind.Memory or HomeTileKind.Network

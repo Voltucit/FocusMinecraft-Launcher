@@ -164,7 +164,9 @@ public sealed class LauncherUpdateViewModel : ObservableObject, IDisposable
                 _percent = p.Total > 0 ? Math.Clamp(100d * p.Bytes / p.Total, 0, 100) : 0;
                 _transfer = $"{RuntimeSupport.FormatSize(p.Bytes)} / {RuntimeSupport.FormatSize(p.Total)}";
                 if (p.BytesPerSecond > 0) _transfer += $"，{RuntimeSupport.FormatSize(p.BytesPerSecond)}/s";
-                if (p.Bytes == p.Total) _status = "正在校验更新文件"; Publish();
+                _status = p.Bytes == p.Total ? "正在校验更新文件" :
+                    p.Accelerated ? "正在通过 GH-Proxy 下载更新" : "正在从 GitHub 下载更新";
+                Publish();
             }), _operation!.Token);
             _ready = true; SavePrepared(_job);
             if (!await _configuration.FlushAsync()) throw new IOException("更新已下载，但无法保存更新状态，请检查配置目录权限。");

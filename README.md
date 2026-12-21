@@ -33,6 +33,8 @@ FMLauncher 是一款面向 Windows 的 Minecraft Java 版启动器。你可以�
 
 ## 个性化与快捷启动
 
+- 在「设置 → 主题 → 主页布局」选择「自定义布局」，点击「编辑布局」即可在主页拖动和缩放组件。编辑组件时先显示常用设置，搜索框也能找到高级设置。
+- 在「设置 → 启动器皮肤」管理主页方案。把 `.fmlskin` 文件拖入主窗口即可预览，点击「完成」后应用。
 - 在「账号」页拖动 3D 玩家模型，从不同角度预览皮肤、披风和行走动作。
 - 在「设置 → 主题」选择背景，也可以使用 Wallpaper Engine 壁纸，开启静态模式后只显示预览画面。
 - 在「设置 → 其他 → 启动器」开启「最小化到系统托盘」。最小化后，单击托盘图标即可切换版本、查看下载进度或启动游戏，双击可还原完整窗口。
@@ -46,10 +48,18 @@ FMLauncher 是一款面向 Windows 的 Minecraft Java 版启动器。你可以�
 | 清理缓存 | 在「设置 → 其他 → 资源缓存」查看磁盘占用，预览并选择要清理的内容。 |
 | 更新启动器 | 在「更多」中点击「检查更新」，下载完成后选择「重启并更新」。 |
 
+检查和下载启动器更新时优先直连 GitHub。直连缓慢或失败时，启动器可通过 [GH-Proxy](https://gh-proxy.com/docs/github-accelerator) 获取公开的更新附件。节点会收到你的 IP 地址和请求路径。启动器会验证更新清单的签名、更新包和解压后的文件。
+
 ## 反馈问题
 
 安装或启动失败时，点「查看错误详情」查看出错阶段、原因和处理建议。提交 [Issue](https://github.com/Voltucit/FocusMinecraft-Launcher/issues/new) 时，请附上启动器版本、游戏版本、复现步骤和错误编号。需要提供日志时，可以先预览诊断包，确认内容后再导出 ZIP。
 
-## 许可协议
+## 源码与许可
 
-[MIT License](LICENSE)
+Copyright (c) 2026 Voltucit
+
+FMLauncher 及其更新器采用 [GNU 通用公共许可证第 3 版](LICENSE)，仅适用第 3 版（`GPL-3.0-only`）。你可以使用、修改、销售和分发启动器。分发改版时，请保留版权和许可声明，注明修改及日期，并按同一协议向接收者提供完整的对应源码，包括必要的构建脚本。此前已按 MIT 许可发布的副本仍适用原许可。
+
+在 [发布页](https://github.com/Voltucit/FocusMinecraft-Launcher/releases) 找到对应版本，选择 **Source code (zip)** 下载源码。自行构建时使用 Windows、.NET 10 SDK 和自己的 Microsoft 应用客户端 ID，通过环境变量 `FMLAUNCHER_MICROSOFT_CLIENT_ID` 提供该 ID。
+
+[FMCore](https://github.com/Voltucit/FocusMinecraftCore) 继续采用 MIT 许可证。第三方依赖的许可和署名见 [许可声明](FMLauncher.NOTICES.txt)。启动器图标由長瀬有花贡献。分享皮肤包时请遵循作者及所含素材的许可，发布改版时请清楚标明发布者，避免与官方版本混淆。

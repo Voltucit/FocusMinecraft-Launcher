@@ -38,7 +38,6 @@ internal sealed class GameListTile : GameWidget
         button.SetBinding(IsEnabledProperty, new Binding(nameof(Home.CanChangeIdentity)) { Source = Home });
         Children.Add(button);
         _popup.SetResourceReference(StyleProperty, "AccountMenu");
-        _popup.SetResourceReference(ItemsControl.ItemContainerStyleProperty, "AccountMenuItem");
         _popup.PlacementTarget = button;
         _popup.Placement = PlacementMode.Bottom;
         _popup.MaxHeight = 340;
@@ -59,6 +58,7 @@ internal sealed class GameListTile : GameWidget
         {
             var game = row.Instance;
             var item = new MenuItem { Header = game.Name, IsChecked = game == Home.Session.CurrentInstance };
+            item.SetResourceReference(StyleProperty, "AccountMenuItem");
             if (Tile.Flag("gameIcons", true))
                 item.Header = new DockPanel
                 {
@@ -71,8 +71,14 @@ internal sealed class GameListTile : GameWidget
             item.Click += (_, _) => Choose(game);
             _popup.Items.Add(item);
         }
-        if (_options.Length > 0) _popup.Items.Add(new Separator());
+        if (_options.Length > 0)
+        {
+            var separator = new Separator();
+            separator.SetResourceReference(StyleProperty, "MenuSeparator");
+            _popup.Items.Add(separator);
+        }
         var manage = new MenuItem { Header = "全部版本", Command = Home.OpenInstances };
+        manage.SetResourceReference(StyleProperty, "AccountMenuItem");
         _popup.Items.Add(manage);
         _popup.IsOpen = true;
     }

@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Http;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -12,12 +11,16 @@ using FMLauncher.UpdateShared;
 namespace FocusMinecraftLauncher.Infrastructure.Updates;
 
 public sealed record UpdateRelease(string Version, string Notes, Uri Page, UpdateManifest? Manifest, byte[]? ManifestBytes, byte[]? Signature, Uri? Package);
-public sealed record UpdateTransfer(long Bytes, long Total, double BytesPerSecond);
+public sealed record UpdateTransfer(long Bytes, long Total, double BytesPerSecond, bool Accelerated);
 
-/// <summary>只从正式发布附件读取更新，签名和受管文件验证与临时更新器共用协议。</summary>
-public sealed class LauncherUpdateService : IDisposable
+/// <summary>仅接受正式发布的更新。公益节点只转发公开附件，安装仍依赖内置公钥验证。</summary>
+public sealed partial class LauncherUpdateService : IDisposable
 {
-    private readonly HttpClient _client = new() { Timeout = TimeSpan.FromMinutes(30) };
+    private enum Route { Direct, Proxy, RetryDirect }
+    private static readonly Route[] Routes = [Route.Direct, Route.Proxy, Route.RetryDirect];
+    private readonly HttpClient _client = new(new HttpClientHandler { UseCookies = false });
+    // GH-Proxy 直接返回附件流。禁止节点把请求重定向至其他站点。
+    private readonly HttpClient _proxy = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
     private readonly string _root;
     private readonly string _key = UpdateProduct.PublicKey(typeof(App).Assembly);
     public string CurrentVersion => UpdateProduct.Version(typeof(App).Assembly);
@@ -26,52 +29,101 @@ public sealed class LauncherUpdateService : IDisposable
     public LauncherUpdateService(string root)
     {
         _root = Path.GetFullPath(root);
-        _client.DefaultRequestHeaders.UserAgent.ParseAdd(FocusMinecraftLauncher.Infrastructure.Runtime.CommunitySource.UserAgent);
+        _client.DefaultRequestHeaders.UserAgent.ParseAdd(Runtime.CommunitySource.UserAgent);
+        _proxy.DefaultRequestHeaders.UserAgent.ParseAdd(Runtime.CommunitySource.UserAgent);
     }
-    /// <summary>通过官方最新发布跳转和固定附件名检查更新，不依赖匿名 REST API 配额。</summary>
+    private static Uri Asset(string? tag, string name) => GitHubAddress(ReleasePage.AbsoluteUri +
+        (tag == null ? "/latest/download/" : "/download/" + Uri.EscapeDataString(tag) + "/") + Uri.EscapeDataString(name));
+
+    private async Task<HttpResponseMessage> GetAsync(Uri uri, Route route, CancellationToken token, long offset = 0)
+    {
+        bool proxy = route == Route.Proxy;
+        // 只转发本仓库的公开附件地址，不转发 GitHub 重定向产生的临时签名链接。
+        var target = proxy ? new Uri("https://gh-proxy.org/" + GitHubAddress(uri.AbsoluteUri).AbsoluteUri) : uri;
+        using var request = new HttpRequestMessage(HttpMethod.Get, target);
+        if (offset > 0) request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(offset, null);
+        return await (proxy ? _proxy : _client).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+    }
+
+    /// <summary>官方查询优先。已取得的标签始终锁定，只有直连未能取得标签时才读取最新签名附件。</summary>
     public async Task<UpdateRelease?> CheckAsync(CancellationToken token)
     {
+        if (!ReleaseVersion.TryParse(CurrentVersion, out var current)) throw new InvalidDataException("当前程序版本号无效。");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        bool signedUpdates = IsConfigured && RuntimeInformation.ProcessArchitecture == Architecture.X64;
+        string? tag = null;
+        foreach (var route in Routes)
+        {
+            using var attempt = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+            if (route == Route.Direct && signedUpdates) attempt.CancelAfter(TimeSpan.FromSeconds(5));
+            if (route == Route.Proxy) attempt.CancelAfter(TimeSpan.FromSeconds(8));
+            try
+            {
+                if (tag == null && route != Route.Proxy)
+                {
+                    var latest = await LatestTagAsync(attempt.Token).ConfigureAwait(false);
+                    if (!ReleaseVersion.TryParse(latest, out var next) || next.IsPrerelease)
+                        throw new InvalidDataException("没有可用的正式更新版本。");
+                    if (next.CompareTo(current) <= 0) return null;
+                    tag = latest;
+                    if (!signedUpdates) return await ManualAsync(tag, timeout.Token).ConfigureAwait(false);
+                }
+
+                var data = BytesAsync(Asset(tag, UpdateProduct.ManifestName), 4 * 1024 * 1024, attempt.Token, route);
+                var sig = BytesAsync(Asset(tag, UpdateProduct.SignatureName), 128, attempt.Token, route);
+                var files = await Task.WhenAll(data, sig).ConfigureAwait(false);
+                var manifest = UpdateManifest.Verify(files[0], files[1], _key);
+                if (tag != null && manifest.Version != tag.TrimStart('v'))
+                    throw new InvalidDataException("发布版本与更新清单不一致。");
+                if (!ReleaseVersion.TryParse(manifest.Version, out var version) || version.IsPrerelease)
+                    throw new InvalidDataException("没有可用的正式更新版本。");
+                if (version.CompareTo(current) <= 0) return null;
+
+                // 发布工作流的标签为 v{版本号}。不使用节点返回的链接或未签名的版本信息。
+                var verifiedTag = tag ?? "v" + manifest.Version;
+                var page = TagPage(verifiedTag);
+                return new(manifest.Version, await ReleaseNotesAsync(page, timeout.Token).ConfigureAwait(false), page,
+                    manifest, files[0], files[1], Asset(verifiedTag, manifest.PackageName));
+            }
+            catch (HttpRequestException ex) when (route != Route.Proxy && tag != null && ex.StatusCode == HttpStatusCode.NotFound)
+            {
+                return await ManualAsync(tag, timeout.Token).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (signedUpdates && route != Route.RetryDirect && !timeout.IsCancellationRequested &&
+                (ex is HttpRequestException or IOException or OperationCanceledException || route == Route.Proxy && ex is InvalidDataException))
+            {
+                // 节点缓存过期、清单与签名不匹配时，丢弃节点结果，回到 GitHub 复查。
+            }
+        }
+        throw new UnreachableException();
+    }
+
+    private static Uri TagPage(string tag) => GitHubAddress(ReleasePage.AbsoluteUri + "/tag/" + Uri.EscapeDataString(tag));
+
+    private async Task<UpdateRelease> ManualAsync(string tag, CancellationToken token)
+    {
+        var page = TagPage(tag);
+        return new(tag.TrimStart('v'), await ReleaseNotesAsync(page, token).ConfigureAwait(false), page, null, null, null, null);
+    }
+
+    private async Task<string> LatestTagAsync(CancellationToken token)
+    {
         using var request = new HttpRequestMessage(HttpMethod.Get, ReleasePage.AbsoluteUri + "/latest");
         request.Headers.Accept.ParseAdd("text/html");
-        // 只读取重定向后的响应头，不下载整张发布页面。
-        using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+        using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
         EnsureUpdateResponse(response);
         var page = GitHubAddress(response.RequestMessage?.RequestUri?.AbsoluteUri ?? "");
         var prefix = "/" + UpdateProduct.Repository + "/releases/tag/";
         if (!page.AbsolutePath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("更新服务没有返回有效的正式发布地址。");
-        var tag = Uri.UnescapeDataString(page.AbsolutePath[prefix.Length..]);
-        if (!ReleaseVersion.TryParse(tag, out var next) || next.IsPrerelease)
-            throw new InvalidDataException("没有可用的正式更新版本。");
-        if (!ReleaseVersion.TryParse(CurrentVersion, out var current)) throw new InvalidDataException("当前程序版本号无效。");
-        if (next.CompareTo(current) <= 0) return null;
-        var version = tag.TrimStart('v');
-        Uri Asset(string name) => GitHubAddress(ReleasePage.AbsoluteUri + "/download/" + Uri.EscapeDataString(tag) + "/" + Uri.EscapeDataString(name));
-        async Task<UpdateRelease> ManualAsync() => new(version, await ReleaseNotesAsync(page, timeout.Token).ConfigureAwait(false), page, null, null, null, null);
-        if (!IsConfigured || RuntimeInformation.ProcessArchitecture != Architecture.X64) return await ManualAsync().ConfigureAwait(false);
-        byte[] bytes, signature;
-        try
-        {
-            // 固定到本次查到的标签，避免检查途中发布新版本造成清单与签名混用。
-            bytes = await BytesAsync(Asset(UpdateProduct.ManifestName), 4 * 1024 * 1024, timeout.Token).ConfigureAwait(false);
-            signature = await BytesAsync(Asset(UpdateProduct.SignatureName), 128, timeout.Token).ConfigureAwait(false);
-        }
-        catch (HttpRequestException error) when (error.StatusCode == HttpStatusCode.NotFound)
-        {
-            return await ManualAsync().ConfigureAwait(false);
-        }
-        var manifest = UpdateManifest.Verify(bytes, signature, _key);
-        if (manifest.Version != version) throw new InvalidDataException("发布版本与更新清单不一致。");
-        return new(version, await ReleaseNotesAsync(page, timeout.Token).ConfigureAwait(false), page,
-            manifest, bytes, signature, Asset(manifest.PackageName));
+            throw new HttpRequestException("更新服务没有返回有效的正式发布地址。");
+        return Uri.UnescapeDataString(page.AbsolutePath[prefix.Length..]);
     }
     /// <summary>发布说明从官方订阅读取；说明不可用不影响已经验证的更新附件。</summary>
     private async Task<string> ReleaseNotesAsync(Uri page, CancellationToken token)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        timeout.CancelAfter(TimeSpan.FromSeconds(2));
         try
         {
             var data = await BytesAsync(new Uri(ReleasePage.AbsoluteUri + ".atom"), 2 * 1024 * 1024, timeout.Token).ConfigureAwait(false);
@@ -85,12 +137,13 @@ public sealed class LauncherUpdateService : IDisposable
             return notes.Length > 16000 ? notes[..16000] : notes;
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { return ""; }
-        catch (Exception error) when (error is HttpRequestException or IOException or System.Xml.XmlException) { return ""; }
+        catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or System.Xml.XmlException) { return ""; }
     }
     private static Uri GitHubAddress(string value)
     {
         if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || uri.Scheme != "https" || !uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase)
-            || !uri.AbsolutePath.StartsWith("/" + UpdateProduct.Repository + "/releases/", StringComparison.OrdinalIgnoreCase) || uri.UserInfo.Length > 0)
+            || !uri.AbsolutePath.StartsWith("/" + UpdateProduct.Repository + "/releases/", StringComparison.OrdinalIgnoreCase) || !uri.IsDefaultPort
+            || uri.UserInfo.Length > 0 || uri.Query.Length > 0 || uri.Fragment.Length > 0)
             throw new InvalidDataException("更新地址不属于启动器发布仓库。");
         return uri;
     }
@@ -107,9 +160,9 @@ public sealed class LauncherUpdateService : IDisposable
         };
         throw new HttpRequestException(message, null, response.StatusCode);
     }
-    private async Task<byte[]> BytesAsync(Uri uri, int limit, CancellationToken token)
+    private async Task<byte[]> BytesAsync(Uri uri, int limit, CancellationToken token, Route route = Route.Direct)
     {
-        using var response = await _client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+        using var response = await GetAsync(uri, route, token).ConfigureAwait(false);
         EnsureUpdateResponse(response);
         if (response.Content.Headers.ContentLength > limit) throw new InvalidDataException("更新服务返回内容过大。");
         await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
@@ -131,22 +184,7 @@ public sealed class LauncherUpdateService : IDisposable
         var partial = Path.Combine(job, "package.part");
         try
         {
-            using var response = await _client.GetAsync(release.Package!, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
-            EnsureUpdateResponse(response);
-            if (response.Content.Headers.ContentLength is { } total && total != manifest.PackageSize) throw new InvalidDataException("更新包大小与签名声明不一致。");
-            await using (var input = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false))
-            await using (var output = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None, 128 * 1024, true))
-            {
-                var buffer = new byte[128 * 1024]; long received = 0; var watch = Stopwatch.StartNew(); long last = -100; int count;
-                while ((count = await input.ReadAsync(buffer, token).ConfigureAwait(false)) > 0)
-                {
-                    received += count; if (received > manifest.PackageSize) throw new InvalidDataException("更新包超出声明大小。");
-                    await output.WriteAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);
-                    if (watch.ElapsedMilliseconds - last >= 100) { progress.Report(new(received, manifest.PackageSize, received / Math.Max(watch.Elapsed.TotalSeconds, .001))); last = watch.ElapsedMilliseconds; }
-                }
-                progress.Report(new(received, manifest.PackageSize, 0));
-            }
-            await UpdateManifest.VerifyFileAsync(partial, manifest.PackageSize, manifest.PackageSha256, token).ConfigureAwait(false);
+            await DownloadVerifiedAsync(GitHubAddress(release.Package!.AbsoluteUri), manifest, partial, progress, token).ConfigureAwait(false);
             File.Move(partial, Path.Combine(job, "package.zip"));
             await Task.Run(() => UpdatePackage.PrepareAsync(_root, id, _key, token), token).ConfigureAwait(false);
             UpdatePaths.Save(Path.Combine(job, "job.json"), journal); return id;
@@ -196,5 +234,9 @@ public sealed class LauncherUpdateService : IDisposable
             throw;
         }
     }
-    public void Dispose() => _client.Dispose();
+    public void Dispose()
+    {
+        _client.Dispose();
+        _proxy.Dispose();
+    }
 }

@@ -39,6 +39,8 @@
 
         <!-- 程序描述 -->
         <Description>Minecraft 启动器</Description>
+        <Copyright>Copyright (c) 2026 Voltucit</Copyright>
+        <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
         <!-- 软件版本号 -->
         <Version Condition="'$(Version)' == ''">2.1.7</Version>
         <ReleaseNumber>$([System.Text.RegularExpressions.Regex]::Match('$(Version)', '^\d+\.\d+\.\d+').Value)</ReleaseNumber>

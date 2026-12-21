@@ -16,12 +16,15 @@ $output = Join-Path $repoRoot "artifacts\release\$Version"
 $publish = Join-Path $output 'app'
 if (Test-Path -LiteralPath $publish) { throw "发布输出已存在，未覆盖：$publish" }
 $project = Join-Path $repoRoot 'FocusMinecraftLauncher\FocusMinecraftLauncher.csproj'
-# 框架依赖单文件：输出目录只有 FocusMinecraftLauncher.exe，原生库随包内嵌、运行时自动解压。
+# 以单文件方式发布启动器，原生库随包内嵌、运行时自动解压。
 dotnet publish $project -c Release -r win-x64 --self-contained false -p:Version=$Version `
     -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
     -p:DebugType=None -p:DebugSymbols=false -o $publish
 if ($LASTEXITCODE -ne 0) { throw '启动器发布构建失败。' }
 if (-not $SkipPackage) {
+    # 在生成签名清单前加入许可文件，使用专属文件名以保留用户目录中的同名通用文档。
+    Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE') -Destination (Join-Path $publish 'FMLauncher.LICENSE.txt')
+    Copy-Item -LiteralPath (Join-Path $repoRoot 'FMLauncher.NOTICES.txt') -Destination $publish
     dotnet run --project $tools -c Release -- pack --input $publish --output $output --version $Version
     if ($LASTEXITCODE -ne 0) { throw '签名更新包生成失败。' }
 }
