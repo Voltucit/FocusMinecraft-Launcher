@@ -63,7 +63,7 @@ public sealed partial class PreviewSession : ObservableObject, IDisposable
             _microsoftMode = value;
             var remembered = value ? _lastMicrosoftAccount : _lastOfflineAccount;
             CurrentAccount = remembered != null && Accounts.Contains(remembered)
-                ? remembered : Accounts.FirstOrDefault(a => a.IsMicrosoft == value);
+                ? remembered : Accounts.FirstOrDefault(a => a.IsOnline == value);
             Signal(); SaveAccountSelection();
         }
     }

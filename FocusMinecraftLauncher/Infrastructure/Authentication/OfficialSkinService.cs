@@ -11,14 +11,14 @@ using FocusMinecraftLauncher.Infrastructure.Runtime;
 
 namespace FocusMinecraftLauncher.Infrastructure.Authentication;
 
-/// <summary>只从 Minecraft 官方档案与纹理服务读取皮肤与披风，并支持切换当前披风；纹理请求不携带授权。</summary>
-public sealed class OfficialSkinService(string configurationDirectory)
+/// <summary>读取玩家外观，管理正版皮肤和披风及外置账号皮肤。</summary>
+public sealed partial class OfficialSkinService(string configurationDirectory)
 {
     private readonly string _cacheDirectory = Path.Combine(configurationDirectory, "Skins");
     private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false });
     static OfficialSkinService() => Client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", CommunitySource.UserAgent);
     public sealed record SkinImage(BitmapSource? Head, byte[]? Png, bool CacheSaved = true,
-        bool IsSlim = false, byte[]? CapePng = null, string CapeMessage = "");
+        bool IsSlim = false, byte[]? CapePng = null, string CapeMessage = "", int Width = 0, int Height = 0);
     private sealed record AppearanceCache(byte[]? SkinPng, bool IsSlim, byte[]? CapePng);
     private sealed record TextureProfile(string? Skin, bool IsSlim, string? Cape);
     /// <summary>官方档案返回的披风条目；IsActive 表示当前正在使用的披风。</summary>
@@ -83,6 +83,68 @@ public sealed class OfficialSkinService(string configurationDirectory)
                 if (cape.TryGetProperty("state", out var state) && state.GetString() == "ACTIVE")
                 { if (cape.TryGetProperty("url", out var url)) capeAddress = url.GetString(); break; }
         return await FetchAppearanceAsync(account.Uuid, new(address, slim, capeAddress), OfficialTexture, token, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>公开档案查询不使用登录信息，也不写入已登录账号的外观缓存。</summary>
+    internal static async Task<(string Name, SkinImage Skin)> FetchPublicSkinAsync(string player, CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        var token = timeout.Token;
+        if (!Guid.TryParseExact(player, "N", out var uuid) && !Guid.TryParseExact(player, "D", out uuid))
+        {
+            if (player.Length is 0 or > 16 || player.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '_'))
+                throw new InvalidDataException("请输入正版玩家名或完整 UUID。");
+            using var lookup = new HttpRequestMessage(HttpMethod.Get,
+                "https://api.minecraftservices.com/minecraft/profile/lookup/name/" + player);
+            var data = await ReadResponseAsync(lookup, 64 * 1024, token).ConfigureAwait(false);
+            if (data.Length == 0) throw new InvalidDataException("未找到该正版玩家。");
+            using var result = JsonDocument.Parse(data);
+            if (!result.RootElement.TryGetProperty("id", out var id) || !Guid.TryParse(id.GetString(), out uuid))
+                throw new InvalidDataException("官方服务未返回有效的玩家 UUID。");
+        }
+
+        using var request = new HttpRequestMessage(HttpMethod.Get,
+            "https://sessionserver.mojang.com/session/minecraft/profile/" + uuid.ToString("N"));
+        var profile = await ReadResponseAsync(request, 256 * 1024, token).ConfigureAwait(false);
+        if (profile.Length == 0) throw new InvalidDataException("未找到该正版玩家。");
+        using var document = JsonDocument.Parse(profile);
+        var root = document.RootElement;
+        if (!root.TryGetProperty("id", out var profileId) || !Guid.TryParse(profileId.GetString(), out var found) || found != uuid
+            || !root.TryGetProperty("name", out var name) || name.GetString() is not { Length: > 0 } playerName)
+            throw new InvalidDataException("返回的玩家档案与查询信息不符。");
+        var textures = ReadYggdrasilTextures(root);
+        if (string.IsNullOrWhiteSpace(textures.Skin)) throw new InvalidDataException("该玩家没有公开的自定义皮肤。");
+        using var texture = new HttpRequestMessage(HttpMethod.Get, OfficialTexture(textures.Skin));
+        var png = await ReadResponseAsync(texture, 1024 * 1024, token).ConfigureAwait(false);
+        var skin = await Task.Run(() => DecodeSkin(png), token).ConfigureAwait(false);
+        return (playerName, skin with { IsSlim = textures.IsSlim });
+    }
+
+    internal static async Task UploadSkinAsync(MicrosoftAccount account, SkinImage skin, CancellationToken cancellationToken)
+    {
+        if (skin.Png == null || skin.Width != 64 || skin.Height is not (64 or 32))
+            throw new InvalidDataException("同步正版皮肤需要 64×64 或 64×32 的 PNG。高清皮肤可以保留在本地库中。");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(25));
+        using var form = new MultipartFormDataContent();
+        form.Add(new StringContent(skin.IsSlim ? "slim" : "classic"), "variant");
+        var file = new ByteArrayContent(skin.Png);
+        file.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+        form.Add(file, "file", "skin.png");
+        using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.minecraftservices.com/minecraft/profile/skins") { Content = form };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", account.AccessToken);
+        // 修改请求只发送一次。超时后由用户刷新档案确认结果。
+        using var response = await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+        if (response.IsSuccessStatusCode) return;
+        throw response.StatusCode switch
+        {
+            System.Net.HttpStatusCode.BadRequest => new InvalidDataException("官方服务未接受这张皮肤，请检查 PNG 内容和模型。"),
+            System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden =>
+                new InvalidOperationException("账号未获准修改皮肤，请重新登录并检查账号权限。"),
+            System.Net.HttpStatusCode.TooManyRequests => new InvalidOperationException("修改皮肤过于频繁，请稍后再试。"),
+            _ => new InvalidOperationException($"同步皮肤失败（HTTP {(int)response.StatusCode}），请稍后再试。")
+        };
     }
 
     /// <summary>从外置验证服务的档案接口读取皮肤；纹理地址由服务在档案属性里给出。</summary>
@@ -264,17 +326,23 @@ public sealed class OfficialSkinService(string configurationDirectory)
         return content.ToArray();
     }
 
-    /// <summary>兼容 64×32 与 64×64 皮肤，按透明度将帽子层覆盖到 8×8 面部上。</summary>
-    public static SkinImage DecodeSkin(byte[] png)
+    internal static BitmapSource ReadSkinPixels(Stream stream, PixelFormat format)
     {
-        if (png.Length > 1024 * 1024) throw new InvalidDataException("皮肤图片过大。");
-        using var stream = new MemoryStream(png, false);
+        if (stream.Length > 1024 * 1024) throw new InvalidDataException("皮肤图片过大。");
         var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
         var width = decoder.Frames[0].PixelWidth;
         var height = decoder.Frames[0].PixelHeight;
         if (decoder is not PngBitmapDecoder || width < 64 || width > 1024 || width % 64 != 0 || (height != width && height * 2 != width))
             throw new InvalidDataException("皮肤图片尺寸或格式无效。");
-        var pixels = new FormatConvertedBitmap(decoder.Frames[0], PixelFormats.Pbgra32, null, 0);
+        return new FormatConvertedBitmap(decoder.Frames[0], format, null, 0);
+    }
+
+    /// <summary>兼容 64×32 与 64×64 皮肤，按透明度将帽子层覆盖到 8×8 面部上。</summary>
+    public static SkinImage DecodeSkin(byte[] png)
+    {
+        using var stream = new MemoryStream(png, false);
+        var pixels = ReadSkinPixels(stream, PixelFormats.Pbgra32);
+        int width = pixels.PixelWidth, height = pixels.PixelHeight;
         var face = new byte[8 * 8 * 4]; var hat = new byte[face.Length];
         var scale = width / 64;
         var region = new byte[8 * scale * 8 * scale * 4];
@@ -309,10 +377,10 @@ public sealed class OfficialSkinService(string configurationDirectory)
             slim = Transparent(54, 20, 2, 12) && Transparent(50, 16, 2, 4)
                 && Transparent(46, 52, 2, 12) && Transparent(42, 48, 2, 4);
         }
-        return new(head, png, IsSlim: slim);
+        return new(head, png, IsSlim: slim, Width: width, Height: height);
     }
 
-    private static void ValidateCape(byte[] png)
+    internal static void ValidateCape(byte[] png)
     {
         if (png.Length > 1024 * 1024) throw new InvalidDataException("披风图片过大。");
         using var stream = new MemoryStream(png, false);

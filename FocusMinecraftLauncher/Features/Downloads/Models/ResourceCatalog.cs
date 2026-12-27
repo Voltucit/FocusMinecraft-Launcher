@@ -66,7 +66,7 @@ public sealed class ResourceCatalog : IDisposable
                 _projectLoaded.Add(key);
                 return project;
             }
-            var detail=await MirrorGate.RunAsync(()=>Client.GetProjectAsync(key,CancellationToken.None));
+            var detail=await MirrorGate.QueryAsync(()=>Client.GetProjectAsync(key,CancellationToken.None));
             var result=new ResourceProject(detail.Id, detail.Loaders.Contains("datapack")?DownloadSection.Datapacks:Section(detail.ProjectType), detail.Title, [], detail.Description, detail.Tags.Select(t => t.DisplayName).ToArray(), detail.GameVersions.ToArray(), detail.Loaders.ToArray(),
                 string.Join(" / ", detail.Authors.Select(a => a.DisplayName)), "Modrinth", detail.Downloads, DateOnly.FromDateTime(detail.UpdatedAt.Date), null)
             { Body = detail.Body, Gallery = detail.Gallery.Select(g => g.Url).ToArray(), IconUrl = detail.IconUrl, Slug = detail.Slug };
@@ -111,7 +111,7 @@ public sealed class ResourceCatalog : IDisposable
             if(_projects.TryGetValue(id,out var alias))id=alias.Id;
             if(_projects.TryGetValue(id,out var cached)&&_loaded.Contains(id))return cached;
             var projectTask = LoadProjectAsync(id);
-            var versionsTask = MirrorGate.RunAsync(() => Client.GetVersionsAsync(id, cancellationToken: CancellationToken.None));
+            var versionsTask = MirrorGate.QueryAsync(() => Client.GetVersionsAsync(id, cancellationToken: CancellationToken.None));
             await Task.WhenAll(projectTask, versionsTask);
             var result = await projectTask;
             var versions = await versionsTask;
@@ -278,11 +278,11 @@ public sealed class ResourceCatalog : IDisposable
         var resolved=new List<ResourceDependency>();
         foreach (var dependency in file.CoreVersion?.Dependencies.Where(d => d.DependencyType is "required" or "optional") ?? [])
         {
-            ModrinthVersion? version = dependency.VersionId == null ? null : await MirrorGate.RunAsync(() => Client.GetVersionAsync(dependency.VersionId));
+            ModrinthVersion? version = dependency.VersionId == null ? null : await MirrorGate.QueryAsync(() => Client.GetVersionAsync(dependency.VersionId));
             var id = dependency.ProjectId;
             if(id == null) id = version?.ProjectId;
             if(id == null)continue;
-            var project = await MirrorGate.RunAsync(() => Client.GetProjectAsync(id));
+            var project = await MirrorGate.QueryAsync(() => Client.GetProjectAsync(id));
             var item = new ResourceProject(id, Section(project.ProjectType), project.Title, [], project.Description, project.Tags.Select(t => t.DisplayName).ToArray(), project.GameVersions.ToArray(), project.Loaders.ToArray(),
                 string.Join(" / ", project.Authors.Select(a => a.DisplayName)), "Modrinth", project.Downloads, DateOnly.FromDateTime(project.UpdatedAt.Date), null);
             if(!_projects.TryGetValue(id,out var existing)||!_loaded.Contains(id))

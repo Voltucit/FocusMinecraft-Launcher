@@ -3,6 +3,7 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using FMLauncher.UpdateShared;
+using FocusMinecraftLauncher.Infrastructure.Runtime;
 
 namespace FocusMinecraftLauncher.Infrastructure.Updates;
 
@@ -15,36 +16,44 @@ public sealed partial class LauncherUpdateService
         IProgress<UpdateTransfer> progress, CancellationToken token)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-        deadline.CancelAfter(TimeSpan.FromMinutes(30));
+        deadline.CancelAfter(TimeSpan.FromHours(1));
         long resumeFrom = 0;
-        foreach (var route in Routes)
+        // 保留直连、加速节点、再直连的顺序。最后一次直连仍遇到临时故障时，再给一次恢复机会。
+        for (int attempt = 0; attempt <= Routes.Length; attempt++)
         {
+            var route = attempt < Routes.Length ? Routes[attempt] : Route.RetryDirect;
             deadline.Token.ThrowIfCancellationRequested();
             try
             {
                 bool proxy = route == Route.Proxy;
                 progress.Report(new(resumeFrom, manifest.PackageSize, 0, proxy));
                 using var idle = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
-                var wait = TimeSpan.FromSeconds(route switch { Route.Direct => 4, Route.Proxy => 10, _ => 25 });
-                idle.CancelAfter(wait);
+                var wait = TimeSpan.FromSeconds(route switch { Route.Direct => 8, Route.Proxy => 35, _ => 45 });
+                idle.CancelAfter(TimeSpan.FromSeconds(route switch { Route.Direct => 4, Route.Proxy => 12, _ => 30 }));
                 using var response = await GetAsync(package, route, idle.Token, resumeFrom).ConfigureAwait(false);
                 long offset = ValidateResponse(response, manifest.PackageSize, resumeFrom);
 
-                // 节点在返回有效响应头前失败，保留原有直连进度。写入节点数据后若校验失败，则整包重下。
+                // 只有范围匹配才允许追加，跨来源续传后仍要按签名清单验证整包。
                 if (resumeFrom > 0 && offset == 0) File.Delete(partial);
-                resumeFrom = 0;
                 await TransferAsync(response, partial, manifest.PackageSize, offset, route, progress, idle, wait, deadline.Token)
                     .ConfigureAwait(false);
                 await UpdateManifest.VerifyFileAsync(partial, manifest.PackageSize, manifest.PackageSha256, deadline.Token).ConfigureAwait(false);
                 return;
             }
-            catch (Exception ex) when (route != Route.RetryDirect && !deadline.IsCancellationRequested &&
+            catch (Exception ex) when (!deadline.IsCancellationRequested && attempt < Routes.Length &&
                 ex is HttpRequestException or OperationCanceledException or InvalidDataException)
             {
-                if (route == Route.Direct && ex is not InvalidDataException && File.Exists(partial))
-                    resumeFrom = new FileInfo(partial).Length;
+                bool restart = ex is InvalidDataException or HttpRequestException { StatusCode: HttpStatusCode.RequestedRangeNotSatisfiable };
+                // 最后一轮直连遇到服务限流时保留原提示，不立即重发。
+                if (route == Route.RetryDirect && ex is HttpRequestException { StatusCode: HttpStatusCode.TooManyRequests }) throw;
+                if (route == Route.RetryDirect && !(restart && resumeFrom > 0) &&
+                    ex is not OperationCanceledException && !DownloadRecovery.IsTransient(ex)) throw;
+
+                resumeFrom = !restart && File.Exists(partial) ? new FileInfo(partial).Length : 0;
                 if (resumeFrom >= manifest.PackageSize) resumeFrom = 0;
                 if (resumeFrom == 0) File.Delete(partial);
+                if (route == Route.RetryDirect)
+                    await Task.Delay(DownloadRecovery.Backoff(1), deadline.Token).ConfigureAwait(false);
             }
         }
         throw new UnreachableException();
@@ -85,7 +94,11 @@ public sealed partial class LauncherUpdateService
             idle.CancelAfter(wait);
             int count;
             try { count = await input.ReadAsync(buffer, idle.Token).ConfigureAwait(false); }
-            catch (IOException ex) { throw new HttpRequestException("下载更新包时连接中断。", ex); }
+            catch (IOException ex)
+            {
+                token.ThrowIfCancellationRequested();
+                throw new HttpRequestException(HttpRequestError.ResponseEnded, "下载更新包时连接中断。", ex);
+            }
             if (count == 0) break;
             received += count;
             if (received > size) throw new InvalidDataException("更新包超出声明大小。");
@@ -105,7 +118,7 @@ public sealed partial class LauncherUpdateService
                 sampleBytes = received;
             }
         }
-        if (received < size) throw new HttpRequestException("更新包下载不完整。");
+        if (received < size) throw new HttpRequestException(HttpRequestError.ResponseEnded, "更新包下载不完整。");
         progress.Report(new(received, size, 0, proxy));
     }
 }

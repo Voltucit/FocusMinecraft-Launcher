@@ -1,4 +1,3 @@
-using System.Net;
 using System.Net.Http;
 
 namespace FocusMinecraftLauncher.Infrastructure.Runtime;
@@ -40,48 +39,54 @@ public static class MirrorGate
         finally { Release(background); }
     }
 
-    /// <summary>发一次请求，429、5xx 与临时断线都退避重试；返回的响应由调用方释放。</summary>
+    /// <summary>交互式只读查询失败后重新排队一次，后台预热不额外占用带宽。</summary>
+    internal static Task<T> QueryAsync<T>(Func<Task<T>> query, CancellationToken token = default, bool background = false) =>
+        background ? RunAsync(query, token, true) : DownloadRecovery.RetryAsync(_ => RunAsync(query, token), token, retries: 1);
+
+    /// <summary>仅用于可重放的元数据查询。响应正文也计入超时与重试，退避期间释放排队名额。</summary>
     public static async Task<HttpResponseMessage> SendAsync(HttpClient client, Func<HttpRequestMessage> build, CancellationToken token = default, bool background = false)
     {
-        await EnterAsync(token, background);
+        for (var attempt = 1; ; attempt++)
+        {
+            TimeSpan wait;
+            try
+            {
+                var response = await RunAsync(() => ReadResponseAsync(client, build, token), token, background);
+                if (attempt >= MaxAttempts || !DownloadRecovery.IsTransient(response.StatusCode)) return response;
+                var retry = response.Headers.RetryAfter;
+                var delay = retry?.Delta ?? (retry?.Date - DateTimeOffset.UtcNow);
+                if (delay > TimeSpan.FromMinutes(1)) return response;
+                response.Dispose();
+                wait = DownloadRecovery.Backoff(attempt);
+                if (delay > wait) wait = delay.Value;
+            }
+            catch (Exception error) when (!token.IsCancellationRequested && attempt < MaxAttempts && DownloadRecovery.IsTransient(error))
+            {
+                wait = DownloadRecovery.Backoff(attempt);
+            }
+            await Task.Delay(wait, token);
+        }
+    }
+
+    private static async Task<HttpResponseMessage> ReadResponseAsync(HttpClient client, Func<HttpRequestMessage> build, CancellationToken token)
+    {
+        using var request = build();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(client.Timeout);
+        HttpResponseMessage? response = null;
         try
         {
-            for (var attempt = 1; ; attempt++)
-            {
-                using var request = build();
-                HttpResponseMessage response;
-                try { response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token); }
-                catch (Exception error) when (error is HttpRequestException && attempt < MaxAttempts && !token.IsCancellationRequested)
-                {
-                    // 连接被重置或握手失败时镜像本身没收到请求，等一个退避窗口再试，不把一次网络抖动直接抛给界面。
-                    await Task.Delay(Backoff(attempt), token);
-                    continue;
-                }
-                if (attempt >= MaxAttempts || !Retryable(response.StatusCode)) return response;
-                var wait = RetryAfter(response) ?? Backoff(attempt);
-                response.Dispose();
-                await Task.Delay(wait, token);
-            }
+            response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
+            if (response.IsSuccessStatusCode)
+                await response.Content.LoadIntoBufferAsync(Math.Min(client.MaxResponseContentBufferSize, 64 * 1024 * 1024), deadline.Token).ConfigureAwait(false);
+            return response;
         }
-        finally { Release(background); }
+        catch (OperationCanceledException error) when (!token.IsCancellationRequested)
+        {
+            response?.Dispose();
+            // 调用方遇到网络错误可以继续尝试备用来源，用户取消则直接向上传递。
+            throw new HttpRequestException(HttpRequestError.ConnectionError, "读取下载信息超时。", error);
+        }
+        catch { response?.Dispose(); throw; }
     }
-
-    /// <summary>镜像按小时缓存结果，重试一味加码反而更糟：只重试两次，退避从 400ms 起翻倍。</summary>
-    private static TimeSpan Backoff(int attempt) => TimeSpan.FromMilliseconds(400 * Math.Pow(2, attempt - 1) + Random.Shared.Next(0, 150));
-
-    /// <summary>服务端给出 Retry-After 时照办，但最多等 5 秒，免得界面长时间停在“正在加载”。</summary>
-    private static TimeSpan? RetryAfter(HttpResponseMessage response)
-    {
-        var retryAfter = response.Headers.RetryAfter;
-        var wait = retryAfter?.Delta ?? (retryAfter?.Date is { } date ? date - DateTimeOffset.UtcNow : null);
-        if (wait is not { } value) return null;
-        return value <= TimeSpan.Zero ? TimeSpan.Zero : value > TimeSpan.FromSeconds(5) ? TimeSpan.FromSeconds(5) : value;
-    }
-
-    private static bool Retryable(HttpStatusCode status) => status is HttpStatusCode.TooManyRequests
-        or HttpStatusCode.RequestTimeout
-        or HttpStatusCode.InternalServerError
-        or HttpStatusCode.BadGateway
-        or HttpStatusCode.ServiceUnavailable
-        or HttpStatusCode.GatewayTimeout;
 }

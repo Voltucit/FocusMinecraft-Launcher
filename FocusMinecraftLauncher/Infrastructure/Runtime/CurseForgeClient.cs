@@ -122,10 +122,10 @@ public sealed partial class CurseForgeClient
     /// <summary>镜像没有旧文件时，从 CurseForge 网页接口补文件名和大小；哈希需要下载后本地计算。</summary>
     public async Task<CurseForgeFallbackFile> GetFallbackFileAsync(long projectId, long fileId, CancellationToken token)
     {
-        using var client = new HttpClient { BaseAddress = new Uri("https://www.curseforge.com/api/v1/") };
-        using var request = new HttpRequestMessage(HttpMethod.Get, $"mods/{projectId.ToString(CultureInfo.InvariantCulture)}/files/{fileId.ToString(CultureInfo.InvariantCulture)}");
-        request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
-        using var response = await client.SendAsync(request, token);
+        using var client = new HttpClient { BaseAddress = new Uri("https://www.curseforge.com/api/v1/"), Timeout = TimeSpan.FromSeconds(40) };
+        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", UserAgent);
+        using var response = await MirrorGate.SendAsync(client, () =>
+            new HttpRequestMessage(HttpMethod.Get, $"mods/{projectId.ToString(CultureInfo.InvariantCulture)}/files/{fileId.ToString(CultureInfo.InvariantCulture)}"), token);
         response.EnsureSuccessStatusCode();
         using var document = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(token), cancellationToken: token);
         if (!document.RootElement.TryGetProperty("data", out var data)
@@ -146,34 +146,19 @@ public sealed partial class CurseForgeClient
     public async Task<string> DownloadFallbackAsync(CurseForgeFallbackFile fallback, string destination, CancellationToken token)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-        using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
-        using var request = new HttpRequestMessage(HttpMethod.Get, fallback.DownloadUrl);
-        request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
-        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
-        response.EnsureSuccessStatusCode();
         var temporary = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            await using (var input = await response.Content.ReadAsStreamAsync(token))
-            await using (var output = File.Create(temporary))
+            string hash;
+            await using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 81920, true))
             {
-                var buffer = new byte[81920];
-                long written = 0;
-                int read;
-                while ((read = await input.ReadAsync(buffer, token)) > 0)
-                {
-                    await output.WriteAsync(buffer.AsMemory(0, read), token);
-                    written += read;
-                }
-                if (written != fallback.FileLength) throw new InvalidDataException("CurseForge 兜底文件大小与网页接口不一致。");
+                await HttpFileTransfer.DownloadAsync(fallback.DownloadUrl, output, token, expectedSize: fallback.FileLength);
+                output.Position = 0;
+                hash = Convert.ToHexString(await SHA1.HashDataAsync(output, token));
             }
-            await using (var stream = File.OpenRead(temporary))
-            {
-                var hash = Convert.ToHexString(await SHA1.HashDataAsync(stream, token));
-                token.ThrowIfCancellationRequested();
-                File.Move(temporary, destination, true);
-                return hash;
-            }
+            token.ThrowIfCancellationRequested();
+            File.Move(temporary, destination, true);
+            return hash;
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
@@ -259,40 +244,34 @@ public sealed partial class CurseForgeClient
             await FMCore.Downloads.FileDownloader.DownloadAsync(new FMCore.Downloads.DownloadRequest
             {
                 Url = urls[0], FallbackUrls = urls.Skip(1).ToArray(), FilePath = destination,
-                Size = file.FileLength, Sha1 = file.Sha1, UseSourcePerformance = false
+                Size = file.FileLength, Sha1 = file.Sha1, UseSourcePerformance = false,
+                HeadersTimeout = TimeSpan.FromSeconds(30), IdleTimeout = TimeSpan.FromSeconds(45), Timeout = TimeSpan.FromHours(1)
             }, value => progress?.Invoke(value.Percentage), token);
             return;
         }
         var address = Rewrite(file.DownloadUrl ?? throw new InvalidDataException("该文件没有可用的下载地址。"));
-        using var request = new HttpRequestMessage(HttpMethod.Get, address);
-        request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
-        using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
-        response.EnsureSuccessStatusCode();
-        var total = response.Content.Headers.ContentLength ?? file.FileLength;
         Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-        await using (var input = await response.Content.ReadAsStreamAsync(token))
-        await using (var output = File.Create(destination))
+        var temporary = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
         {
-            var buffer = new byte[81920];
-            long written = 0;
-            int read;
-            while ((read = await input.ReadAsync(buffer, token)) > 0)
+            await using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 81920, true))
             {
-                await output.WriteAsync(buffer.AsMemory(0, read), token);
-                written += read;
-                if (total > 0) progress?.Invoke(Math.Clamp(written * 100d / total, 0, 100));
+                await HttpFileTransfer.DownloadAsync(address, output, token, (received, total) =>
+                {
+                    if (total is > 0) progress?.Invoke(received * 100d / total.Value);
+                }, expectedSize: file.FileLength > 0 ? file.FileLength : null);
+                if (file.Sha1 is { Length: > 0 } expected)
+                {
+                    output.Position = 0;
+                    var actual = Convert.ToHexString(await SHA1.HashDataAsync(output, token));
+                    if (!actual.Equals(expected, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("下载的文件校验失败，请重试。");
+                }
             }
+            token.ThrowIfCancellationRequested();
+            File.Move(temporary, destination, true);
         }
-        if (file.Sha1 is { Length: > 0 } expected)
-        {
-            await using var stream = File.OpenRead(destination);
-            var actual = Convert.ToHexString(await SHA1.HashDataAsync(stream, token));
-            if (!actual.Equals(expected, StringComparison.OrdinalIgnoreCase))
-            {
-                File.Delete(destination);
-                throw new InvalidDataException("下载的文件校验失败，请重试。");
-            }
-        }
+        finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 
     private static async Task<JsonDocument> GetAsync(string path, CancellationToken token, bool background = false)

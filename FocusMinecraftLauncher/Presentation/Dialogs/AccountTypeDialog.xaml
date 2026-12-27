@@ -105,7 +105,7 @@
                         </Border>
                         <StackPanel Grid.Column="1" Margin="12,0,0,0">
                             <TextBlock Text="外置账号" Style="{StaticResource ChoiceTitle}"/>
-                            <TextBlock Text="用 LittleSkin 或其它 Yggdrasil 服务的账号。" Style="{StaticResource ChoiceNote}"/>
+                            <TextBlock Text="使用 LittleSkin 或其他 Yggdrasil 验证服务。" Style="{StaticResource ChoiceNote}"/>
                         </StackPanel>
                     </Grid>
                 </visual:StateBorder>
@@ -120,12 +120,24 @@
                 <StackPanel x:Name="YggdrasilForm" Visibility="Collapsed">
                     <TextBlock Text="验证服务" Style="{StaticResource FieldLabel}"/>
                     <ui:AnimatedComboBox x:Name="ServerPreset" AutomationProperties.Name="验证服务预设"/>
-                    <fluent:TextBox x:Name="ServerBox" Margin="0,8,0,0" Visibility="Collapsed" AutomationProperties.Name="验证服务地址"/>
-                    <TextBlock Text="账号" Style="{StaticResource FieldLabel}" Margin="0,16,0,0"/>
-                    <fluent:TextBox x:Name="AccountBox" AutomationProperties.Name="外置账号邮箱或用户名"/>
-                    <TextBlock Text="密码" Style="{StaticResource FieldLabel}" Margin="0,16,0,0"/>
-                    <PasswordBox x:Name="PasswordInput" AutomationProperties.Name="外置账号密码"/>
-                    <TextBlock Text="密码只发给验证服务，不会保存在本机。" Style="{StaticResource Caption}" Margin="0,8,0,0" TextWrapping="Wrap"/>
+                    <StackPanel x:Name="CustomServer" Visibility="Collapsed" Margin="0,16,0,0">
+                        <TextBlock Text="验证服务地址（HTTPS）" Style="{StaticResource FieldLabel}"/>
+                        <fluent:TextBox x:Name="ServerBox" AutomationProperties.Name="验证服务地址"/>
+                    </StackPanel>
+                    <WrapPanel x:Name="LittleSkinMethods" Margin="0,12,0,0">
+                        <RadioButton x:Name="BrowserLogin" Content="浏览器授权" GroupName="LittleSkinLogin" MinHeight="32"
+                                     Margin="0,0,24,0" FocusVisualStyle="{StaticResource FocusVisual}"/>
+                        <RadioButton x:Name="PasswordLogin" Content="账号密码" GroupName="LittleSkinLogin" MinHeight="32"
+                                     FocusVisualStyle="{StaticResource FocusVisual}"/>
+                    </WrapPanel>
+                    <TextBlock x:Name="BrowserHint" Style="{StaticResource Caption}" Margin="0,8,0,0" TextWrapping="Wrap"/>
+                    <StackPanel x:Name="Credentials">
+                        <TextBlock Text="账号" Style="{StaticResource FieldLabel}" Margin="0,16,0,0"/>
+                        <fluent:TextBox x:Name="AccountBox" AutomationProperties.Name="外置账号邮箱或用户名"/>
+                        <TextBlock Text="密码" Style="{StaticResource FieldLabel}" Margin="0,16,0,0"/>
+                        <PasswordBox x:Name="PasswordInput" AutomationProperties.Name="外置账号密码"/>
+                        <TextBlock Text="密码只发给验证服务，不会保存在本机。" Style="{StaticResource Caption}" Margin="0,8,0,0" TextWrapping="Wrap"/>
+                    </StackPanel>
                 </StackPanel>
                 <StackPanel x:Name="MicrosoftForm" Visibility="Collapsed">
                     <TextBlock Text="继续后会在浏览器中打开 Microsoft 登录页，授权码会自动复制到剪贴板。" Style="{StaticResource Muted}" TextWrapping="Wrap"/>
@@ -140,7 +152,7 @@
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                     <fluent:Button Content="取消" Style="{StaticResource QuietButton}" IsCancel="True" Click="Decline" Margin="0,0,8,0"/>
-                    <fluent:Button x:Name="ContinueButton" Content="继续" Style="{StaticResource PrimaryButton}" IsDefault="True" Click="Continue" MinWidth="96"/>
+                    <fluent:Button x:Name="ContinueButton" Visibility="Collapsed" Content="继续" Style="{StaticResource PrimaryButton}" IsDefault="True" Click="Continue" MinWidth="96"/>
                 </StackPanel>
             </Grid>
         </StackPanel>

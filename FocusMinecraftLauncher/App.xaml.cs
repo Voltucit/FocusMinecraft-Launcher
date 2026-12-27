@@ -56,6 +56,7 @@ public partial class App : Application
 
         Multiplayer = new(Configuration);
         Infrastructure.Runtime.CommunitySource.Apply(Configuration);
+        Infrastructure.Runtime.DownloadRecovery.ApplyConcurrency(Configuration);
         // 下载由 FMCore 统一发起，在这里补上镜像要求的 UA：名称固定、版本随发布更新。
         FMCore.Downloads.FileDownloader.UserAgent = Infrastructure.Runtime.CommunitySource.UserAgent;
         // 中文名默认开启，设置里关掉后本次启动不再请求 MC 百科。

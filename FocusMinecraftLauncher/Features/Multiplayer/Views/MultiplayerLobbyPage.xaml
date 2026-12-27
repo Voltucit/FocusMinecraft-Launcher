@@ -11,7 +11,7 @@
                 <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                     <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
-                        <TextBlock Text="你仍在房间中" FontWeight="SemiBold"/>
+                        <TextBlock Text="{Binding RoomSummary}" FontWeight="SemiBold"/>
                         <TextBlock Text="{Binding RoomTitle}" TextTrimming="CharacterEllipsis" ToolTip="{Binding RoomTitle}" Style="{StaticResource Caption}" Margin="0,4,0,0"/>
                     </StackPanel>
                     <fluent:Button Grid.Column="1" Content="返回房间" Command="{Binding ReturnToRoom}" Style="{StaticResource PrimaryButton}" IsDefault="{Binding HasRoom}"/>
@@ -29,18 +29,20 @@
                                     </StackPanel>
                                     <fluent:Button Grid.Column="2" Content="切换账号" Command="{Binding OpenAccounts}" Style="{StaticResource QuietButton}"/>
                                 </Grid>
-                                <Label Foreground="{DynamicResource AppText}" Content="房间名称" Target="{Binding ElementName=RoomNameBox}" Padding="0" Margin="0,0,0,8"/>
-                                <TextBox x:Name="RoomNameBox" Text="{Binding RoomName, UpdateSourceTrigger=PropertyChanged}" MaxLength="48" AutomationProperties.Name="房间名称"/>
-                                <TextBlock Text="{Binding RoomNameError}" Style="{StaticResource ErrorMessage}" Margin="0,6,0,0"/>
-
-                                <Label Foreground="{DynamicResource AppText}" Content="人数上限（含房主）" Target="{Binding ElementName=PlayerLimitBox}" Padding="0" Margin="0,20,0,8"/>
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBox x:Name="PlayerLimitBox" Text="{Binding PlayerLimit, UpdateSourceTrigger=PropertyChanged}" InputScope="Number" MaxLength="3"
-                                        Width="144" VerticalContentAlignment="Center" AutomationProperties.Name="人数上限，包含房主" AutomationProperties.HelpText="输入 2 到 128 之间的整数"/>
-                                    <TextBlock Text="2–128 人" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                                <TextBlock Text="创建后进入存档并开放局域网，房间码会自动生成。&#x0A;原版默认最多支持 8 人联机（含房主），可通过 Mod 提高人数上限。" Style="{StaticResource Caption}" TextWrapping="Wrap"
+                                           Visibility="{Binding IsTerracotta, Converter={StaticResource BoolVisibility}}"/>
+                                <StackPanel Visibility="{Binding IsEasyTier, Converter={StaticResource BoolVisibility}}">
+                                    <Label Foreground="{DynamicResource AppText}" Content="房间名称" Target="{Binding ElementName=RoomNameBox}" Padding="0" Margin="0,0,0,8"/>
+                                    <TextBox x:Name="RoomNameBox" Text="{Binding RoomName, UpdateSourceTrigger=PropertyChanged}" MaxLength="48" AutomationProperties.Name="房间名称"/>
+                                    <TextBlock Text="{Binding RoomNameError}" Style="{StaticResource ErrorMessage}" Margin="0,6,0,0"/>
+                                    <Label Foreground="{DynamicResource AppText}" Content="人数上限（含房主）" Target="{Binding ElementName=PlayerLimitBox}" Padding="0" Margin="0,20,0,8"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBox x:Name="PlayerLimitBox" Text="{Binding PlayerLimit, UpdateSourceTrigger=PropertyChanged}" InputScope="Number" MaxLength="3"
+                                            Width="144" VerticalContentAlignment="Center" AutomationProperties.Name="人数上限，包含房主" AutomationProperties.HelpText="输入 2 到 128 之间的整数"/>
+                                        <TextBlock Text="2–128 人" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                                    </StackPanel>
+                                    <TextBlock Text="{Binding PlayerLimitError}" Style="{StaticResource ErrorMessage}" Margin="0,6,0,0"/>
                                 </StackPanel>
-                                <TextBlock Text="{Binding PlayerLimitError}" Style="{StaticResource ErrorMessage}" Margin="0,6,0,0"/>
-
                                 <fluent:Button Content="创建房间" Command="{Binding CreateRoom}" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Left" IsDefault="True"
                                     MinWidth="144" Margin="0,24,0,0"/>
                             </StackPanel>
@@ -49,17 +51,18 @@
                             <StackPanel KeyboardNavigation.TabNavigation="Local">
                                 <Grid Margin="0,0,0,8">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                    <Label Foreground="{DynamicResource AppText}" Content="邀请信息" Target="{Binding ElementName=InvitationBox}" Padding="0" VerticalAlignment="Center"/>
+                                    <Label Foreground="{DynamicResource AppText}" Content="{Binding InvitationLabel}" Target="{Binding ElementName=InvitationBox}" Padding="0" VerticalAlignment="Center"/>
                                     <fluent:Button Grid.Column="1" Content="粘贴" Command="{Binding PasteInvitation}" Style="{StaticResource QuietButton}"/>
                                 </Grid>
                                 <TextBox x:Name="InvitationBox" Text="{Binding Invitation, UpdateSourceTrigger=PropertyChanged}" TextWrapping="Wrap" AcceptsReturn="True"
-                                    MinHeight="96" MaxHeight="140" VerticalScrollBarVisibility="Auto" MaxLength="8192" AutomationProperties.Name="房间邀请信息"/>
+                                    MinHeight="44" MaxHeight="140" VerticalScrollBarVisibility="Auto" MaxLength="8192" AutomationProperties.Name="{Binding InvitationLabel}"/>
                                 <TextBlock Text="{Binding InvitationError}" Style="{StaticResource ErrorMessage}" Margin="0,8,0,0"/>
                                 <fluent:Button Content="加入房间" Command="{Binding JoinRoom}" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Left" IsDefault="True"
                                     MinWidth="144" Margin="0,24,0,0"/>
                             </StackPanel>
                         </TabItem>
                     </TabControl>
+                    <TextBlock Text="{Binding AttributionText}" Style="{StaticResource Caption}" Margin="0,20,0,0"/>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

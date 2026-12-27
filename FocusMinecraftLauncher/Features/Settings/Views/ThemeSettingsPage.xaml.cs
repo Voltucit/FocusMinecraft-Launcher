@@ -9,7 +9,30 @@ namespace FocusMinecraftLauncher.Features.Settings.Views;
 /// <summary>设置内的主题子页，使用父页面的共享设置状态。</summary>
 public partial class ThemeSettingsPage : UserControl
 {
-    public ThemeSettingsPage() => InitializeComponent();
+    public ThemeSettingsPage()
+    {
+        InitializeComponent();
+        Loaded += (_, _) => Attach(DataContext as ViewModels.SettingsViewModel);
+        Unloaded += (_, _) => Attach(null);
+    }
+
+    private ViewModels.SettingsViewModel? _viewModel;
+
+    private void Attach(ViewModels.SettingsViewModel? viewModel)
+    {
+        if (ReferenceEquals(_viewModel, viewModel)) return;
+        if (_viewModel is not null) _viewModel.WallpaperFilterChanged -= WallpaperFilterChanged;
+        _viewModel = viewModel;
+        if (_viewModel is not null) _viewModel.WallpaperFilterChanged += WallpaperFilterChanged;
+    }
+
+    private void WallpaperFilterChanged()
+    {
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (WallpaperList.IsVisible) UiMotion.Arrive(WallpaperList, 4, vertical: true);
+        }), System.Windows.Threading.DispatcherPriority.Render);
+    }
 
     private void WallpaperList_OnPreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {

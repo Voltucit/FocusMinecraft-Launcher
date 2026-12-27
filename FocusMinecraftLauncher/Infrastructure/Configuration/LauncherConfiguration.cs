@@ -30,6 +30,17 @@ public sealed class LauncherConfiguration
     public string MinecraftDirectory => Path.Combine(BaseDirectory, ".minecraft");
     public string LauncherFile => Path.Combine(ConfigDirectory, "Launcher_config.json");
     public string AccountFile => Path.Combine(ConfigDirectory, "account_config.json");
+    public const int DownloadLimit = FMCore.Downloads.FileDownloader.MaximumConcurrency;
+    public bool AutomaticDownloadThreads
+    {
+        get
+        {
+            // 旧版没有模式字段，设置页也会顺带写入默认值 16。保留曾主动调过的非默认值。
+            lock (_gate)
+                return Boolean(_launcher["downloads"]?["automaticConcurrency"], MaximumDownloadThreads == 16);
+        }
+    }
+
     public int MaximumDownloadThreads
     {
         get
@@ -39,8 +50,8 @@ public sealed class LauncherConfiguration
                 var value = _launcher["downloads"]?["maximumThreads"];
                 // 设置页直接写入 int，旧配置里的小数形式也能继续读取。
                 if (value is JsonValue json && json.TryGetValue<int>(out var threads))
-                    return Math.Clamp(threads, 1, 64);
-                return (int)Math.Clamp(Number(value, 16), 1, 64);
+                    return Math.Clamp(threads, 1, DownloadLimit);
+                return (int)Math.Clamp(Number(value, 16), 1, DownloadLimit);
             }
         }
     }

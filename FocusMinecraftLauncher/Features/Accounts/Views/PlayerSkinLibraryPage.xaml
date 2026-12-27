@@ -1,0 +1,356 @@
+<UserControl x:Class="FocusMinecraftLauncher.Features.Accounts.Views.PlayerSkinLibraryPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:fluent="http://schemas.lepo.co/wpfui/2022/xaml"
+             xmlns:ui="clr-namespace:FocusMinecraftLauncher.Presentation.Controls"
+             xmlns:accounts="clr-namespace:FocusMinecraftLauncher.Features.Accounts.Controls"
+             Focusable="False" Background="Transparent" AllowDrop="True"
+             Loaded="OpenLibrary" PreviewKeyDown="HandleEscape" PreviewDragOver="DragFiles" PreviewDrop="DropFiles">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="SkinGalleryResources.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+            <DataTemplate x:Key="LookRow">
+                <Border BorderThickness="0,0,0,1" BorderBrush="{DynamicResource SubtleBorder}" Padding="0,9">
+                    <DockPanel>
+                        <Image DockPanel.Dock="Left" Source="{Binding Head}" Width="34" Height="34" Margin="0,0,10,0"
+                               RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="8,0,0,0">
+                            <fluent:Button Content="试穿" Padding="10,4" CommandParameter="{Binding}"
+                                           Command="{Binding DataContext.PreviewLook, RelativeSource={RelativeSource AncestorType=ItemsControl}}"/>
+                            <fluent:Button Content="删除" Padding="10,4" Margin="6,0,0,0" Style="{StaticResource QuietButton}"
+                                           Command="{Binding DataContext.RemoveLook, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                           CommandParameter="{Binding}"/>
+                        </StackPanel>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"/>
+                            <TextBlock Text="{Binding Details}" Style="{StaticResource Caption}" ToolTip="{Binding Details}"
+                                       TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="0,3,0,0"/>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+            </DataTemplate>
+        </ResourceDictionary>
+    </UserControl.Resources>
+    <Grid Margin="32,24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <DockPanel Margin="0,0,0,20">
+            <fluent:Button x:Name="BackButton" DockPanel.Dock="Left" Style="{StaticResource QuietButton}"
+                           Click="ReturnToAccounts" AutomationProperties.Name="返回账号" ToolTip="返回账号"
+                           IsEnabled="{Binding CanReturn}" Padding="10" Margin="0,0,10,0">
+                <Path Width="18" Height="18" Stretch="Uniform" Data="M10,2 L2,10 10,18 M2,10 H19"
+                      Stroke="{DynamicResource AppText}" StrokeThickness="1.8" StrokeLineJoin="Round"
+                      StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+            </fluent:Button>
+            <TextBlock DockPanel.Dock="Left" Text="本地皮肤库" Style="{StaticResource PageTitle}" VerticalAlignment="Center"/>
+            <fluent:Button DockPanel.Dock="Left" Content="{Binding WardrobeLabel}" Command="{Binding ToggleWardrobe}" Margin="12,0,0,0"
+                           Visibility="{Binding HasTarget, Converter={StaticResource BoolVisibility}}" Padding="10,5"/>
+            <DockPanel HorizontalAlignment="Right" IsEnabled="{Binding CanBrowse}" Margin="16,0,0,0"
+                       Visibility="{Binding WardrobeOpen, Converter={StaticResource NotVisibility}}">
+                <fluent:Button DockPanel.Dock="Right" Content="导入 PNG" Click="PickFiles" Margin="12,0,0,0"
+                               ToolTip="选择一张或多张皮肤，也可以直接拖入 PNG"/>
+                <fluent:Button DockPanel.Dock="Right" Margin="8,0,0,0" Content="获取" Command="{Binding Lookup}"
+                               ToolTip="获取公开皮肤并加入皮肤库"/>
+                <fluent:TextBox Text="{Binding Query, UpdateSourceTrigger=PropertyChanged}" MaxWidth="220" MaxLength="48"
+                                Tag="正版玩家名或 UUID" AutomationProperties.Name="正版玩家名或 UUID">
+                    <fluent:TextBox.InputBindings><KeyBinding Key="Enter" Command="{Binding Lookup}"/></fluent:TextBox.InputBindings>
+                </fluent:TextBox>
+            </DockPanel>
+        </DockPanel>
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="2*" MinWidth="282" MaxWidth="396"/>
+                <ColumnDefinition Width="24"/>
+                <ColumnDefinition Width="3*"/>
+            </Grid.ColumnDefinitions>
+            <Grid Visibility="{Binding Managing, Converter={StaticResource NotVisibility}}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <DockPanel Margin="0,0,0,12">
+                    <fluent:Button DockPanel.Dock="Right" Content="添加到皮肤库" Command="{Binding AddAccountSkin}" Padding="10,6" Margin="8,0,0,0"
+                                   ToolTip="将此账号正在使用的皮肤添加到皮肤库。点击皮肤卡片上的星标即可收藏。" ToolTipService.ShowOnDisabled="True"/>
+                    <TextBlock Text="{Binding TargetLabel}" ToolTip="{Binding TargetLabel}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                </DockPanel>
+
+                <accounts:PlayerModelView Grid.Row="1" Height="Auto" TryOn="True" Account="{Binding DisplayAccount}" PreviewSkin="{Binding Preview}"
+                                          Visibility="{Binding ShowPreviewHint, Converter={StaticResource NotVisibility}}"/>
+                <Border Grid.Row="1" Background="{DynamicResource Surface}" CornerRadius="{DynamicResource Radius12}"
+                        Visibility="{Binding ShowPreviewHint, Converter={StaticResource BoolVisibility}}">
+                    <TextBlock Text="选择右侧的皮肤试穿" Style="{StaticResource Muted}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+                <StackPanel Grid.Row="2" Margin="0,10,0,0" Visibility="{Binding ShowDetails, Converter={StaticResource BoolVisibility}}">
+                    <DockPanel>
+                        <fluent:Button DockPanel.Dock="Right" Content="取消试穿" Style="{StaticResource QuietButton}" Command="{Binding ShowCurrent}"
+                                       Padding="8,4" Visibility="{Binding HasSelection, Converter={StaticResource BoolVisibility}}"/>
+                        <TextBlock DockPanel.Dock="Right" Text="使用中" VerticalAlignment="Center" Foreground="{DynamicResource AccentText}"
+                                   FontWeight="SemiBold" Margin="6,0" Visibility="{Binding Application.Current, Converter={StaticResource BoolVisibility}}"/>
+                        <TextBlock Text="{Binding PreviewTitle}" Style="{StaticResource SectionTitle}" TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" ToolTip="{Binding PreviewTitle}"/>
+                    </DockPanel>
+                    <DockPanel Margin="0,6,0,0" Visibility="{Binding HasSelection, Converter={StaticResource BoolVisibility}}"
+                               IsEnabled="{Binding CanBrowse}">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <fluent:Button Content="编辑" Style="{StaticResource QuietButton}" Padding="8,4" Command="{Binding Edit}"/>
+                            <fluent:Button Content="导出" Style="{StaticResource QuietButton}" Padding="8,4" Click="ExportFile" IsEnabled="{Binding CanPreview}"/>
+                            <fluent:Button Content="从库中删除" Style="{StaticResource DangerButton}" Padding="8,4" Command="{Binding Delete}"
+                                           ToolTip="删除选中的库内文件。只想取消收藏时，请点卡片上的星标。"/>
+                        </StackPanel>
+                        <TextBlock Text="{Binding PreviewDetails}" Style="{StaticResource Caption}" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <DockPanel Visibility="{Binding HasSelection, Converter={StaticResource BoolVisibility}}">
+                        <fluent:Button DockPanel.Dock="Right" Content="来源" Command="{Binding OpenSource}" Padding="8,2" MinHeight="24"
+                                       Visibility="{Binding Selected.Source, Converter={StaticResource TextVisibility}, FallbackValue=Collapsed}"
+                                       ToolTip="{Binding Selected.Source}" Style="{StaticResource QuietButton}"/>
+                        <TextBlock Text="{Binding Selected.Category}" TextTrimming="CharacterEllipsis" MaxWidth="96" Margin="0,0,8,0"
+                                   Visibility="{Binding Selected.Category, Converter={StaticResource TextVisibility}, FallbackValue=Collapsed}"
+                                   VerticalAlignment="Center" ToolTip="{Binding Selected.Category}" Style="{StaticResource Caption}" TextWrapping="NoWrap"/>
+                        <TextBlock Text="{Binding Selected.Usage}" VerticalAlignment="Center" Style="{StaticResource Caption}"
+                                   TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding Selected.Usage}"/>
+                    </DockPanel>
+                    <DockPanel Margin="0,4,0,0" Visibility="{Binding Application.Hint, Converter={StaticResource TextVisibility}}">
+                        <fluent:Button DockPanel.Dock="Right" Content="一键安装" Command="{Binding Application.InstallLoader}"
+                                       Style="{StaticResource QuietButton}" Padding="8,3" Margin="8,0,0,0" MinHeight="26"
+                                       AutomationProperties.Name="为当前游戏安装 CustomSkinLoader"
+                                       Visibility="{Binding Application.CanInstallLoader, Converter={StaticResource BoolVisibility}}"/>
+                        <TextBlock Text="{Binding Application.Hint}" Style="{StaticResource Caption}" TextWrapping="Wrap"
+                                   VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+                    </DockPanel>
+                </StackPanel>
+                <DockPanel Grid.Row="2" Margin="0,12,0,0" Visibility="{Binding Editing, Converter={StaticResource BoolVisibility}}"
+                           IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBoolean}}">
+                    <fluent:TextBox DockPanel.Dock="Bottom" Text="{Binding EditCategory, UpdateSourceTrigger=PropertyChanged}"
+                                    MaxLength="30" Margin="0,8,0,0" Tag="分类名称，留空为未分类" ClearButtonEnabled="True"
+                                    AutomationProperties.Name="分类名称"/>
+                    <CheckBox DockPanel.Dock="Right" Content="纤细手臂" IsChecked="{Binding Slim}" Margin="12,0,0,0" VerticalAlignment="Center"
+                              IsEnabled="{Binding CanChooseModel}" ToolTip="旧版长方形皮肤仅支持标准手臂" ToolTipService.ShowOnDisabled="True"/>
+                    <fluent:TextBox Text="{Binding EditName, UpdateSourceTrigger=PropertyChanged}" MaxLength="80" Tag="皮肤名称"
+                                    AutomationProperties.Name="皮肤名称" IsVisibleChanged="FocusName">
+                        <fluent:TextBox.InputBindings><KeyBinding Key="Enter" Command="{Binding Save}"/></fluent:TextBox.InputBindings>
+                    </fluent:TextBox>
+                </DockPanel>
+                <Grid Grid.Row="3" Margin="0,14,0,0">
+                    <Grid Visibility="{Binding ShowActions, Converter={StaticResource BoolVisibility}}">
+                        <fluent:Button Content="{Binding ApplyLabel}" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Stretch"
+                                       Command="{Binding Apply}" Visibility="{Binding Editing, Converter={StaticResource NotVisibility}}"/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Visibility="{Binding Editing, Converter={StaticResource BoolVisibility}}">
+                            <fluent:Button Content="取消" Command="{Binding Cancel}" Style="{StaticResource QuietButton}" Margin="0,0,8,0"/>
+                            <fluent:Button Content="保存" Command="{Binding Save}" Style="{StaticResource PrimaryButton}"/>
+                        </StackPanel>
+                    </Grid>
+                    <StackPanel Visibility="{Binding Confirming, Converter={StaticResource BoolVisibility}}">
+                        <TextBlock Text="{Binding Confirmation}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
+                            <fluent:Button Content="取消" Command="{Binding Cancel}" Style="{StaticResource QuietButton}" Margin="0,0,8,0"/>
+                            <fluent:Button Content="{Binding ConfirmText}" Command="{Binding Confirm}" Style="{StaticResource PrimaryButton}"
+                                           Visibility="{Binding Deleting, Converter={StaticResource NotVisibility}}"/>
+                            <fluent:Button Content="永久删除" Command="{Binding Confirm}" Style="{StaticResource DangerOutlineButton}"
+                                           Visibility="{Binding Deleting, Converter={StaticResource BoolVisibility}}"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Grid>
+            </Grid>
+
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                          Visibility="{Binding Managing, Converter={StaticResource BoolVisibility}}">
+                <StackPanel Margin="0,0,8,0">
+                    <DockPanel Margin="0,0,0,16">
+                        <fluent:Button DockPanel.Dock="Right" Content="{Binding SelectLabel}" Command="{Binding SelectVisible}"
+                                       Style="{StaticResource QuietButton}"/>
+                        <TextBlock Text="{Binding SelectionLabel}" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <StackPanel Visibility="{Binding BatchConfirming, Converter={StaticResource NotVisibility}}">
+                        <UniformGrid Columns="2" Margin="0,0,0,20">
+                            <fluent:Button Content="收藏" Command="{Binding SetBatchFavorite}" CommandParameter="add" Margin="0,0,4,0"/>
+                            <fluent:Button Content="取消收藏" Command="{Binding SetBatchFavorite}" CommandParameter="remove" Margin="4,0,0,0"/>
+                        </UniformGrid>
+                        <TextBlock Text="分类" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                        <DockPanel IsEnabled="{Binding CanBatch}">
+                            <fluent:Button DockPanel.Dock="Right" Content="应用" Margin="8,0,0,0" Command="{Binding SetBatchCategory}"/>
+                            <fluent:TextBox Text="{Binding BatchCategory, UpdateSourceTrigger=PropertyChanged}" MaxLength="30"
+                                            ClearButtonEnabled="True" Tag="输入分类，留空清除" AutomationProperties.Name="批量设置分类"/>
+                        </DockPanel>
+                        <fluent:Button Content="导出到文件夹" Click="ExportMarked" IsEnabled="{Binding CanBatch}"
+                                       ToolTip="同名文件会自动编号" Margin="0,24,0,8"/>
+                        <fluent:Button Content="从库中删除" Command="{Binding AskDeleteBatch}" Style="{StaticResource DangerOutlineButton}"/>
+                    </StackPanel>
+                    <StackPanel Visibility="{Binding BatchConfirming, Converter={StaticResource BoolVisibility}}">
+                        <TextBlock Text="{Binding DeleteSummary}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                        <UniformGrid Columns="2" Margin="0,16,0,0">
+                            <fluent:Button Content="取消" Command="{Binding CancelDeleteBatch}" Margin="0,0,4,0"/>
+                            <fluent:Button Content="永久删除" Command="{Binding DeleteBatch}" Margin="4,0,0,0"
+                                           Style="{StaticResource DangerOutlineButton}"/>
+                        </UniformGrid>
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+
+            <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                          IsEnabled="{Binding CanFilter}" Visibility="{Binding WardrobeOpen, Converter={StaticResource BoolVisibility}}">
+                <StackPanel Margin="0,0,10,0">
+                    <StackPanel Visibility="{Binding ShowDraft, Converter={StaticResource BoolVisibility}}">
+                        <DockPanel Margin="0,0,0,8">
+                            <TextBlock Text="保存搭配" Style="{StaticResource SectionTitle}" DockPanel.Dock="Left"/>
+                            <TextBlock Text="{Binding DraftTitle}" ToolTip="{Binding DraftTitle}" Style="{StaticResource Muted}" Margin="12,0,0,0"
+                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                        </DockPanel>
+                        <DockPanel>
+                            <fluent:Button DockPanel.Dock="Right" Content="保存" Command="{Binding SaveLook}" Margin="8,0,0,0"/>
+                            <fluent:TextBox Tag="搭配名称" Text="{Binding LookName, UpdateSourceTrigger=PropertyChanged}" MaxLength="80"
+                                            AutomationProperties.Name="搭配名称" ClearButtonEnabled="True"/>
+                        </DockPanel>
+                        <DockPanel Margin="0,6,0,0" Visibility="{Binding DisplayAccount.IsYggdrasil, Converter={StaticResource NotVisibility}}">
+                            <fluent:Button DockPanel.Dock="Right" Content="选择披风 PNG" Padding="10,4" Style="{StaticResource QuietButton}"
+                                           Visibility="{Binding LocalCape, Converter={StaticResource BoolVisibility}}" Click="PickCape"/>
+                            <CheckBox IsChecked="{Binding WearCape}" ToolTip="{Binding CapeLabel}">
+                                <TextBlock Text="{Binding CapeLabel}" TextTrimming="CharacterEllipsis"/>
+                            </CheckBox>
+                        </DockPanel>
+                    </StackPanel>
+                    <fluent:Button Content="返回搭配编辑" Command="{Binding BackToDraft}" HorizontalAlignment="Left"
+                                   Visibility="{Binding ShowDraft, Converter={StaticResource NotVisibility}}"/>
+                    <TextBlock Text="我的搭配" Style="{StaticResource SectionTitle}" Margin="0,20,0,6"/>
+                    <ItemsControl x:Name="OutfitList" ItemsSource="{Binding Outfits}" ItemTemplate="{StaticResource LookRow}"/>
+                    <TextBlock Text="还没有保存的搭配" Margin="0,6" Style="{StaticResource Muted}"
+                               Visibility="{Binding HasItems, ElementName=OutfitList, Converter={StaticResource NotVisibility}}"/>
+                    <DockPanel Margin="0,24,0,6">
+                        <fluent:Button DockPanel.Dock="Right" Content="恢复上一次" Command="{Binding RestoreLast}" Padding="12,5"
+                                       ToolTip="恢复上一次换装前的皮肤，保留当前披风"/>
+                        <TextBlock Text="换装历史" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <ItemsControl x:Name="HistoryList" ItemsSource="{Binding History}" ItemTemplate="{StaticResource LookRow}"/>
+                    <TextBlock Text="这里会保留最近 10 次换装前的皮肤。" Margin="0,6" Style="{StaticResource Muted}"
+                               Visibility="{Binding HasItems, ElementName=HistoryList, Converter={StaticResource NotVisibility}}"/>
+                </StackPanel>
+            </ScrollViewer>
+            <Grid Grid.Column="2" IsEnabled="{Binding CanFilter}" Visibility="{Binding WardrobeOpen, Converter={StaticResource NotVisibility}}">
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                <DockPanel Margin="0,0,0,8">
+                    <ListBox DockPanel.Dock="Left" Template="{StaticResource SkinLibraryListTemplate}"
+                             SelectedIndex="{Binding Scope, Mode=TwoWay}" ItemContainerStyle="{StaticResource ScopeTab}"
+                             ScrollViewer.VerticalScrollBarVisibility="Disabled" AutomationProperties.Name="筛选收藏" VerticalAlignment="Center">
+                        <ListBox.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate></ListBox.ItemsPanel>
+                        <ListBoxItem Content="{Binding AllLabel}"/>
+                        <ListBoxItem Content="{Binding FavoritesLabel}"/>
+                    </ListBox>
+                    <fluent:TextBox Text="{Binding Filter, UpdateSourceTrigger=PropertyChanged}" Margin="8,0,0,0" MaxLength="80"
+                                    Tag="筛选皮肤名称" ClearButtonEnabled="True" AutomationProperties.Name="筛选皮肤名称"/>
+                </DockPanel>
+                <DockPanel Grid.Row="1" Margin="0,0,0,12">
+                    <fluent:Button DockPanel.Dock="Right" Content="{Binding ManageLabel}" Command="{Binding ToggleManagement}"
+                                   Padding="10,6" Margin="8,0,0,0"/>
+                    <ui:AnimatedComboBox DockPanel.Dock="Right" Width="124" Style="{StaticResource ChoicePicker}" SelectedIndex="{Binding Sort, Mode=TwoWay}"
+                                         AutomationProperties.Name="皮肤排序" Margin="8,0,0,0">
+                        <ComboBoxItem Content="名称排序"/>
+                        <ComboBoxItem Content="最近添加"/>
+                        <ComboBoxItem Content="最近使用"/>
+                        <ComboBoxItem Content="使用次数"/>
+                    </ui:AnimatedComboBox>
+                    <ui:AnimatedComboBox Style="{StaticResource ChoicePicker}" ItemsSource="{Binding Categories}" SelectedItem="{Binding Category, Mode=TwoWay}"
+                                         ToolTip="{Binding Category}" AutomationProperties.Name="按分类筛选">
+                        <ui:AnimatedComboBox.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis" ToolTip="{Binding}"/>
+                            </DataTemplate>
+                        </ui:AnimatedComboBox.ItemTemplate>
+                    </ui:AnimatedComboBox>
+                </DockPanel>
+                <ListBox x:Name="CollectionList" Grid.Row="2" ScrollViewer.ScrollChanged="ScrollChanged" Margin="-4,-4,-4,0" ItemsSource="{Binding Skins}"
+                         Template="{StaticResource SkinLibraryListTemplate}"
+                         SelectedItem="{Binding Selected, Mode=TwoWay}" ItemContainerStyle="{StaticResource SkinCard}"
+                         IsSynchronizedWithCurrentItem="False" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.CanContentScroll="False"
+                         AutomationProperties.Name="玩家皮肤" KeyboardNavigation.DirectionalNavigation="Contained">
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate><WrapPanel ItemWidth="132" ItemHeight="218" SizeChanged="ResizeGallery"/></ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Grid>
+                                <StackPanel Margin="8,18,8,10">
+                                    <Grid Height="128">
+                                        <Path Style="{StaticResource SkinLoading}" Visibility="{Binding Card.Loading, Converter={StaticResource BoolVisibility}}"/>
+                                        <Image Source="{Binding Card.Picture.Image}" Width="64" Stretch="Fill"
+                                               RenderOptions.BitmapScalingMode="NearestNeighbor" IsHitTestVisible="False"/>
+                                    </Grid>
+                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" Margin="0,8,0,0" TextAlignment="Center"
+                                               TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"/>
+                                    <TextBlock Style="{StaticResource Caption}" TextAlignment="Center" Margin="0,2,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis">
+                                        <Run Text="{Binding Model, Mode=OneWay}"/>  <Run Text="{Binding Card.Size, Mode=OneWay}"/>
+                                    </TextBlock>
+                                </StackPanel>
+                                <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="5" Padding="6,3"
+                                        IsHitTestVisible="False" CornerRadius="{DynamicResource Radius6}" Background="{DynamicResource Surface}"
+                                        Visibility="{Binding Card.Current, Converter={StaticResource BoolVisibility}}">
+                                    <TextBlock Text="使用中" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AccentText}"/>
+                                </Border>
+                                <fluent:Button Style="{StaticResource QuietButton}" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                               MinWidth="0" MinHeight="0" Width="32" Height="32" Padding="6" Margin="1"
+                                               Visibility="{Binding DataContext.Managing, RelativeSource={RelativeSource AncestorType=ListBox}, Converter={StaticResource NotVisibility}}"
+                                               ToolTip="{Binding FavoriteLabel}" AutomationProperties.Name="{Binding FavoriteLabel}"
+                                               Command="{Binding DataContext.ToggleFavorite, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                                               CommandParameter="{Binding}">
+                                    <Path Width="17" Height="17" Stretch="Uniform" StrokeThickness="1.6" StrokeLineJoin="Round"
+                                          Data="M10,1 L12.8,6.9 19.3,7.8 14.6,12.4 15.7,19 10,15.8 4.3,19 5.4,12.4 0.7,7.8 7.2,6.9 Z">
+                                        <Path.Style>
+                                            <Style TargetType="Path">
+                                                <Setter Property="Stroke" Value="{DynamicResource MutedText}"/>
+                                                <Setter Property="Fill" Value="Transparent"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Favorite}" Value="True">
+                                                        <Setter Property="Stroke" Value="{DynamicResource AccentText}"/>
+                                                        <Setter Property="Fill" Value="{DynamicResource AccentText}"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Path.Style>
+                                    </Path>
+                                </fluent:Button>
+                                <CheckBox IsChecked="{Binding Card.Marked, Mode=OneWay}" CommandParameter="{Binding}"
+                                          HorizontalAlignment="Stretch" VerticalAlignment="Stretch" AutomationProperties.Name="{Binding Name}"
+                                          Command="{Binding DataContext.ToggleMark, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                                          Visibility="{Binding DataContext.Managing, RelativeSource={RelativeSource AncestorType=ListBox}, Converter={StaticResource BoolVisibility}}">
+                                    <CheckBox.Template>
+                                        <ControlTemplate TargetType="CheckBox">
+                                            <Border x:Name="Mark" Background="Transparent" CornerRadius="{DynamicResource Radius12}" BorderThickness="2">
+                                                <Border x:Name="Box" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="6"
+                                                        CornerRadius="5" Width="20" Height="20" Background="{DynamicResource Surface}"
+                                                        BorderThickness="1" BorderBrush="{DynamicResource MutedText}">
+                                                    <Path x:Name="Tick" Stroke="{DynamicResource AccentText}" StrokeThickness="2"
+                                                          Data="M 3,9 L 7,13 15,5" Visibility="Hidden"/>
+                                                </Border>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsChecked" Value="True">
+                                                    <Setter TargetName="Mark" Property="BorderBrush" Value="{DynamicResource AccentText}"/>
+                                                    <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource AccentText}"/>
+                                                    <Setter TargetName="Tick" Property="Visibility" Value="Visible"/>
+                                                </Trigger>
+                                                <Trigger Property="IsKeyboardFocused" Value="True">
+                                                    <Setter TargetName="Mark" Property="BorderBrush" Value="{DynamicResource FocusRing}"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </CheckBox.Template>
+                                </CheckBox>
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+                <TextBlock Grid.Row="2" Text="{Binding EmptyLabel}" IsHitTestVisible="False" Style="{StaticResource Muted}"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" Margin="12" TextAlignment="Center"
+                           Visibility="{Binding HasItems, ElementName=CollectionList, Converter={StaticResource NotVisibility}}"/>
+            </Grid>
+        </Grid>
+        <TextBlock Grid.Row="2" Text="{Binding Notice}" Margin="0,10,0,0" MinHeight="20" MaxHeight="48" TextWrapping="Wrap"
+                   TextTrimming="CharacterEllipsis" ToolTip="{Binding Notice}" AutomationProperties.LiveSetting="Polite"/>
+    </Grid>
+</UserControl>

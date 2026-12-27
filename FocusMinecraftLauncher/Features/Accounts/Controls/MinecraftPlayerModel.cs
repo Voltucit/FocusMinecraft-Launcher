@@ -15,7 +15,9 @@ internal sealed class MinecraftPlayerModel
     public AxisAngleRotation3D Pitch { get; } = new(new Vector3D(1, 0, 0), 10);
     private readonly List<(AxisAngleRotation3D Joint, double Neutral, double From, double To, double Seconds)> _joints = [];
     private const double WalkHalfPeriod = .7;
-    private bool _walking;
+    internal enum Pose { Stand, Walk, Run, Sneak }
+    private Pose _pose;
+    private readonly Model3DGroup _upper = new(), _legs = new(), _head = new();
     private int? _walkFps;
 
     internal sealed record Geometry(Model3DGroup Head, Model3DGroup Body,
@@ -23,18 +25,18 @@ internal sealed class MinecraftPlayerModel
         double ArmX, Model3DGroup? Cape);
 
     // 耗时的像素裁剪和网格生成可在线程池完成。跨线程共享只读几何，每个视口独享动作和视角。
-    internal static Geometry Prepare(byte[]? skinPng, bool slim, byte[]? capePng)
+    internal static Geometry Prepare(byte[]? skinPng, bool slim, byte[]? capePng, bool outer = true)
     {
         var skin = skinPng == null ? Atlas.Steve() : Atlas.Decode(skinPng, false);
         var modern = skin.Height == skin.Width;
         var armWidth = slim && skinPng != null && modern ? 3 : 4;
         var armX = 4 + armWidth / 2.0;
-        var head = Part(skin, 0, 28, 0, 8, 8, 8, 0, 0, 32, 0, .5, true);
-        var body = Part(skin, 0, 18, 0, 8, 12, 4, 16, 16, 16, 32, .25, modern);
-        var rightArm = Part(skin, -armX, 18, 0, armWidth, 12, 4, 40, 16, 40, 32, .25, modern);
-        var leftArm = Part(skin, armX, 18, 0, armWidth, 12, 4, modern ? 32 : 40, modern ? 48 : 16, 48, 48, .25, modern, !modern);
-        var rightLeg = Part(skin, -2, 6, 0, 4, 12, 4, 0, 16, 0, 32, .25, modern);
-        var leftLeg = Part(skin, 2, 6, 0, 4, 12, 4, modern ? 16 : 0, modern ? 48 : 16, 0, 48, .25, modern, !modern);
+        var head = Part(skin, 0, 28, 0, 8, 8, 8, 0, 0, 32, 0, .5, outer);
+        var body = Part(skin, 0, 18, 0, 8, 12, 4, 16, 16, 16, 32, .25, outer && modern);
+        var rightArm = Part(skin, -armX, 18, 0, armWidth, 12, 4, 40, 16, 40, 32, .25, outer && modern);
+        var leftArm = Part(skin, armX, 18, 0, armWidth, 12, 4, modern ? 32 : 40, modern ? 48 : 16, 48, 48, .25, outer && modern, !modern);
+        var rightLeg = Part(skin, -2, 6, 0, 4, 12, 4, 0, 16, 0, 32, .25, outer && modern);
+        var leftLeg = Part(skin, 2, 6, 0, 4, 12, 4, modern ? 16 : 0, modern ? 48 : 16, 0, 48, .25, outer && modern, !modern);
         Model3DGroup? flipped = null;
         if (capePng != null)
         {
@@ -54,16 +56,19 @@ internal sealed class MinecraftPlayerModel
     internal MinecraftPlayerModel(Geometry geometry)
     {
         var parts = new Model3DGroup();
-        void Attach(Model3DGroup part, Transform3D joint) =>
-            parts.Children.Add(new Model3DGroup { Children = { part }, Transform = joint });
-        parts.Children.Add(geometry.Head);
-        parts.Children.Add(geometry.Body);
-        Attach(geometry.RightArm, ArmJoints(-geometry.ArmX));
-        Attach(geometry.LeftArm, ArmJoints(geometry.ArmX));
-        Attach(geometry.RightLeg, Joint(1, 0, 0, -2, 12, 0, -28, 28, WalkHalfPeriod));
-        Attach(geometry.LeftLeg, Joint(1, 0, 0, 2, 12, 0, 28, -28, WalkHalfPeriod));
+        static void Attach(Model3DGroup group, Model3DGroup part, Transform3D joint) =>
+            group.Children.Add(new Model3DGroup { Children = { part }, Transform = joint });
+        _head.Children.Add(geometry.Head);
+        _upper.Children.Add(_head);
+        _upper.Children.Add(geometry.Body);
+        Attach(_upper, geometry.RightArm, ArmJoints(-geometry.ArmX));
+        Attach(_upper, geometry.LeftArm, ArmJoints(geometry.ArmX));
+        Attach(_legs, geometry.RightLeg, Joint(1, 0, 0, -2, 12, 0, -28, 28, WalkHalfPeriod));
+        Attach(_legs, geometry.LeftLeg, Joint(1, 0, 0, 2, 12, 0, 28, -28, WalkHalfPeriod));
         if (geometry.Cape != null)
-            Attach(geometry.Cape, Joint(1, 0, 0, 0, 24, -2.4, 8, 16, WalkHalfPeriod, 12));
+            Attach(_upper, geometry.Cape, Joint(1, 0, 0, 0, 24, -2.4, 8, 16, WalkHalfPeriod, 12));
+        parts.Children.Add(_upper);
+        parts.Children.Add(_legs);
         var view = new Transform3DGroup();
         view.Children.Add(new TranslateTransform3D(0, -16, 0));
         view.Children.Add(new RotateTransform3D(Yaw));
@@ -89,15 +94,30 @@ internal sealed class MinecraftPlayerModel
         return new RotateTransform3D(joint, x, y, z);
     }
 
-    public void SetWalking(bool enabled, int? frameRate = null)
+    public void SetWalking(bool enabled, int? frameRate = null) =>
+        SetPose(enabled ? Pose.Walk : Pose.Stand, frameRate);
+
+    internal void SetPose(Pose pose, int? frameRate = null)
     {
-        if (_walking == enabled && (!enabled || frameRate == _walkFps)) return;
-        _walking = enabled;
+        if (_pose == pose && frameRate == _walkFps) return;
+        _pose = pose;
         _walkFps = frameRate;
-        foreach (var (joint, rest, from, to, seconds) in _joints)
+        // 潜行时双脚留在原地，躯干绕髋关节前倾，头部绕颈部反向转动，保持平视。
+        bool sneak = pose == Pose.Sneak;
+        static RotateTransform3D Tilt(double angle, double y) =>
+            new(new AxisAngleRotation3D(new Vector3D(1, 0, 0), angle), 0, y, 0);
+        _legs.Transform = sneak ? Tilt(-14, 0) : Transform3D.Identity;
+        _upper.Transform = sneak ? new Transform3DGroup
         {
+            Children = { Tilt(26, 12), new TranslateTransform3D(0, -.36, -2.9) }
+        } : Transform3D.Identity;
+        _head.Transform = sneak ? Tilt(-26, 24) : Transform3D.Identity;
+        foreach (var (joint, rest, from, to, halfPeriod) in _joints)
+        {
+            var seconds = pose == Pose.Run ? halfPeriod * .5 : halfPeriod;
+            var stride = pose == Pose.Run ? 1.7 : 1;
             DoubleAnimationUsingKeyFrames? animation = null;
-            if (enabled)
+            if (pose is Pose.Walk or Pose.Run)
             {
                 animation = new DoubleAnimationUsingKeyFrames
                 {
@@ -106,8 +126,8 @@ internal sealed class MinecraftPlayerModel
                 if (frameRate.HasValue) Timeline.SetDesiredFrameRate(animation, frameRate);
                 // 从静止姿态开始并回到同一姿态，不在开关或循环边界突然跳到摆动端点。
                 animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(rest, KeyTime.FromTimeSpan(TimeSpan.Zero)));
-                AddFrame(to, seconds * .5, EasingMode.EaseOut);
-                AddFrame(from, seconds * 1.5, EasingMode.EaseInOut);
+                AddFrame(rest + (to - rest) * stride, seconds * .5, EasingMode.EaseOut);
+                AddFrame(rest + (from - rest) * stride, seconds * 1.5, EasingMode.EaseInOut);
                 AddFrame(rest, seconds * 2, EasingMode.EaseIn);
 
                 void AddFrame(double value, double time, EasingMode easing) => animation.KeyFrames.Add(new EasingDoubleKeyFrame(value,

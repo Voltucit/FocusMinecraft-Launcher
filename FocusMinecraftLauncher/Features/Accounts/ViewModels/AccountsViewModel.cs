@@ -24,11 +24,16 @@ public sealed class AccountsViewModel : ObservableObject, IDisposable
             if (Set(ref _selected, value))
             {
                 CancelRenameEditor();
+                AccountActions = value == null ? null : new(Session, value,
+                    () => CanManage && ReferenceEquals(Selected, value),
+                    () => BeginRename(value), (message, _) => { if (ReferenceEquals(Selected, value)) Notice = message; });
+                Changed(nameof(AccountActions));
                 if (value is { IsOnline: false }) _ = Session.RefreshLocalSkinAsync(value);
             }
             ConfirmRemove = false; Changed(nameof(HasSelection));
         }
     }
+    public AccountActionsViewModel? AccountActions { get; private set; }
     public bool HasSelection => Selected != null;
     public bool IsCompact { get => _compact; set => Set(ref _compact, value); }
     public bool ConfirmRemove { get => _remove; set => Set(ref _remove, value); }
@@ -49,11 +54,9 @@ public sealed class AccountsViewModel : ObservableObject, IDisposable
     /// <summary>离线账号的 UUID 常被服务器白名单或插件使用，提供一键复制。</summary>
     public UiCommand CopyUuid { get; }
     public UiCommand Relogin { get; }
-    public UiCommand RefreshProfile { get; }
     public UiCommand RequestRemove { get; }
     public UiCommand Remove { get; }
     public UiCommand CancelRemove { get; }
-    public UiCommand ShowRename { get; }
     public UiCommand SaveRename { get; }
     public UiCommand CancelRename { get; }
 
@@ -101,7 +104,6 @@ public sealed class AccountsViewModel : ObservableObject, IDisposable
         Session = session; Selected = session.CurrentAccount;
         ShowAdd = new(_ => ChooseAccountType(), _ => CanManage);
         AddMicrosoft = new(async _ => { CancelRenameEditor(); Notice = ""; await session.LoginMicrosoftAsync(); Selected = session.CurrentAccount; }, _ => CanManage);
-        ShowRename = new(_=>BeginRename(),_=>Selected is {IsMicrosoft:false,IsYggdrasil:false}&&CanManage);
         SaveRename = new(async _=>await SaveRenameAsync(),_=>IsRenaming&&CanManage&&_renameTarget!=null&&RenameName.Trim()!=_renameTarget.Name);
         CancelRename = new(_=>CancelRenameEditor(),_=>!_savingRename);
         SetDefault = new(_ => { if (Selected is { } account) { session.SetDefaultAccount(account); Notice = "已设为默认账号。"; } },
@@ -119,20 +121,13 @@ public sealed class AccountsViewModel : ObservableObject, IDisposable
             catch (ExternalException) { Notice = "无法写入剪贴板，请手动复制。"; }
             catch (InvalidOperationException) { Notice = "无法写入剪贴板，请手动复制。"; }
         }, _ => Selected is { IsMicrosoft: false } && Selected.Uuid != Guid.Empty);
-        Relogin = new(async _ => { Notice = ""; await session.LoginMicrosoftAsync(Selected); }, _ => Selected is { IsMicrosoft: true, IsRestoring: false } && CanManage);
-        RefreshProfile = new(async _ =>
-        {
-            if (Selected is not { } account) return;
-            Notice = "";
-            var refreshed = await session.RefreshProfileAsync(account);
-            Notice = refreshed ? "资料已刷新。" : "资料刷新未完成，请重新登录后重试。";
-        }, _ => Selected is { IsOnline: true, IsSkinLoading: false, IsRestoring: false } && CanManage);
+        Relogin = new(async _ => { Notice = ""; await session.ReloginAsync(Selected); }, _ => Selected is { CanRelogin: true, IsRestoring: false } && CanManage);
         OpenLogin = new(_ =>
         {
             try { Process.Start(new ProcessStartInfo(session.LoginUri!.AbsoluteUri) { UseShellExecute = true }); }
             catch (Win32Exception) { Notice = "无法打开浏览器，请手动打开授权网址。"; }
         }, _ => session.LoginUri is { Scheme: "https" });
-        CancelLogin = new(_ => session.CancelMicrosoftLogin(), _ => session.IsAuthenticating);
+        CancelLogin = new(_ => session.CancelLogin(), _ => session.IsAuthenticating);
         CopyLoginCode = new(_ =>
         {
             if (session.LoginCode.Length == 0) return;
@@ -163,10 +158,17 @@ public sealed class AccountsViewModel : ObservableObject, IDisposable
             case Presentation.Dialogs.AccountTypeDialog.Choice.Microsoft:
                 if (AddMicrosoft.CanExecute(null)) AddMicrosoft.Execute(null);
                 break;
+            case Presentation.Dialogs.AccountTypeDialog.Choice.LittleSkin:
+                if (CanManage && await Session.LoginLittleSkinAsync() is { } player)
+                {
+                    Selected = player;
+                    Notice = $"已登录 LittleSkin 角色 {player.Name}。";
+                }
+                break;
             case Presentation.Dialogs.AccountTypeDialog.Choice.Offline:
                 AddOfflineAccount(request.Name);
                 break;
-            default:
+            case Presentation.Dialogs.AccountTypeDialog.Choice.Yggdrasil:
                 await LoginYggdrasilAsync(request.Server, request.Login, request.Password);
                 break;
         }

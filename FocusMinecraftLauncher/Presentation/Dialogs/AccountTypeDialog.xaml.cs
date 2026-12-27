@@ -1,8 +1,8 @@
 using System;
-using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using FocusMinecraftLauncher.Infrastructure.Authentication;
 using FocusMinecraftLauncher.Presentation.Controls;
 
 namespace FocusMinecraftLauncher.Presentation.Dialogs;
@@ -13,7 +13,7 @@ public sealed record AccountRequest(AccountTypeDialog.Choice Kind, string Name, 
 /// <summary>添加账号的小向导：类型与表单都在同一个框内完成。</summary>
 public partial class AccountTypeDialog : Window
 {
-    public enum Choice { Microsoft, Offline, Yggdrasil }
+    public enum Choice { Microsoft, Offline, Yggdrasil, LittleSkin }
 
     private static readonly string[] Presets = ["LittleSkin", "自定义"];
 
@@ -23,10 +23,19 @@ public partial class AccountTypeDialog : Window
     {
         InitializeComponent();
         UiMotion.PrepareDialog(this);
+        BrowserLogin.IsEnabled = LittleSkinLoginService.IsConfigured;
+        BrowserLogin.IsChecked = BrowserLogin.IsEnabled;
+        PasswordLogin.IsChecked = !BrowserLogin.IsEnabled;
+        BrowserLogin.Checked += (_, _) => UpdateExternalForm();
+        PasswordLogin.Checked += (_, _) => UpdateExternalForm();
         ServerPreset.ItemsSource = Presets;
-        ServerPreset.SelectionChanged += (_, _) => ApplyPreset();
         ServerPreset.SelectedIndex = 0;
-        ApplyPreset();
+        ServerPreset.SelectionChanged += (_, _) =>
+        {
+            AccountBox.Clear();
+            PasswordInput.Clear();
+            UpdateExternalForm();
+        };
     }
 
     /// <summary>显示向导；取消或关闭时返回 null。</summary>
@@ -48,12 +57,7 @@ public partial class AccountTypeDialog : Window
         if (sender is not Border card || card.Tag is not string tag) return;
         // 外框的拖拽会抢走鼠标抬起事件，这里在按下时直接选中并截断冒泡。
         e.Handled = true;
-        Select(tag switch
-        {
-            "Offline" => Choice.Offline,
-            "Yggdrasil" => Choice.Yggdrasil,
-            _ => Choice.Microsoft
-        });
+        if (Enum.TryParse<Choice>(tag, out var choice)) Select(choice);
     }
 
     /// <summary>键盘操作：卡片获得焦点后按 Enter 或空格选中。</summary>
@@ -62,18 +66,13 @@ public partial class AccountTypeDialog : Window
         if (e.Key is not (Key.Enter or Key.Space)) return;
         if (sender is not Border card || card.Tag is not string tag) return;
         e.Handled = true;
-        Select(tag switch
-        {
-            "Offline" => Choice.Offline,
-            "Yggdrasil" => Choice.Yggdrasil,
-            _ => Choice.Microsoft
-        });
+        if (Enum.TryParse<Choice>(tag, out var choice)) Select(choice);
     }
 
     /// <summary>切到某个类型的表单；返回后仍可再次选择。</summary>
     public void Select(Choice choice)
     {
-        _choice = choice;
+        _choice = choice == Choice.LittleSkin ? Choice.Yggdrasil : choice;
         MicrosoftCard.Style = (Style)FindResource(_choice == Choice.Microsoft ? "TypeCardSelected" : "TypeCard");
         OfflineCard.Style = (Style)FindResource(_choice == Choice.Offline ? "TypeCardSelected" : "TypeCard");
         YggdrasilCard.Style = (Style)FindResource(_choice == Choice.Yggdrasil ? "TypeCardSelected" : "TypeCard");
@@ -82,6 +81,7 @@ public partial class AccountTypeDialog : Window
         FormStep.Visibility = Visibility.Visible;
         if (IsLoaded) UiMotion.Arrive(FormStep, 8);
         BackButton.Visibility = Visibility.Visible;
+        ContinueButton.Visibility = Visibility.Visible;
         ErrorText.Visibility = Visibility.Collapsed;
 
         OfflineForm.Visibility = _choice == Choice.Offline ? Visibility.Visible : Visibility.Collapsed;
@@ -91,20 +91,20 @@ public partial class AccountTypeDialog : Window
         Subtitle.Text = _choice switch
         {
             Choice.Offline => "填写玩家名称。",
-            Choice.Yggdrasil => "填写验证服务与账号。",
+            Choice.Yggdrasil => "选择外置账号的验证服务。",
             _ => "确认在浏览器中完成登录。"
         };
-        ContinueButton.Content = _choice switch
-        {
-            Choice.Offline => "添加",
-            Choice.Yggdrasil => "登录",
-            _ => "继续"
-        };
+        ContinueButton.Content = _choice == Choice.Offline ? "添加" : "继续";
 
         switch (_choice)
         {
             case Choice.Offline: NameBox.Focus(); break;
-            case Choice.Yggdrasil: AccountBox.Focus(); break;
+            case Choice.Yggdrasil:
+                UpdateExternalForm();
+                if (UseBrowser) ContinueButton.Focus();
+                else if (IsLittleSkin) AccountBox.Focus();
+                else ServerBox.Focus();
+                break;
             default: ContinueButton.Focus(); break;
         }
     }
@@ -117,16 +117,28 @@ public partial class AccountTypeDialog : Window
         BackButton.Visibility = Visibility.Collapsed;
         ErrorText.Visibility = Visibility.Collapsed;
         Subtitle.Text = "选择账号类型。";
-        ContinueButton.Content = "继续";
+        ContinueButton.Visibility = Visibility.Collapsed;
+        PasswordInput.Clear();
         MicrosoftCard.Style = (Style)FindResource("TypeCard");
         OfflineCard.Style = (Style)FindResource("TypeCard");
         YggdrasilCard.Style = (Style)FindResource("TypeCard");
+        var previous = _choice switch
+        {
+            Choice.Offline => OfflineCard,
+            Choice.Yggdrasil => YggdrasilCard,
+            _ => MicrosoftCard
+        };
+        previous.Focus();
     }
 
     private void Continue(object sender, RoutedEventArgs e)
     {
         switch (_choice)
         {
+            case Choice.Yggdrasil when UseBrowser:
+                Request = new AccountRequest(Choice.LittleSkin, "", "", "", "");
+                DialogResult = true;
+                return;
             case Choice.Offline:
                 {
                     var name = NameBox.Text.Trim();
@@ -138,7 +150,8 @@ public partial class AccountTypeDialog : Window
                 }
             case Choice.Yggdrasil:
                 {
-                    if (!Infrastructure.Authentication.YggdrasilSessionService.TryNormalize(ServerBox.Text, out var address, out var addressError))
+                    var server = IsLittleSkin ? YggdrasilSessionService.LittleSkin : ServerBox.Text;
+                    if (!YggdrasilSessionService.TryNormalize(server, out var address, out var addressError))
                     {
                         Fail(addressError);
                         return;
@@ -150,24 +163,29 @@ public partial class AccountTypeDialog : Window
                     DialogResult = true;
                     return;
                 }
-            default:
+            case Choice.Microsoft:
                 Request = new AccountRequest(Choice.Microsoft, "", "", "", "");
                 DialogResult = true;
                 return;
         }
     }
 
-    private void ApplyPreset()
-    {
-        var custom = ServerPreset.SelectedItem as string == "自定义";
-        ServerBox.Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
-        if (custom)
-        {
-            ServerBox.Focus();
-            return;
-        }
+    private bool IsLittleSkin => ServerPreset.SelectedIndex == 0;
+    private bool UseBrowser => IsLittleSkin && LittleSkinLoginService.IsConfigured && BrowserLogin.IsChecked == true;
 
-        ServerBox.Text = Infrastructure.Authentication.YggdrasilSessionService.LittleSkin;
+    private void UpdateExternalForm()
+    {
+        ErrorText.Visibility = Visibility.Collapsed;
+        CustomServer.Visibility = IsLittleSkin ? Visibility.Collapsed : Visibility.Visible;
+        LittleSkinMethods.Visibility = IsLittleSkin ? Visibility.Visible : Visibility.Collapsed;
+        Credentials.Visibility = UseBrowser ? Visibility.Collapsed : Visibility.Visible;
+        BrowserHint.Visibility = IsLittleSkin && (UseBrowser || !LittleSkinLoginService.IsConfigured)
+            ? Visibility.Visible : Visibility.Collapsed;
+        BrowserHint.Text = UseBrowser
+            ? "在浏览器中授权后，回到启动器选择游戏角色。"
+            : "当前版本暂未开放 LittleSkin 浏览器授权。";
+        if (UseBrowser) PasswordInput.Clear();
+        ContinueButton.Content = UseBrowser ? "打开浏览器" : "登录";
     }
 
     private void Fail(string message)

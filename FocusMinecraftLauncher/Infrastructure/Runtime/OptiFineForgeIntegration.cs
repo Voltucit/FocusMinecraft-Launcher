@@ -16,11 +16,9 @@ namespace FocusMinecraftLauncher.Infrastructure.Runtime;
 public static class OptiFineForgeIntegration
 {
     private static readonly HttpClient Metadata = new() { Timeout = TimeSpan.FromSeconds(30), MaxResponseContentBufferSize = 2 * 1024 * 1024 };
-    private static readonly HttpClient Packages = new(new HttpClientHandler { MaxAutomaticRedirections = 5 }) { Timeout = TimeSpan.FromMinutes(5) };
     static OptiFineForgeIntegration()
     {
         Metadata.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", CommunitySource.UserAgent);
-        Packages.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", CommunitySource.UserAgent);
     }
     private static readonly SemaphoreSlim CatalogLock = new(1, 1);
     private static IReadOnlyDictionary<string, OptiFineForgeSupport>? _catalog;
@@ -33,7 +31,7 @@ public static class OptiFineForgeIntegration
         try
         {
             if (_catalog != null && DateTimeOffset.UtcNow < _catalogUntil) return _catalog;
-            var html = await Metadata.GetStringAsync("https://optifine.net/downloads", token);
+            var html = await DownloadRecovery.ReadAsync(() => Metadata.GetStringAsync("https://optifine.net/downloads", token), token);
             var options = RegexOptions.IgnoreCase | RegexOptions.Singleline;
             var result = new Dictionary<string, OptiFineForgeSupport>(StringComparer.OrdinalIgnoreCase);
             foreach (Match row in Regex.Matches(html, @"<tr\b[^>]*class\s*=\s*['""][^'""]*\bdownloadLine\b[^'""]*['""][^>]*>(.*?)</tr>", options))
@@ -98,32 +96,22 @@ public static class OptiFineForgeIntegration
             {
                 if (!Uri.TryCreate(version.DownloadUrl, UriKind.Absolute, out var url) || url.Scheme != "https" || url.Host != "bmclapi2.bangbang93.com")
                     throw new InvalidDataException("OptiFine 下载地址不是当前核心提供的 BMCLAPI 地址。");
-                using var request = new HttpRequestMessage(HttpMethod.Get, url);
-                request.Headers.AcceptEncoding.ParseAdd("identity");
-                using var response = await Packages.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
-                response.EnsureSuccessStatusCode();
-                var total = response.Content.Headers.ContentLength;
-                if (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.ContentRange != null || total is <= 0 or > maximumSize
-                    || response.Content.Headers.ContentEncoding.Any(value => !value.Equals("identity", StringComparison.OrdinalIgnoreCase)))
-                    throw new InvalidDataException("OptiFine 安装包响应格式或大小无效。");
-                var clock = Stopwatch.StartNew(); long received = 0, measuredBytes = 0; double measuredAt = 0, speed = 0;
-                await using (var source = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false))
+                var clock = Stopwatch.StartNew();
+                long measuredBytes = 0;
+                double measuredAt = 0, speed = 0;
                 await using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true))
-                {
-                    var buffer = new byte[65536];
-                    progress(new(path, 0, total ?? 0));
-                    int count;
-                    while ((count = await source.ReadAsync(buffer, token).ConfigureAwait(false)) > 0)
+                    await HttpFileTransfer.DownloadAsync(url.AbsoluteUri, output, token, (received, total) =>
                     {
-                        if (received + count > maximumSize || (total.HasValue && received + count > total.Value)) throw new InvalidDataException("OptiFine 安装包超过声明大小或 64 MB。");
-                        await output.WriteAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false); received += count;
                         var elapsed = clock.Elapsed.TotalSeconds;
-                        if (elapsed - measuredAt >= .2) { speed = (received - measuredBytes) / (elapsed - measuredAt); measuredBytes = received; measuredAt = elapsed; }
+                        if (received == 0) { speed = 0; measuredAt = elapsed; measuredBytes = 0; }
+                        if (elapsed - measuredAt >= .2)
+                        {
+                            speed = (received - measuredBytes) / (elapsed - measuredAt);
+                            measuredBytes = received;
+                            measuredAt = elapsed;
+                        }
                         progress(new(path, received, total ?? 0) { BytesPerSecond = speed, TransferredBytes = received });
-                    }
-                    await output.FlushAsync(token).ConfigureAwait(false);
-                }
-                if (total.HasValue && received != total.Value) throw new InvalidDataException("OptiFine 安装包下载不完整。");
+                    }, maximum: maximumSize).ConfigureAwait(false);
                 await ValidateJarAsync(temporary, version, token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested(); File.Move(temporary, path, false);
                 return await DescribeAsync(path, version, forge, token).ConfigureAwait(false);

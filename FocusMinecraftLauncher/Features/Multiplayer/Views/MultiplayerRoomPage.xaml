@@ -32,11 +32,11 @@
                 </Grid>
             </Border>
             <StackPanel Visibility="{Binding IsHosting, Converter={StaticResource BoolVisibility}}" Margin="0,0,0,24">
-                <TextBlock Text="邀请信息" Style="{StaticResource FieldLabel}"/>
+                <TextBlock Text="{Binding InvitationLabel}" Style="{StaticResource FieldLabel}"/>
                 <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                    <TextBox Text="{Binding RoomInvitation, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" MaxHeight="96" VerticalScrollBarVisibility="Auto" Margin="0,0,12,0" AutomationProperties.Name="房间邀请信息"/>
-                    <fluent:Button Grid.Column="1" Content="复制邀请信息" Command="{Binding CopyInvitation}" AutomationProperties.Name="复制房间邀请信息"/>
+                    <TextBox Text="{Binding RoomInvitation, Mode=OneWay}" IsReadOnly="True" TextWrapping="NoWrap" Height="44" Margin="0,0,12,0" AutomationProperties.Name="陶瓦房间码"/>
+                    <fluent:Button Grid.Column="1" Content="{Binding CopyInvitationLabel}" Command="{Binding CopyInvitation}" AutomationProperties.Name="复制房间邀请信息"/>
                 </Grid>
             </StackPanel>
             <TextBlock Text="{Binding MemberHeading}" Style="{StaticResource SectionTitle}" Margin="0,0,0,8"/>
@@ -49,10 +49,12 @@
                                 <visual:PlayerHead Source="{Binding Avatar}" Width="40" Height="40" Margin="0,0,12,0" AutomationProperties.Name="玩家头像"/>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
                                     <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"/>
-                                    <TextBlock Text="{Binding IpText}" Style="{StaticResource Caption}" Margin="0,4,0,0" ToolTip="{Binding ConnectionText}"/>
+                                    <TextBlock Text="{Binding IpText}" Style="{StaticResource Caption}" Margin="0,4,0,0"
+                                               ToolTip="{Binding ConnectionText}" Visibility="{Binding DataContext.IsEasyTier, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolVisibility}}"/>
                                 </StackPanel>
                                 <TextBlock Grid.Column="2" Text="{Binding Role}" Style="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,16,0"/>
                                 <fluent:Button Grid.Column="3" Content="复制 IP" Style="{StaticResource QuietButton}"
+                                    Visibility="{Binding DataContext.IsEasyTier, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolVisibility}}"
                                     Command="{Binding DataContext.CopyMemberIp, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}"
                                     AutomationProperties.Name="复制此成员的虚拟 IP" ToolTip="复制此成员的虚拟 IP" ToolTipService.ShowOnDisabled="True"/>
                             </Grid>
@@ -66,8 +68,10 @@
                     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                     <TextBlock Text="连接方式" Style="{StaticResource Muted}" Margin="0,0,12,12"/>
                     <TextBlock Grid.Column="1" Text="{Binding ConnectionKind}" TextWrapping="Wrap" Margin="0,0,0,12"/>
-                    <TextBlock Grid.Row="1" Text="延迟" Style="{StaticResource Muted}" Margin="0,0,12,12"/>
-                    <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding ConnectionLatency}" Margin="0,0,0,12"/>
+                    <TextBlock Grid.Row="1" Text="延迟" Style="{StaticResource Muted}" Margin="0,0,12,12"
+                               Visibility="{Binding IsEasyTier, Converter={StaticResource BoolVisibility}}"/>
+                    <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding ConnectionLatency}" Margin="0,0,0,12"
+                               Visibility="{Binding IsEasyTier, Converter={StaticResource BoolVisibility}}"/>
                 </Grid>
             </visual:AnimatedExpander>
         </StackPanel>

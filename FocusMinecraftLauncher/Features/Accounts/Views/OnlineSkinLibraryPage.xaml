@@ -1,0 +1,186 @@
+<UserControl x:Class="FocusMinecraftLauncher.Features.Accounts.Views.OnlineSkinLibraryPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:fluent="http://schemas.lepo.co/wpfui/2022/xaml"
+             xmlns:ui="clr-namespace:FocusMinecraftLauncher.Presentation.Controls"
+             xmlns:accounts="clr-namespace:FocusMinecraftLauncher.Features.Accounts.Controls"
+             Focusable="False" Background="Transparent" Loaded="OpenLibrary" PreviewKeyDown="HandleEscape">
+    <UserControl.Resources>
+        <ResourceDictionary Source="SkinGalleryResources.xaml"/>
+    </UserControl.Resources>
+    <Grid Margin="32,24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+        <DockPanel Margin="0,0,0,20">
+            <fluent:Button DockPanel.Dock="Left" Style="{StaticResource QuietButton}" Padding="10" Margin="0,0,10,0"
+                           Click="ReturnToAccounts" AutomationProperties.Name="返回账号" ToolTip="返回账号"
+                           IsEnabled="{Binding Saving, Converter={StaticResource InverseBoolean}}">
+                <Path Width="18" Height="18" Stretch="Uniform" Data="M10,2 L2,10 10,18 M2,10 H19"
+                      Stroke="{DynamicResource AppText}" StrokeThickness="1.8" StrokeLineJoin="Round"
+                      StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+            </fluent:Button>
+            <TextBlock DockPanel.Dock="Left" Text="在线皮肤库" Style="{StaticResource PageTitle}" VerticalAlignment="Center"/>
+            <TextBlock DockPanel.Dock="Left" Text="LittleSkin" Style="{StaticResource Muted}" VerticalAlignment="Center" Margin="12,4,16,0"/>
+            <DockPanel MaxWidth="512" IsEnabled="{Binding CanBrowse}">
+                <fluent:Button DockPanel.Dock="Right" Content="搜索" Command="{Binding Search}" Margin="8,0,0,0"/>
+                <fluent:Button DockPanel.Dock="Right" Content="历史" Click="OpenHistory" Padding="10,4" Margin="6,0,0,0"
+                               ToolTip="查看本次启动的搜索历史" AutomationProperties.Name="搜索历史" Style="{StaticResource QuietButton}"/>
+                <fluent:TextBox x:Name="SearchBox" Text="{Binding Query, UpdateSourceTrigger=PropertyChanged}"
+                                MaxLength="64" ClearButtonEnabled="True" Tag="搜索皮肤名称" AutomationProperties.Name="搜索皮肤名称">
+                    <fluent:TextBox.InputBindings>
+                        <KeyBinding Key="Enter" Command="{Binding Search}"/>
+                    </fluent:TextBox.InputBindings>
+                </fluent:TextBox>
+            </DockPanel>
+        </DockPanel>
+
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="2*" MinWidth="262" MaxWidth="396"/>
+                <ColumnDefinition Width="24"/>
+                <ColumnDefinition Width="3*"/>
+            </Grid.ColumnDefinitions>
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <accounts:PlayerModelView Height="Auto" TryOn="True" Account="{Binding Application.Account}" PreviewSkin="{Binding Preview}">
+                    <accounts:PlayerModelView.Style>
+                        <Style TargetType="accounts:PlayerModelView">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Preview}" Value="{x:Null}">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </accounts:PlayerModelView.Style>
+                </accounts:PlayerModelView>
+                <StackPanel VerticalAlignment="Center" Margin="20" Visibility="{Binding PreviewMessage, Converter={StaticResource TextVisibility}}">
+                    <TextBlock Text="{Binding PreviewMessage}" HorizontalAlignment="Center" TextAlignment="Center"
+                               TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                    <fluent:Button Content="重新加载" Command="{Binding RetryPreview}" Margin="0,12,0,0" HorizontalAlignment="Center"
+                                   Visibility="{Binding PreviewFailed, Converter={StaticResource BoolVisibility}}"/>
+                </StackPanel>
+                <StackPanel Grid.Row="1" Margin="0,8,0,8" Visibility="{Binding Selected.Name, Converter={StaticResource TextVisibility}}">
+                    <DockPanel>
+                        <fluent:Button DockPanel.Dock="Right" Content="查看原页" ToolTip="在浏览器中打开 LittleSkin 详情页"
+                                       Style="{StaticResource QuietButton}" Padding="8,4" Command="{Binding OpenSource}"/>
+                        <TextBlock Text="{Binding Selected.Name}" ToolTip="{Binding Selected.Name}" TextTrimming="CharacterEllipsis"
+                                   Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <DockPanel>
+                        <fluent:Button DockPanel.Dock="Right" Content="更多作品" Command="{Binding ByUploader}"
+                                       Style="{StaticResource QuietButton}" Padding="8,2" MinHeight="26" ToolTip="查看这位上传者的作品"/>
+                        <TextBlock Text="{Binding Selected.Uploader}" TextWrapping="NoWrap" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding Selected.Uploader}" Style="{StaticResource Muted}"/>
+                    </DockPanel>
+                    <DockPanel>
+                        <TextBlock DockPanel.Dock="Right" Text="使用中" Foreground="{DynamicResource AccentText}" FontWeight="SemiBold"
+                                   Visibility="{Binding Application.Current, Converter={StaticResource BoolVisibility}}"/>
+                        <TextBlock Text="{Binding Selected.Description}" Style="{StaticResource Caption}"/>
+                    </DockPanel>
+                    <DockPanel Margin="0,4,0,0" Visibility="{Binding Application.Hint, Converter={StaticResource TextVisibility}}">
+                        <fluent:Button DockPanel.Dock="Right" Content="一键安装" Command="{Binding Application.InstallLoader}"
+                                       Style="{StaticResource QuietButton}" Padding="8,3" Margin="8,0,0,0" MinHeight="26"
+                                       AutomationProperties.Name="为当前游戏安装 CustomSkinLoader"
+                                       Visibility="{Binding Application.CanInstallLoader, Converter={StaticResource BoolVisibility}}"/>
+                        <TextBlock Text="{Binding Application.Hint}" Style="{StaticResource Caption}" TextWrapping="Wrap"
+                                   VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+                    </DockPanel>
+                    <TextBlock Text="{Binding Notice}" ToolTip="{Binding Notice}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
+                               MaxHeight="44" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite"
+                               Visibility="{Binding Notice, Converter={StaticResource TextVisibility}}"/>
+                </StackPanel>
+                <StackPanel Grid.Row="2" Visibility="{Binding Confirming, Converter={StaticResource NotVisibility}}">
+                    <UniformGrid Columns="2" Margin="0,0,0,6">
+                        <fluent:Button Content="{Binding AddLabel}" Command="{Binding Add}" Padding="6,4" Margin="0,0,3,0"/>
+                        <fluent:Button Content="{Binding FavoriteLabel}" Command="{Binding Favorite}" Padding="6,4" Margin="3,0,0,0"/>
+                    </UniformGrid>
+                    <fluent:Button Command="{Binding Use}" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Stretch">
+                        <TextBlock TextTrimming="CharacterEllipsis"><Run Text="{Binding Application.ApplyLabel, Mode=OneWay}"/>  <Run Text="{Binding Application.Account.Name, Mode=OneWay}"/></TextBlock>
+                    </fluent:Button>
+                </StackPanel>
+                <StackPanel Grid.Row="2" Visibility="{Binding Confirming, Converter={StaticResource BoolVisibility}}">
+                    <TextBlock Text="{Binding Confirmation}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+                        <fluent:Button Command="{Binding Cancel}" Content="取消" Style="{StaticResource QuietButton}" Margin="0,0,8,0"/>
+                        <fluent:Button Command="{Binding Confirm}" Content="{Binding Application.ConfirmText}" Style="{StaticResource PrimaryButton}"/>
+                    </StackPanel>
+                </StackPanel>
+            </Grid>
+
+            <Grid Grid.Column="2" IsEnabled="{Binding CanBrowse}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <WrapPanel Margin="0,0,0,10">
+                    <ListBox Template="{StaticResource SkinLibraryListTemplate}" ItemContainerStyle="{StaticResource ScopeTab}"
+                             SelectedIndex="{Binding Model, Mode=TwoWay}" ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                             AutomationProperties.Name="皮肤模型" VerticalAlignment="Center">
+                        <ListBox.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate></ListBox.ItemsPanel>
+                        <ListBoxItem Content="全部"/>
+                        <ListBoxItem Content="标准" ToolTip="Steve"/>
+                        <ListBoxItem Content="纤细" ToolTip="Alex"/>
+                    </ListBox>
+                    <ui:AnimatedComboBox Width="126" Margin="8,0,0,0" Style="{StaticResource ChoicePicker}"
+                                         SelectedIndex="{Binding Resolution, Mode=TwoWay}" AutomationProperties.Name="分辨率">
+                        <ComboBoxItem Content="全部尺寸"/>
+                        <ComboBoxItem Content="普通"/>
+                        <ComboBoxItem Content="高清"/>
+                    </ui:AnimatedComboBox>
+                    <ui:AnimatedComboBox Width="124" Margin="8,0,0,0" Style="{StaticResource ChoicePicker}"
+                                         SelectedIndex="{Binding Order, Mode=TwoWay}" AutomationProperties.Name="排序方式">
+                        <ComboBoxItem Content="最新上传"/>
+                        <ComboBoxItem Content="最多收藏"/>
+                    </ui:AnimatedComboBox>
+                    <fluent:Button Command="{Binding ClearUploader}" Content="{Binding UploaderFilter}" Margin="8,0,0,0" Padding="8,4"
+                                   ToolTip="清除上传者筛选" Visibility="{Binding UploaderFilter, Converter={StaticResource TextVisibility}}"/>
+                </WrapPanel>
+                <ListBox x:Name="Gallery" Grid.Row="1" Margin="-4,-4,-4,0" Template="{StaticResource SkinLibraryListTemplate}"
+                         ItemsSource="{Binding Items}" SelectedItem="{Binding Selected, Mode=TwoWay}" ItemContainerStyle="{StaticResource SkinCard}"
+                         IsSynchronizedWithCurrentItem="False" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.CanContentScroll="False"
+                         AutomationProperties.Name="LittleSkin 搜索结果" KeyboardNavigation.DirectionalNavigation="Contained">
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate><WrapPanel ItemWidth="148" SizeChanged="ResizeGallery"/></ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Margin="10,12">
+                                <Grid Height="128">
+                                    <Path Style="{StaticResource SkinLoading}" Visibility="{Binding Loading, Converter={StaticResource BoolVisibility}}"/>
+                                    <Image Source="{Binding Thumbnail}" Stretch="Uniform" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+                                    <TextBlock Text="{Binding Placeholder}" Style="{StaticResource Caption}" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                                    <Border HorizontalAlignment="Right" VerticalAlignment="Top" Background="{DynamicResource Surface}"
+                                            CornerRadius="{DynamicResource Radius10}" Padding="7,3" IsHitTestVisible="False"
+                                            Visibility="{Binding LocalLabel, Converter={StaticResource TextVisibility}}">
+                                        <TextBlock Text="{Binding LocalLabel}" FontSize="12" Foreground="{DynamicResource AccentText}" FontWeight="SemiBold"/>
+                                    </Border>
+                                </Grid>
+                                <TextBlock Text="{Binding Name}" ToolTip="{Binding Name}" FontWeight="SemiBold"
+                                           TextTrimming="CharacterEllipsis" Margin="0,10,0,0" TextAlignment="Center"/>
+                                <TextBlock Text="{Binding Description}" TextWrapping="NoWrap" Style="{StaticResource Caption}" Margin="0,2,0,0"
+                                           TextTrimming="CharacterEllipsis" TextAlignment="Center"/>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+                <TextBlock Grid.Row="1" Text="{Binding ListMessage}" Margin="12" TextWrapping="Wrap" TextAlignment="Center"
+                           VerticalAlignment="Center" IsHitTestVisible="False" AutomationProperties.LiveSetting="Polite"/>
+                <DockPanel Grid.Row="2" Margin="0,12,0,0">
+                    <fluent:Button DockPanel.Dock="Right" Content="下一页" Command="{Binding Next}" Style="{StaticResource QuietButton}"/>
+                    <fluent:Button DockPanel.Dock="Right" Content="上一页" Command="{Binding Previous}" Style="{StaticResource QuietButton}"/>
+                    <fluent:Button DockPanel.Dock="Left" Content="随机推荐" Command="{Binding Recommend}" Padding="10,4" Margin="0,0,12,0"
+                                   ToolTip="随机试穿符合筛选条件的皮肤"/>
+                    <TextBlock Text="{Binding PageLabel}" VerticalAlignment="Center" Style="{StaticResource Muted}"/>
+                </DockPanel>
+            </Grid>
+        </Grid>
+    </Grid>
+</UserControl>

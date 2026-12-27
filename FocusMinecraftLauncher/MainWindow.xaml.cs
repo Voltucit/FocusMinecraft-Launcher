@@ -192,17 +192,20 @@ public partial class MainWindow : FluentWindow
     }
     private static bool IsPack(string path)=>System.IO.File.Exists(path)&&(path.EndsWith(".mrpack",StringComparison.OrdinalIgnoreCase)||path.EndsWith(".zip",StringComparison.OrdinalIgnoreCase));
     /// <summary>拖拽目标是内容管理页时让事件继续冒泡，由该页按当前类型把 jar 或 zip 装进实例。</summary>
-    private static bool IsContentDrop(object? source,DragEventArgs e)=>
-        e.Data.GetDataPresent(DataFormats.FileDrop)
-        && e.Data.GetData(DataFormats.FileDrop) is string[] files
-        && files.Length>0
-        && files.All(path=>path.EndsWith(".jar",StringComparison.OrdinalIgnoreCase)||path.EndsWith(".zip",StringComparison.OrdinalIgnoreCase))
-        && FindContentPage(source)!=null;
-    private static Features.Home.Views.Instances.InstanceContentPage? FindContentPage(object? source)
+    private static bool IsContentDrop(object? source, DragEventArgs e)
+    {
+        if (e.Data.GetData(DataFormats.FileDrop) is not string[] { Length: > 0 } files) return false;
+        if (files.All(path => path.EndsWith(".png", StringComparison.OrdinalIgnoreCase)))
+            return FindContentPage<Features.Accounts.Views.PlayerSkinLibraryPage>(source) != null;
+        return files.All(path => path.EndsWith(".jar", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+            && FindContentPage<Features.Home.Views.Instances.InstanceContentPage>(source) != null;
+    }
+
+    private static T? FindContentPage<T>(object? source) where T : DependencyObject
     {
         for(var node=source as DependencyObject;node!=null;)
         {
-            if(node is Features.Home.Views.Instances.InstanceContentPage page)return page;
+            if(node is T page)return page;
             node=node is Visual or System.Windows.Media.Media3D.Visual3D?VisualTreeHelper.GetParent(node):LogicalTreeHelper.GetParent(node);
         }
         return null;
@@ -396,7 +399,7 @@ public partial class MainWindow : FluentWindow
             catch (Exception error)
             {
                 _stoppingNetwork = false; RestoreCancelledExit();
-                Presentation.Dialogs.MessageDialog.Show("尚未退出联机", Features.Multiplayer.Services.EasyTierWorker.Describe(error));
+                Presentation.Dialogs.MessageDialog.Show("尚未退出联机", error.GetBaseException().Message);
             }
             return;
         }

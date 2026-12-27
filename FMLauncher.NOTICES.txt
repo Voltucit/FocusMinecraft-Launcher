@@ -16,8 +16,8 @@ The application icon was contributed by 長瀬有花.
 Third-party software
 ====================
 
-FocusMinecraftCore (FMCore) 2.1.4
-https://github.com/Voltucit/FocusMinecraftCore/tree/88d0bdb208f81d0f52f5dcab4618643a48cce554
+FocusMinecraftCore (FMCore) 2.1.5
+https://github.com/Voltucit/FocusMinecraftCore/tree/0c4e737de4c42cbd1915fde97594bfac6088a2a5
 
 MIT License
 

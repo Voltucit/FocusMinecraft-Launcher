@@ -20,7 +20,7 @@ public sealed class MultiplayerViewModel : ObservableObject, IDisposable
     private readonly MultiplayerService _network = ((App)Application.Current).Multiplayer;
     private string _roomName, _invitation = "";
     private string _playerLimit;
-    private bool _isRoomPage, _roomNameEdited, _requestHosting;
+    private bool _isRoomPage, _roomNameEdited, _requestHosting, _wasEasyTier;
     private int _selectedTab;
     private PreviewAccount? _observedAccount;
     private PreviewAccount? _roomAccount;
@@ -39,22 +39,28 @@ public sealed class MultiplayerViewModel : ObservableObject, IDisposable
     public string RoomNameError => string.IsNullOrWhiteSpace(RoomName) ? "请输入房间名称。" : RoomName.Trim().Length > 48 || RoomName.Any(char.IsControl) ? "房间名称最多 48 个字符，不能包含换行。" : "";
     public string InvitationError
     {
-        get { if (string.IsNullOrWhiteSpace(Invitation)) return ""; try { _network.ReadInvitation(Invitation); return ""; } catch (FormatException e) { return e.Message; } }
+        get { if (string.IsNullOrWhiteSpace(Invitation)) return ""; try { _network.ValidateInvitation(Invitation); return ""; } catch (FormatException e) { return e.Message; } }
     }
+    public bool IsEasyTier => _network.IsEasyTier;
+    public bool IsTerracotta => !IsEasyTier;
     public bool CanEditRoom => _network.CanStart;
-    public bool CanCreate => CanEditRoom && RoomNameError.Length == 0 && PlayerLimitError.Length == 0;
+    public bool CanCreate => CanEditRoom && (!IsEasyTier || (RoomNameError.Length == 0 && PlayerLimitError.Length == 0));
     public bool CanJoin => CanEditRoom && !string.IsNullOrWhiteSpace(Invitation) && InvitationError.Length == 0;
-    public bool HasRoom => _network.HasSession;
+    public bool HasRoom => _network.HasRoom;
+    public string RoomSummary => IsConnected ? "你仍在房间中" : ConnectionStatus;
     public bool IsHosting => _network.IsHosting;
     public bool IsRoomPage { get => _isRoomPage; private set => Set(ref _isRoomPage, value); }
     public string PageTitle => IsRoomPage && RoomTitle.Length > 0 ? RoomTitle : "联机";
     public string EndRoomLabel => IsHosting ? "解散房间" : "退出房间";
     public string RoomTitle => _network.RoomTitle;
     public string RoomInvitation => _network.Snapshot.Invitation;
+    public string InvitationLabel => IsEasyTier ? "邀请信息" : "房间码";
+    public string CopyInvitationLabel => IsEasyTier ? "复制邀请信息" : "复制房间码";
+    public string AttributionText => IsEasyTier ? "联机由自建 EasyTier 节点提供" : "联机由陶瓦联机 Terracotta 提供（© burningtnt，AGPL-3.0）";
     public string MemberHeading => _network.Snapshot.MaxPlayers > 0 ? $"成员（{Members.Count} / {_network.Snapshot.MaxPlayers}）" : $"成员（{Members.Count}）";
     public string Notice => _clipboardNotice.Length > 0 ? _clipboardNotice : _network.Notice;
     public bool IsConnecting => !_network.IsStopping && (_network.IsBusy || _network.HasSession && !_network.Snapshot.Ready);
-    public bool IsConnected => _network.HasSession && _network.Snapshot.Ready;
+    public bool IsConnected => !_network.IsStopping && _network.HasSession && _network.Snapshot.Ready;
     public bool IsFailed => !_network.HasActivity && _network.Snapshot.Error.Length > 0;
     public string ConnectionStatus => _network.IsStopping ? "正在退出联机" : _network.IsBusy && !_network.HasSession ? _network.ComponentStatus : _network.Snapshot.Status;
     public string ConnectionError => _network.Snapshot.Error;
@@ -62,6 +68,9 @@ public sealed class MultiplayerViewModel : ObservableObject, IDisposable
     {
         get
         {
+            if (!IsEasyTier) return _network.DirectAddress.Length > 0
+                ? "陶瓦联机，备用直连地址 " + _network.DirectAddress
+                : "陶瓦联机（自动选择线路）";
             var remote = _network.Snapshot.Members.Where(x => !x.IsLocal).ToArray();
             if (remote.Length == 0) return "等待成员连接";
             return remote.Select(x => x.Connection).Distinct().Count() == 1 ? remote[0].Connection : "直连与中继";
@@ -71,12 +80,10 @@ public sealed class MultiplayerViewModel : ObservableObject, IDisposable
     {
         get
         {
+            if (!IsEasyTier) return "由陶瓦联机自动选择线路";
             var remote = _network.Snapshot.Members.Where(member => !member.IsLocal).ToArray();
-            // 成员端继续显示到房主的延迟，双人房间保留原始测量值。
             if (remote.FirstOrDefault(member => member.IsHost) is { } host) return host.Latency;
             if (remote.Length == 1) return remote[0].Latency;
-
-            // 房主可能有多名远端成员；用有效测量值的范围汇总，不因人数增加而丢弃数据。
             var measured = remote.Select(member => member.Latency)
                 .Where(text => text.EndsWith(" ms", StringComparison.Ordinal))
                 .Select(text => (Text: text, Milliseconds: double.TryParse(text.AsSpan(0, text.Length - 3),
@@ -105,11 +112,12 @@ public sealed class MultiplayerViewModel : ObservableObject, IDisposable
     public MultiplayerViewModel(PreviewSession session)
     {
         Session = session; _roomName = PlayerName + "的房间";
+        _wasEasyTier = IsEasyTier;
         _playerLimit = _network.PreferredMaxPlayers.ToString(CultureInfo.InvariantCulture);
         CreateRoom = new(async _ => await StartAsync(true), _ => CanCreate);
         JoinRoom = new(async _ => await StartAsync(false), _ => CanJoin);
         PasteInvitation = new(_ => Paste(), _ => CanEditRoom);
-        CopyInvitation = new(_ => Copy(RoomInvitation, "已复制邀请信息，请仅发送给受邀成员。"), _ => HasRoom && IsHosting && RoomInvitation.Length > 0);
+        CopyInvitation = new(_ => Copy(RoomInvitation, IsEasyTier ? "已复制邀请信息，请仅发送给受邀成员。" : "已复制房间码，请发送给要加入的玩家。"), _ => HasRoom && !_network.IsStopping && (IsEasyTier || IsConnected) && RoomInvitation.Length > 0);
         CopyMemberIp = new(parameter => { if (parameter is MultiplayerMember member) Copy(member.IpAddress, "已复制“" + member.Name + "”的 IP。"); }, parameter => HasRoom && parameter is MultiplayerMember { HasIpAddress: true });
         Retry = new(async _ => await StartAsync(_requestHosting), _ => IsFailed && CanEditRoom);
         CancelConnection = new(async _ => await StopAsync(false), _ => IsConnecting);
@@ -126,7 +134,7 @@ public sealed class MultiplayerViewModel : ObservableObject, IDisposable
     {
         _requestHosting = hosting; _clipboardNotice = "";
         ObserveRoomAccount(Session.CurrentAccount);
-        var task = _network.StartAsync(PlayerName, RoomName, Invitation, hosting, MemberAvatarCodec.Encode(_roomAccount?.HeadImage), ParsedPlayerLimit);
+        var task = _network.StartAsync(PlayerName, RoomName, Invitation, hosting, IsEasyTier ? MemberAvatarCodec.Encode(_roomAccount?.HeadImage) : "", ParsedPlayerLimit);
         IsRoomPage = true; Publish();
         if (!await task) { IsRoomPage = false; ObserveRoomAccount(null); _memberAvatars.Clear(); }
         Publish();
@@ -140,14 +148,26 @@ public sealed class MultiplayerViewModel : ObservableObject, IDisposable
             if (!MessageDialog.Confirm(EndRoomLabel + "？", "“" + RoomTitle + "”\n\n" + effect, EndRoomLabel, "取消")) return;
         }
         try { await _network.StopAsync(); IsRoomPage = false; }
-        catch (Exception error) { _clipboardNotice = EasyTierWorker.Describe(error); }
+        catch (Exception error) { _clipboardNotice = error.GetBaseException().Message; }
         Publish();
     }
 
     private void NetworkChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (_network.Snapshot.Ended && !_network.HasActivity) IsRoomPage = false;
-        if (!_network.HasActivity) { ObserveRoomAccount(null); _memberAvatars.Clear(); }
+        if (_wasEasyTier != IsEasyTier)
+        {
+            _wasEasyTier = IsEasyTier;
+            _invitation = "";
+            _playerLimit = _network.PreferredMaxPlayers.ToString(CultureInfo.InvariantCulture);
+            Changed(nameof(Invitation)); Changed(nameof(PlayerLimit));
+        }
+        if (!_network.HasSession) _clipboardNotice = "";
+        if (!_network.HasActivity)
+        {
+            ObserveRoomAccount(null);
+            _memberAvatars.Clear();
+            IsRoomPage = false;
+        }
         RebuildMembers(); Publish();
     }
 
@@ -188,7 +208,7 @@ public sealed class MultiplayerViewModel : ObservableObject, IDisposable
     {
         if (e.PropertyName is not (null or nameof(PreviewAccount.HeadImage))) return;
         // 继续同步加入时所选账号；在账号页切换身份不会把另一账号的头像套到当前成员上。
-        _network.UpdateLocalAvatar(MemberAvatarCodec.Encode(_roomAccount?.HeadImage));
+        if (IsEasyTier) _network.UpdateLocalAvatar(MemberAvatarCodec.Encode(_roomAccount?.HeadImage));
         RebuildMembers();
     }
     private void Copy(string value, string message)

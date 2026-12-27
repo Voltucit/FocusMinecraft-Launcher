@@ -42,12 +42,15 @@ public sealed partial class PreviewSession
                     if (parent == null)
                     {
                         Report(task, "检查缺少的游戏配置");
-                        var official = await MinecraftInstaller.GetVersionsAsync(token);
+                        var official = await DownloadRecovery.ReadAsync(() => MinecraftInstaller.GetVersionsAsync(token), token);
                         if (!official.Any(v => v.Id == parentId))
                             throw new InvalidOperationException($"缺少自定义父版本 {parentId}，请先恢复该版本，再检查并补全文件。");
                         Report(task, "恢复官方游戏版本 " + parentId);
-                        await new MinecraftInstaller(parentId, instance.Root, DownloadConcurrency, targetArchitecture) { Source = FileSource }
-                            .InstallAsync(p => Report(task, "恢复游戏配置：" + p.Message, p.Download), token);
+                        var source = FileSource;
+                        await DownloadRecovery.BatchAsync(DownloadConcurrency, threads =>
+                            new MinecraftInstaller(parentId, instance.Root, threads, targetArchitecture) { Source = source }
+                                .InstallAsync(p => Report(task, "恢复游戏配置：" + p.Message, p.Download), token),
+                            token, message => Report(task, message));
                         changed = true;
                         MarkDependencyVersion(instance.Root, parentId);
                         versions = await reader.GetVersionsAsync(instance.Root, token);
@@ -136,13 +139,15 @@ public sealed partial class PreviewSession
 
         Log(instance.Id + $"：文件检查发现缺失 {check.MissingFiles} 项，内容不符 {check.InvalidFiles} 项，校验声明不足 {check.UnverifiableFiles} 项，交由核心补全并校验。");
         // MetadataMissing 不是损坏；在线补全器正常返回即完成校验，不用同一份不足的本地声明再次拦截。
-        var completed = await new GameFileCompleter(instance.Id, instance.Root, DownloadConcurrency, targetArchitecture: targetArchitecture)
-        { Source = FileSource, GameDirectory = instance.GameDirectory, ReuseIncompleteLegacyLibraries = true }.CompleteAsync(p =>
-        {
-            var stage = p.Stage is GameFileCompletionStage.CompletingClientAndLibraries or GameFileCompletionStage.CompletingResources
-                ? "补全并校验文件" : "检查完整性";
-            Report(task, stage + "：" + p.Message, p.Download);
-        }, token);
+        var source = FileSource;
+        var completed = await DownloadRecovery.BatchAsync(DownloadConcurrency, threads =>
+            new GameFileCompleter(instance.Id, instance.Root, threads, targetArchitecture: targetArchitecture)
+            { Source = source, GameDirectory = instance.GameDirectory, ReuseIncompleteLegacyLibraries = true }.CompleteAsync(p =>
+            {
+                var stage = p.Stage is GameFileCompletionStage.CompletingClientAndLibraries or GameFileCompletionStage.CompletingResources
+                    ? "补全并校验文件" : "检查完整性";
+                Report(task, stage + "：" + p.Message, p.Download);
+            }, token), token, message => Report(task, message));
         token.ThrowIfCancellationRequested();
         Log(instance.Id + $"：核心文件校验完成，共 {completed.TotalFiles} 个文件，下载 {completed.DownloadedFiles} 个，复用 {completed.ReusedFiles} 个，映射 {completed.MappedFiles} 个。"
             + (completed.UnverifiedLegacyLibraries > 0

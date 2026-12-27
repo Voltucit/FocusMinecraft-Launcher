@@ -1,0 +1,78 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:visual="clr-namespace:FocusMinecraftLauncher.Presentation.Controls">
+    <ResourceDictionary.MergedDictionaries>
+        <ResourceDictionary Source="../../../Presentation/Resources/ChoiceStyles.xaml"/>
+    </ResourceDictionary.MergedDictionaries>
+
+    <Style x:Key="SkinLoading" TargetType="Path">
+        <Setter Property="Data" Value="M4,0 H12 V8 H16 V20 H12 V32 H8.5 V20 H7.5 V32 H4 V20 H0 V8 H4 Z"/>
+        <Setter Property="Stretch" Value="Uniform"/>
+        <Setter Property="Height" Value="108"/>
+        <Setter Property="Fill" Value="{DynamicResource MutedText}"/>
+        <Setter Property="Opacity" Value="0.22"/>
+        <Setter Property="HorizontalAlignment" Value="Center"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="IsHitTestVisible" Value="False"/>
+        <Style.Triggers>
+            <MultiTrigger>
+                <MultiTrigger.Conditions>
+                    <Condition Property="IsVisible" Value="True"/>
+                    <Condition Property="visual:ThemeVisuals.MotionAllowed" Value="True"/>
+                    <Condition Property="visual:ThemeVisuals.WindowActive" Value="True"/>
+                </MultiTrigger.Conditions>
+                <MultiTrigger.EnterActions>
+                    <BeginStoryboard Name="Pulse">
+                        <Storyboard>
+                            <DoubleAnimation Storyboard.TargetProperty="Opacity" From="0.14" To="0.36"
+                                             Duration="0:0:0.7" AutoReverse="True" RepeatBehavior="Forever"/>
+                        </Storyboard>
+                    </BeginStoryboard>
+                </MultiTrigger.EnterActions>
+                <MultiTrigger.ExitActions><RemoveStoryboard BeginStoryboardName="Pulse"/></MultiTrigger.ExitActions>
+            </MultiTrigger>
+        </Style.Triggers>
+    </Style>
+    <!-- 收藏和确认操作会临时禁用列表，保持透明底色，避免切换到系统禁用背景。 -->
+    <ControlTemplate x:Key="SkinLibraryListTemplate" TargetType="ListBox">
+        <ScrollViewer x:Name="PART_ScrollViewer" Focusable="False" Background="Transparent"
+                      Padding="{TemplateBinding Padding}" CanContentScroll="{TemplateBinding ScrollViewer.CanContentScroll}"
+                      HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}"
+                      VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}">
+            <ItemsPresenter SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}"/>
+        </ScrollViewer>
+    </ControlTemplate>
+    <Style x:Key="ScopeTab" TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+        <Setter Property="Padding" Value="12,8"/>
+        <Setter Property="Margin" Value="0,0,4,0"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style x:Key="SkinCard" TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+        <Setter Property="Margin" Value="4"/>
+        <Setter Property="Padding" Value="0"/>
+        <Setter Property="AutomationProperties.Name" Value="{Binding Name}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ListBoxItem">
+                    <Border x:Name="Frame" CornerRadius="{DynamicResource Radius12}" Background="{DynamicResource Surface}"
+                            BorderBrush="{DynamicResource SubtleBorder}" BorderThickness="1">
+                        <ContentPresenter/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Frame" Property="Background" Value="{DynamicResource ControlHover}"/>
+                        </Trigger>
+                        <Trigger Property="IsSelected" Value="True">
+                            <Setter TargetName="Frame" Property="Background" Value="{DynamicResource SelectionBackground}"/>
+                            <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource AccentText}"/>
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                            <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource FocusRing}"/>
+                            <Setter TargetName="Frame" Property="BorderThickness" Value="2"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+</ResourceDictionary>

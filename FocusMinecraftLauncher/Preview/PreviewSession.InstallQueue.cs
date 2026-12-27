@@ -213,23 +213,17 @@ public sealed partial class PreviewSession
         var manifest = await Task.Run(() => ModpackArchive.ReadPreview(path), token);
         if (plan.Game.Length > 0 && manifest.Minecraft != plan.Game)
             throw new InvalidDataException("整合包的游戏版本与原安装记录不同。");
-        PackImportRequest request;
-        if (plan.TargetId.Length == 0)
-        {
-            Report(task, "等待确认整合包安装");
-            var confirmed = await PrepareModpackImportAsync(path, plan.Root, token, manifest);
-            if (confirmed == null) throw new UserCanceledOperationException("已取消导入整合包。");
-            request = confirmed;
-        }
-        else request = new(manifest, plan.Root, plan.TargetId);
         token.ThrowIfCancellationRequested();
-        if (plan.TargetId != request.InstanceName)
+        // 在线下载在选择文件时已确认安装。首次读取清单后分配实例名，继续任务时复用原目标。
+        if (plan.Origin is (InstallationOrigin.Modrinth or InstallationOrigin.CurseForge) && plan.TargetId.Length == 0)
         {
-            plan = plan with { TargetId = request.InstanceName, Game = manifest.Minecraft, ArchiveSha256 = hash };
+            var name = AvailablePackInstanceName(plan.Root, manifest.Name);
+            plan = plan with { TargetId = name, Game = manifest.Minecraft };
             task.Installation = plan;
-            task.InstanceId = plan.TargetId;
+            task.InstanceId = name;
             await SaveInstallationQueueAsync();
         }
+        var request = new PackImportRequest(manifest, plan.Root, plan.TargetId);
         string? icon = null;
         if (plan.Origin == InstallationOrigin.Modrinth && !File.Exists(Path.Combine(plan.Root, "versions", plan.TargetId, "fmlauncher.pack-icon.png")))
         {
@@ -252,11 +246,13 @@ public sealed partial class PreviewSession
         if (plan.Origin == InstallationOrigin.Modrinth)
         {
             var client = CommunitySource.NewClient();
-            var version = await client.GetVersionAsync(plan.VersionId, token);
+            var version = await DownloadRecovery.ReadAsync(() => client.GetVersionAsync(plan.VersionId, token), token);
             var file = version.Files.SingleOrDefault(file => file.Filename == plan.FileName);
             if (version.ProjectId != plan.ProjectId || file == null)
                 throw new InvalidDataException("Modrinth 未返回原任务中的整合包文件。");
-            await client.DownloadAsync(file, path, progress => Report(task, "下载整合包", file: progress), token);
+            await DownloadRecovery.RetryAsync(_ =>
+                client.DownloadAsync(file, path, progress => Report(task, "下载整合包", file: progress), token),
+                token, retries: 1, onRetry: () => Report(task, "网络不稳定，正在重试下载整合包"));
         }
         else
         {
@@ -268,7 +264,9 @@ public sealed partial class PreviewSession
             if (file.Id != version || file.FileName != plan.FileName)
                 throw new InvalidDataException("CurseForge 未返回原任务中的整合包文件。");
             var request = CurseForgeRequest(CurseForgeItem(project, file, DownloadSection.Modpacks), path);
-            await FMCore.Downloads.FileDownloader.DownloadAsync(request, progress => Report(task, "下载整合包", file: progress), token);
+            await DownloadRecovery.RetryAsync(_ =>
+                FMCore.Downloads.FileDownloader.DownloadAsync(request, progress => Report(task, "下载整合包", file: progress), token),
+                token, retries: 1, onRetry: () => Report(task, "网络不稳定，正在重试下载整合包"));
         }
     }
 }

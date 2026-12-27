@@ -95,6 +95,7 @@ namespace FocusMinecraftLauncher.Features.Home.Views
         {
             var state = _service.Snapshot;
             string text = state.Error.Length > 0 ? state.Error : _service.IsStopping ? "正在退出联机"
+                : _service.IsBusy && !_service.HasSession ? _service.ComponentStatus
                 : _service.HasSession && state.Ready ? _service.RoomTitle : state.Status;
             if (_service.HasSession && Tile.Flag("roomCount", true)) text += $"  {state.Members.Length} 人";
             _status.Text = text;
@@ -106,10 +107,11 @@ namespace FocusMinecraftLauncher.Features.Home.Views
                 TileTypography.Apply(label,Tile,"button");
                 button.Content = label;
             }
-            Caption(_first,_service.HasActivity ? "进入房间" : "创建房间");
-            Caption(_second,!_service.HasSession ? "加入房间" : _service.IsHosting ? "复制邀请" : "退出房间");
+            Caption(_first, _service.HasRoom ? (_service.HasSession ? "进入房间" : "查看进度")
+                : _service.HasActivity ? "联机大厅" : "创建房间");
+            Caption(_second,!_service.HasSession ? "加入房间" : _service.IsHosting ? (_service.IsEasyTier ? "复制邀请" : "复制房间码") : "退出房间");
             _second.IsEnabled = _service.CanStart || _service.HasSession && !_service.IsStopping &&
-                (!_service.IsHosting || !string.IsNullOrEmpty(state.Invitation));
+                (!_service.IsHosting || (_service.IsEasyTier || state.Ready) && !string.IsNullOrEmpty(state.Invitation));
             Fit();
         }
 

@@ -44,9 +44,10 @@ public static partial class ModpackArchive
             });
         }
 
+        // 正常下载保留用户并发设置。核心重试耗尽后，限制同时恢复的文件数，每个文件只开一个连接。
+        using var recoverySlots = new SemaphoreSlim(DownloadRecovery.ReducedConcurrency(concurrency));
         lock (gate) Report(true);
-        await Parallel.ForEachAsync(Enumerable.Range(0, files.Length),
-            new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, concurrency), CancellationToken = token }, async (index, downloadToken) =>
+        await FileDownloader.ForEachDownloadAsync(files.Length, concurrency, async (index, downloadToken) =>
         {
             var file = files[index];
             var destination = SafePath(instance.GameDirectory, file.Path);
@@ -61,20 +62,33 @@ public static partial class ModpackArchive
                 }).Distinct(StringComparer.Ordinal).ToArray();
                 try
                 {
-                    await FileDownloader.DownloadAsync(new DownloadRequest
+                    Task<DownloadResult> DownloadAsync(bool recovering)
                     {
-                        Url = urls[0], FallbackUrls = urls.Skip(1).ToArray(), FilePath = destination,
-                        Size = file.Size, Sha1 = file.Sha1, UseSourcePerformance = file.CurseForgeFileId <= 0 && CommunitySource.Current.AutomaticSelection
-                    }, value =>
-                    {
-                        lock (gate)
+                        var previousBytes = transferred[index];
+                        return FileDownloader.DownloadAsync(new DownloadRequest
                         {
-                            fileProgress?.Invoke(value);
-                            received[index] = value.DownloadedBytes;
-                            transferred[index] = value.TransferredBytes;
-                            Report();
-                        }
-                    }, downloadToken);
+                            Url = urls[0], FallbackUrls = urls.Skip(1).ToArray(), FilePath = destination,
+                            Size = file.Size, Sha1 = file.Sha1, UseSourcePerformance = file.CurseForgeFileId <= 0 && CommunitySource.Current.AutomaticSelection,
+                            MaximumSegments = recovering ? 1 : 4, MaxRetries = recovering ? 0 : 2,
+                            HeadersTimeout = TimeSpan.FromSeconds(30), IdleTimeout = TimeSpan.FromSeconds(45), Timeout = TimeSpan.FromHours(1)
+                        }, value =>
+                        {
+                            lock (gate)
+                            {
+                                fileProgress?.Invoke(value);
+                                received[index] = value.DownloadedBytes;
+                                transferred[index] = previousBytes + value.TransferredBytes;
+                                Report();
+                            }
+                        }, downloadToken);
+                    }
+                    await DownloadRecovery.RetryAsync(async attempt =>
+                    {
+                        if (attempt == 0) return await DownloadAsync(false);
+                        await recoverySlots.WaitAsync(downloadToken);
+                        try { return await DownloadAsync(true); }
+                        finally { recoverySlots.Release(); }
+                    }, downloadToken, retries: 1);
                     lock (gate) { received[index] = file.Size; completed++; Report(); }
                     return;
                 }
@@ -92,7 +106,7 @@ public static partial class ModpackArchive
                 failures[index] = failure;
             }
             finally { lock (gate) { active--; Report(true); } }
-        });
+        }, token);
         token.ThrowIfCancellationRequested();
         var missing = files.Where((_, index) => failures[index] != null).ToArray();
         if (missing.Length > 0)

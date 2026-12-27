@@ -1,6 +1,6 @@
 using System.IO;
 using System.IO.Compression;
-using System.Net.Http;
+using FocusMinecraftLauncher.Infrastructure.Runtime;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.AccessControl;
@@ -40,28 +40,15 @@ public static partial class EasyTierComponents
         var temporary = destination + "." + Guid.NewGuid().ToString("N") + ".part";
         try
         {
-            using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("FMLauncher/" + typeof(App).Assembly.GetName().Version);
-            using var response = await client.GetAsync(DownloadUrl, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
-            var total = response.Content.Headers.ContentLength;
-            await using (var source = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false))
-            await using (var target = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true))
+            await using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 81920, true))
             {
-                var buffer = new byte[81920]; long received = 0;
-                while (true)
-                {
-                    var count = await source.ReadAsync(buffer, token).ConfigureAwait(false);
-                    if (count == 0) break;
-                    received += count;
-                    if (received > 80L * 1024 * 1024) throw new InvalidDataException("联机组件大小异常，已停止下载。");
-                    await target.WriteAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);
-                    progress.Report((received, total));
-                }
-            }
-            await using (var downloaded = File.OpenRead(temporary))
-                if (!Convert.ToHexString(await SHA256.HashDataAsync(downloaded, token)).Equals(ExpectedHash, StringComparison.OrdinalIgnoreCase))
+                await HttpFileTransfer.DownloadAsync(DownloadUrl, file, token, (received, total) => progress.Report((received, total)),
+                    verifyHashAfterDownload: true, maximum: 80L * 1024 * 1024).ConfigureAwait(false);
+                file.Position = 0;
+                if (!Convert.ToHexString(await SHA256.HashDataAsync(file, token)).Equals(ExpectedHash, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("联机组件校验失败，请重新下载。");
+            }
+            token.ThrowIfCancellationRequested();
             File.Move(temporary, destination, true);
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }

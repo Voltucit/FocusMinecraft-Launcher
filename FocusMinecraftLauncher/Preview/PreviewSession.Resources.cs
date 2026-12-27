@@ -18,16 +18,33 @@ public sealed partial class PreviewSession
         var pack = file.DownloadFile.Filename.EndsWith(".mrpack", StringComparison.OrdinalIgnoreCase);
         if (!pack && instance == null) throw new InvalidOperationException("请先选择目标游戏。");
         if (!pack && !file.GameVersions.Contains(instance!.Version)) throw new InvalidOperationException("所选文件不支持目标 Minecraft 版本，请选择其他文件。");
-        if (instance != null && Tasks.Any(t => t.IsActive && string.Equals(InstanceStore.Key(t.Root,t.InstanceId),InstanceStore.Key(instance.Root,instance.Id),StringComparison.OrdinalIgnoreCase))) throw new InvalidOperationException("目标游戏正在运行或处理其他任务。");
-        var root = instance?.Root ?? SelectedRoot;
-        if (pack) { QueueOnlinePack(file, root, file.CoreVersion.Id, InstallationOrigin.Modrinth); return; }
-        var targetId = instance?.Id ?? file.ProjectId;
-        if (Tasks.Any(t => t.IsActive && t.Kind == PreviewTaskKind.Resource && t.Name == file.FileName && t.Root == root && t.InstanceId == targetId)) throw new InvalidOperationException("这个文件已加入下载列表。");
-        Enqueue(PreviewTaskKind.Resource, file.FileName, string.Join(" / ", file.GameVersions), root, targetId, async (task, token) =>
+        if (pack)
+        {
+            if (instance != null) EnsureResourceTargetIdle(instance);
+            QueueOnlinePack(file, instance?.Root ?? SelectedRoot, file.CoreVersion.Id, InstallationOrigin.Modrinth);
+            return;
+        }
+        QueueModrinthResource(instance!, file.FileName, string.Join(" / ", file.GameVersions),
+            (_, _) => Task.FromResult((file.CoreVersion!, file.DownloadFile!)));
+    }
+
+    private void EnsureResourceTargetIdle(PreviewInstance instance)
+    {
+        var key = InstanceStore.Key(instance.Root, instance.Id);
+        if (Tasks.Any(t => t.IsActive && string.Equals(InstanceStore.Key(t.Root, t.InstanceId), key, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("目标游戏正在运行或处理其他任务。");
+    }
+
+    private PreviewTask QueueModrinthResource(PreviewInstance selected, string taskName, string detail,
+        Func<ModrinthClient, CancellationToken, Task<(ModrinthVersion Version, ModrinthFile File)>> selectFile)
+    {
+        EnsureResourceTargetIdle(selected);
+        return Enqueue(PreviewTaskKind.Resource, taskName, detail, selected.Root, selected.Id, async (task, token) =>
         {
             task.DownloadSourceSetting = CommunitySource.Current.Name;
             var client = Infrastructure.Runtime.CommunitySource.NewClient();
-            var selected = instance!; ModpackArchive.EnsureInstanceWritePath(selected);
+            ModpackArchive.EnsureInstanceWritePath(selected);
+            var choice = await selectFile(client, token);
             var options = InstanceStore.Read(selected);
             var visited = new HashSet<string>();
             var projectVersions = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -40,7 +57,7 @@ public sealed partial class PreviewSession
                     throw new InvalidDataException("前置资源要求同一项目的不同版本，请调整资源版本后重试。");
                 projectVersions[version.ProjectId]=version.Id;
                 if (!version.GameVersions.Contains(selected.Version)) throw new InvalidDataException("前置资源 " + version.Name + " 与目标游戏版本不兼容。");
-                var project = await client.GetProjectAsync(version.ProjectId, token);
+                var project = await DownloadRecovery.ReadAsync(() => client.GetProjectAsync(version.ProjectId, token), token);
                 if(project.ClientSide=="unsupported")throw new InvalidDataException(project.Title+"不支持客户端环境。");
                 if (project.ProjectType == "mod" && !version.Loaders.Contains("datapack"))
                 {
@@ -56,28 +73,28 @@ public sealed partial class PreviewSession
                 foreach (var dependency in version.Dependencies.Where(d => d.DependencyType == "required"))
                 {
                     ModrinthVersion dependencyVersion;
-                    if (dependency.VersionId != null) dependencyVersion = await client.GetVersionAsync(dependency.VersionId, token);
+                    if (dependency.VersionId != null) dependencyVersion = await DownloadRecovery.ReadAsync(() => client.GetVersionAsync(dependency.VersionId, token), token);
                     else if (dependency.ProjectId != null)
                     {
-                        var dependencyProject = await client.GetProjectAsync(dependency.ProjectId, token);
+                        var dependencyProject = await DownloadRecovery.ReadAsync(() => client.GetProjectAsync(dependency.ProjectId, token), token);
                         var dependencyLoader = dependencyProject.ProjectType=="datapack"||dependencyProject.Loaders.Contains("datapack")&&version.Loaders.Contains("datapack")
                             ? "datapack" : dependencyProject.ProjectType=="mod"&&selected.SupportsMods ? selected.Loader.ToLowerInvariant() : null;
                         ModrinthVersion? reusable=null;
-                        if(projectVersions.TryGetValue(dependency.ProjectId,out var planned))reusable=await client.GetVersionAsync(planned,token);
+                        if(projectVersions.TryGetValue(dependency.ProjectId,out var planned))reusable=await DownloadRecovery.ReadAsync(() => client.GetVersionAsync(planned,token), token);
                         else
                         {
                             var installed=options.ResourcesFor(selected).Where(pair=>pair.Value.ProjectId==dependency.ProjectId&&pair.Value.VersionId.Length>0&&!pair.Key.EndsWith(".disabled",StringComparison.OrdinalIgnoreCase)
                                 &&File.Exists(ModpackArchive.SafePath(selected.GameDirectory,pair.Key))).Select(pair=>pair.Value.VersionId).Distinct().ToArray();
                             if(installed.Length==1)
                             {
-                                try{reusable=await client.GetVersionAsync(installed[0],token);}
+                                try{reusable=await DownloadRecovery.ReadAsync(() => client.GetVersionAsync(installed[0],token), token);}
                                 catch(System.Net.Http.HttpRequestException error) when(error.StatusCode==System.Net.HttpStatusCode.NotFound){Log("原前置版本已不在资源服务中，重新选择兼容版本。");}
                             }
                         }
                         if(reusable!=null&&reusable.GameVersions.Contains(selected.Version)&&(dependencyLoader==null||reusable.Loaders.Contains(dependencyLoader)))dependencyVersion=reusable;
                         else
                         {
-                            var candidates = await client.GetVersionsAsync(dependency.ProjectId, selected.Version, dependencyLoader, token);
+                            var candidates = await DownloadRecovery.ReadAsync(() => client.GetVersionsAsync(dependency.ProjectId, selected.Version, dependencyLoader, token), token);
                             dependencyVersion = candidates.FirstOrDefault() ?? throw new InvalidDataException("没有适用于当前版本的必需前置资源：" + dependency.ProjectId);
                         }
                     }
@@ -86,7 +103,7 @@ public sealed partial class PreviewSession
                 }
                 installs.Add((project, version, preferred ?? version.PrimaryFile ?? throw new InvalidDataException("资源没有可下载文件。")));
             }
-            await ResolveAsync(file.CoreVersion!, file.DownloadFile);
+            await ResolveAsync(choice.Version, choice.File);
             foreach(var item in installs)
                 foreach(var conflict in item.Version.Dependencies.Where(dependency=>dependency.DependencyType=="incompatible"))
                     if(conflict.VersionId!=null?installs.Any(other=>other.Version.Id==conflict.VersionId):conflict.ProjectId!=null&&projectVersions.ContainsKey(conflict.ProjectId))
@@ -122,7 +139,7 @@ public sealed partial class PreviewSession
             }
             await ResourceFileInstaller.ApplyAsync(selected,plan,client,_configuration.ConfigDirectory,
                 (stage,progress)=>Report(task,stage,progress),token,DownloadConcurrency,task.RecordDownloadHost);
-            NotifyTask(file.FileName + "下载完成", false);
+            NotifyTask(choice.File.Filename + "下载完成", false);
         });
     }
 
@@ -170,7 +187,9 @@ public sealed partial class PreviewSession
                     pending.Enqueue(CurseForgeItem(dependency.ModId,best,item.Section));
                 }
             }
-            var completedDownloads = await FileDownloader.DownloadManyAsync(downloads, DownloadConcurrency, p => Report(task, "下载资源与必需前置", p), token);
+            var completedDownloads = await DownloadRecovery.BatchAsync(DownloadConcurrency, threads =>
+                FileDownloader.DownloadManyAsync(downloads, threads, p => Report(task, "下载资源与必需前置", p), token),
+                token, message => Report(task, message));
             foreach (var result in completedDownloads) task.RecordDownloadHost(result.SourceHost);
             NotifyTask(file.FileName+"下载完成",false);
         });
@@ -182,7 +201,8 @@ public sealed partial class PreviewSession
         var urls = CurseForgeClient.DownloadUrls(fileId, file.FileName, download.Url);
         if (urls.Length == 0) throw new InvalidDataException("资源没有可用的下载地址。");
         return new DownloadRequest { Url = urls[0], FallbackUrls = urls.Skip(1).ToArray(), FilePath = destination,
-            Size = download.Size, Sha1 = download.Sha1 ?? "", UseSourcePerformance = false };
+            Size = download.Size, Sha1 = download.Sha1 ?? "", UseSourcePerformance = false,
+            HeadersTimeout = TimeSpan.FromSeconds(30), IdleTimeout = TimeSpan.FromSeconds(45), Timeout = TimeSpan.FromHours(1) };
     }
     private static string CurseForgeFolder(DownloadSection section)=>section switch
     {
@@ -219,19 +239,26 @@ public sealed partial class PreviewSession
         catch(OperationCanceledException) when(_lifetime.IsCancellationRequested) { }
         catch(Exception error){await ReportErrorAsync(error,"导入整合包","读取整合包与安装确认","整合包文件："+path);}
     }
-    private async Task<PackImportRequest?> PrepareModpackImportAsync(string path,string root,CancellationToken token,PackManifest? manifest=null)
+    private async Task<PackImportRequest?> PrepareModpackImportAsync(string path, string root, CancellationToken token)
     {
-        manifest ??= await Task.Run(() => ModpackArchive.ReadPreview(path), token);
+        var manifest = await Task.Run(() => ModpackArchive.ReadPreview(path), token);
         token.ThrowIfCancellationRequested();
-        var name=string.Join("_",manifest.Name.Split(Path.GetInvalidFileNameChars())).Trim().TrimEnd('.');
-        if(name.Length==0)name="Modpack";
-        if(name.Length>80)name=name[..80].TrimEnd('.',' ');
-        _ = ModpackArchive.SafePath(root,"versions/"+name);
-        var original=name;var suffix=1;
-        while(Directory.Exists(Path.Combine(root,"versions",name)) || IsInstallationTargetReserved(root,name))name=original+"-"+suffix++;
-        var optional=manifest.OptionalResourceCount;
-        if(new PackImportDialog(manifest,name,optional){Owner=Application.Current.MainWindow}.ShowDialog()!=true)return null;
-        return new(manifest,root,name);
+        var name = AvailablePackInstanceName(root, manifest.Name);
+        var dialog = new PackImportDialog(manifest, name, manifest.OptionalResourceCount) { Owner = Application.Current.MainWindow };
+        return dialog.ShowDialog() == true ? new PackImportRequest(manifest, root, name) : null;
+    }
+
+    private string AvailablePackInstanceName(string root, string packName)
+    {
+        var name = string.Join("_", packName.Split(Path.GetInvalidFileNameChars())).Trim().TrimEnd('.');
+        if (name.Length == 0) name = "Modpack";
+        if (name.Length > 80) name = name[..80].TrimEnd('.', ' ');
+        _ = ModpackArchive.SafePath(root, "versions/" + name);
+        var original = name;
+        var suffix = 1;
+        while (Directory.Exists(Path.Combine(root, "versions", name)) || IsInstallationTargetReserved(root, name))
+            name = original + "-" + suffix++;
+        return name;
     }
     /// <summary>在线下载与本地拖拽共用完整安装步骤；同一在线任务包含安装、取消和重试，不提前报告完成。</summary>
     private async Task InstallModpackAsync(string path,PackImportRequest request,PreviewTask task,CancellationToken token,string sourceProjectId,string sourceVersionId,string? sourceIcon)

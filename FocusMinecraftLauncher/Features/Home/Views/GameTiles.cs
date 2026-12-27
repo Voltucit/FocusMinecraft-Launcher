@@ -4,6 +4,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
+using System.Windows.Input;
 using System.Windows.Media;
 using FocusMinecraftLauncher.Features.Home.Models;
 using FocusMinecraftLauncher.Features.Home.ViewModels;
@@ -211,29 +212,52 @@ internal abstract class GameWidget(TileContext context) : TileWidget(context)
 
 internal sealed class GameAccountTile : GameWidget
 {
-    private readonly ContextMenu _menu = new();
     private readonly GameLabel _label;
+    private readonly bool _allowSwitch;
+    private Popup? _popup;
 
     internal GameAccountTile(TileContext context) : base(context)
     {
         var head = new PlayerHead();
         head.SetBinding(PlayerHead.SourceProperty, new Binding("Session.CurrentAccount.HeadImage") { Source = Home });
         _label = new GameLabel(Tile, Tile.Flag("avatar", true) ? head : null);
-        if (Tile.Flag("accountSwitch", true) && Tile.Flag("showButtons", true))
+        _allowSwitch = Tile.Flag("accountSwitch", true);
+        Mount(_label, _allowSwitch ? "皮肤披风、账号资料、账号切换" : "皮肤披风、账号资料", ToggleActions);
+        if (!_allowSwitch && Children[0] is FluentButton button)
+            button.SetBinding(IsEnabledProperty, new Binding(nameof(Home.HasCurrentAccount)) { Source = Home });
+    }
+
+    private void ToggleActions()
+    {
+        _popup ??= CreatePopup();
+        _popup.IsOpen = !_popup.IsOpen;
+    }
+
+    // 不在磁贴内部展开，避免小尺寸、圆角裁剪或相邻磁贴遮挡账号操作。
+    private Popup CreatePopup()
+    {
+        var actions = new AccountActionsView { DataContext = Home, ShowSwitch = _allowSwitch, IsOpen = true };
+        var panel = new Border { Child = actions, Padding = new Thickness(6) };
+        panel.SetResourceReference(Border.BackgroundProperty, "PopupSurface");
+        panel.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
+        panel.SetResourceReference(Border.BorderThicknessProperty, "OutlineThickness");
+        panel.SetResourceReference(Border.CornerRadiusProperty, "Radius16");
+        var popup = new Popup
         {
-            _menu.SetResourceReference(StyleProperty, "AccountMenu");
-            _menu.SetResourceReference(ItemsControl.ItemContainerStyleProperty, "SwitchMenuItem");
-            _menu.ItemsSource = Home.AccountMenu;
-            var button = ButtonFor(_label, "切换或管理账号", () =>
-            {
-                if (Home.CanChangeIdentity) _menu.IsOpen = true;
-            });
-            _menu.PlacementTarget = button;
-            _menu.Placement = PlacementMode.Bottom;
-            button.SetBinding(IsEnabledProperty, new Binding(nameof(Home.CanChangeIdentity)) { Source = Home });
-            Children.Add(button);
-        }
-        else Children.Add(_label);
+            PlacementTarget = this, Placement = PlacementMode.Bottom, VerticalOffset = 4,
+            StaysOpen = false, AllowsTransparency = true, Child = panel
+        };
+        actions.AttachPopup(popup);
+        popup.Opened += (_, _) => actions.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
+        popup.Closed += (_, _) => actions.CloseMenus();
+        actions.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Escape) return;
+            popup.IsOpen = false;
+            e.Handled = true;
+            if (Children[0] is FluentButton button) button.Focus();
+        };
+        return popup;
     }
 
     private void Refresh(object? sender, PropertyChangedEventArgs e)
@@ -251,7 +275,7 @@ internal sealed class GameAccountTile : GameWidget
     protected override void Pause()
     {
         Home.PropertyChanged -= Refresh;
-        _menu.IsOpen = false;
+        if (_popup != null) _popup.IsOpen = false;
     }
 }
 

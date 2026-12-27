@@ -144,7 +144,15 @@
                             </ui:AnimatedExpander.Header>
                             <StackPanel Margin="0,8,0,0">
                                 <TextBlock Text="从本地项目中读取；需要已安装 Wallpaper Engine" Style="{StaticResource Caption}" Margin="0,0,0,8"/>
-                                <ListBox ItemsSource="{Binding WallpaperRows}" Background="Transparent"
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="132"/></Grid.ColumnDefinitions>
+                                    <fluent:TextBox Text="{Binding WallpaperSearch, UpdateSourceTrigger=PropertyChanged}" Tag="搜索壁纸标题"
+                                                    ClearButtonEnabled="True" AutomationProperties.Name="搜索 Wallpaper Engine 壁纸"/>
+                                    <ui:AnimatedComboBox Grid.Column="1" ItemsSource="{Binding WallpaperKindFilters}"
+                                                         SelectedItem="{Binding WallpaperKindFilter, Mode=TwoWay}" Margin="8,0,0,0"
+                                                         AutomationProperties.Name="筛选壁纸类型"/>
+                                </Grid>
+                                <ListBox x:Name="WallpaperList" ItemsSource="{Binding WallpaperRows}" Background="Transparent"
                                          BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                          ScrollViewer.VerticalScrollBarVisibility="Disabled" Focusable="False"
                                          PreviewMouseWheel="WallpaperList_OnPreviewMouseWheel"
@@ -202,24 +210,22 @@
                                 <fluent:Button Content="加载更多" Command="{Binding LoadMoreWallpapers}" Style="{StaticResource QuietButton}"
                                                HorizontalAlignment="Center" Margin="0,8,0,8"
                                                Visibility="{Binding HasMoreWallpapers, Converter={StaticResource BoolVisibility}}"/>
-                                <TextBlock Text="{Binding Session.WallpaperName}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Session.WallpaperName}" Margin="0,4,0,8"/>
-                                <ui:AnimatedExpander IsExpanded="{Binding IsWallpaperPropertiesExpanded, Mode=TwoWay}" Margin="0,0,0,8"
-                                                     Visibility="{Binding HasWallpaperProperties, Converter={StaticResource BoolVisibility}}"
-                                                     AutomationProperties.Name="壁纸设置">
-                                    <ui:AnimatedExpander.Header>
-                                        <TextBlock Text="壁纸设置" FontWeight="SemiBold" FontSize="13"/>
-                                    </ui:AnimatedExpander.Header>
-                                    <StackPanel Margin="0,8,0,0">
-                                        <fluent:Button Content="恢复默认值" Command="{Binding ResetWallpaperProperties}"
-                                                       Style="{StaticResource QuietButton}" HorizontalAlignment="Right" Margin="0,0,0,8"/>
-                                        <local:WallpaperPropertiesEditor ItemsSource="{Binding WallpaperProperties}"/>
-                                    </StackPanel>
-                                </ui:AnimatedExpander>
                                 <fluent:Button Content="刷新列表" Command="{Binding RefreshWallpaperList}" HorizontalAlignment="Left" Margin="0,0,0,8"/>
-                                <TextBlock Text="{Binding Session.WallpaperError}" Style="{StaticResource ErrorMessage}"/>
                             </StackPanel>
                         </ui:AnimatedExpander>
-                            <ui:SettingRow Title="模糊度" Description="{Binding Session.BackgroundBlurHint}" IsEnabled="{Binding Session.CanAdjustBackgroundBlur}"
+                        <ui:AnimatedExpander IsExpanded="{Binding IsWallpaperPropertiesExpanded, Mode=TwoWay}" Margin="0,8,0,0"
+                                             AutomationProperties.Name="壁纸设置">
+                            <ui:AnimatedExpander.Header>
+                                <TextBlock Text="壁纸设置" Style="{StaticResource SectionTitle}"/>
+                            </ui:AnimatedExpander.Header>
+                            <StackPanel Margin="0,8,0,0">
+                                <TextBlock Text="{Binding Session.WallpaperName}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Session.WallpaperName}" Margin="0,0,0,8"/>
+                                <StackPanel Visibility="{Binding HasWallpaperProperties, Converter={StaticResource BoolVisibility}}">
+                                    <fluent:Button Content="恢复默认值" Command="{Binding ResetWallpaperProperties}"
+                                                   Style="{StaticResource QuietButton}" HorizontalAlignment="Right" Margin="0,0,0,8"/>
+                                    <local:WallpaperPropertiesEditor ItemsSource="{Binding WallpaperProperties}"/>
+                                </StackPanel>
+                                <ui:SettingRow Title="模糊度" Description="{Binding Session.BackgroundBlurHint}" IsEnabled="{Binding Session.CanAdjustBackgroundBlur}"
                                            ToolTip="调整自定义背景图片的模糊程度" ToolTipService.ShowOnDisabled="True">
                                 <Grid>
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="56"/></Grid.ColumnDefinitions>
@@ -231,13 +237,16 @@
                                     <TextBlock Grid.Column="1" Text="{Binding Session.BackgroundBlur, StringFormat={}{0:0}%}"
                                                HorizontalAlignment="Right" VerticalAlignment="Center"/>
                                 </Grid>
-                            </ui:SettingRow>
-                            <ui:SettingRow Title="动态模糊" Description="{Binding Session.DynamicBlurHint}" IsEnabled="{Binding Session.ShowCustomBackgroundImage}"
+                                </ui:SettingRow>
+                                <ui:SettingRow Title="动态模糊" Description="{Binding Session.DynamicBlurHint}" IsEnabled="{Binding Session.ShowCustomBackgroundImage}"
                                            Visibility="{Binding Session.IsBlurTheme, Converter={StaticResource BoolVisibility}}"
                                            ToolTip="选择背景图片后，模糊强度围绕滑块值缓慢变化" ToolTipService.ShowOnDisabled="True">
                                 <CheckBox Content="启用动态模糊" IsChecked="{Binding Session.DynamicBlurEnabled, Mode=TwoWay}"
                                           AutomationProperties.Name="启用背景动态模糊"/>
-                            </ui:SettingRow>
+                                </ui:SettingRow>
+                                <TextBlock Text="{Binding Session.WallpaperError}" Style="{StaticResource ErrorMessage}"/>
+                            </StackPanel>
+                        </ui:AnimatedExpander>
                         <ui:SettingRow Title="夜间模式" Visibility="{Binding Session.IsFlatTheme, Converter={StaticResource BoolVisibility}}">
                             <fluent:ToggleSwitch IsChecked="{Binding Session.FlatNightMode, Mode=TwoWay}" OnContent="已开启" OffContent="已关闭"
                                                  HorizontalAlignment="Left" Foreground="{DynamicResource AppText}"

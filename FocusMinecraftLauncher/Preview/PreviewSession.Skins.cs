@@ -14,9 +14,144 @@ public sealed partial class PreviewSession
     private OfficialSkinService Skins => _skinService ??= new(_configuration.ConfigDirectory);
     private readonly Dictionary<Guid, CancellationTokenSource> _skinRequests = [];
 
+    private PlayerSkinStore? _playerSkins;
+    internal PlayerSkinStore PlayerSkins => _playerSkins ??= new(_configuration.ConfigDirectory);
+    internal IEnumerable<string> LocalSkinTargets() =>
+        Instances.Select(instance => instance.GameDirectory).Prepend(SavedSettings.GameDirectory);
+
+    // 皮肤库是可离开的子页，已确认的写入由会话持有，防止返回页面后重复提交。
+    private bool _applyingLibrarySkin;
+    internal async Task<string> ApplyLibrarySkinAsync(PreviewAccount target, OfficialSkinService.SkinImage skin,
+        PlayerSkinStore.Look? outfit = null, YggdrasilAccount? confirmedExternal = null)
+    {
+        if (_applyingLibrarySkin) throw new InvalidOperationException("上一张皮肤仍在应用中，请稍后再试。");
+        _applyingLibrarySkin = true;
+        var previous = target.SkinPng;
+        bool slim = target.IsSlimSkin;
+        try
+        {
+            var instance = CurrentInstance;
+            var result = await ApplyLibrarySkinCoreAsync(target, skin, outfit, confirmedExternal);
+            if (previous != null && (!previous.AsSpan().SequenceEqual(skin.Png) || slim != skin.IsSlim))
+            {
+                var store = PlayerSkins;
+                var id = target.Id;
+                try { await Task.Run(() => store.SaveLook(id, "换装前的皮肤", previous, slim)); }
+                catch (Exception error) when (IsSkinError(error)) { result += " 未能保存换装历史。"; }
+            }
+            if (!target.IsOnline && instance != null && instance == CurrentInstance)
+                await OfferSkinLoaderAsync(target, instance);
+            return result;
+        }
+        finally { _applyingLibrarySkin = false; }
+    }
+
+    private async Task<string> ApplyLibrarySkinCoreAsync(PreviewAccount target, OfficialSkinService.SkinImage skin,
+        PlayerSkinStore.Look? outfit, YggdrasilAccount? confirmedExternal)
+    {
+        if (!Accounts.Contains(target) || target.IsRestoring || target.IsSkinLoading || IsEditingBlocked || IsLoading || IsAuthenticating)
+            throw new InvalidOperationException("账号正在变更或暂时不可用，请稍后再试。");
+        if (target.IsMicrosoft)
+        {
+            if (!target.IsValid || target.RuntimeAccount is not MicrosoftAccount account || account.Uuid != target.Uuid)
+                throw new InvalidOperationException("请先重新登录要同步的正版账号。");
+            bool changeCape = false;
+            if (outfit is { Outfit: true })
+            {
+                var capes = await GetCapesAsync(account);
+                if (outfit.CapeId != null && !capes.Any(c => c.Id == outfit.CapeId))
+                    throw new InvalidOperationException("此账号没有搭配中的披风，未同步皮肤。");
+                if (!Accounts.Contains(target) || !ReferenceEquals(target.RuntimeAccount, account))
+                    throw new InvalidOperationException("账号已变更，请重新选择账号。");
+                changeCape = capes.FirstOrDefault(c => c.IsActive)?.Id != outfit.CapeId;
+            }
+            await OfficialSkinService.UploadSkinAsync(account, skin, _lifetime.Token);
+            var result = $"已同步到正版账号 {target.Name}。";
+            if (changeCape)
+            {
+                try
+                {
+                    await Skins.SetCapeAsync(account, outfit!.CapeId, _lifetime.Token);
+                    ProfileRevision++;
+                }
+                catch (Exception error) when (IsSkinError(error) || error is OperationCanceledException)
+                { result = "皮肤已同步，披风未能确认，请刷新账号资料。"; }
+            }
+            if (Accounts.Contains(target) && ReferenceEquals(target.RuntimeAccount, account))
+            {
+                target.ApplySkin(skin.Head, skin.Png, skin.IsSlim, target.CapePng);
+                await RefreshSkinAsync(target, true);
+            }
+            return result;
+        }
+
+        if (target.IsYggdrasil)
+        {
+            if (confirmedExternal == null || !target.IsValid || confirmedExternal.Uuid != target.Uuid ||
+                !ReferenceEquals(target.RuntimeAccount, confirmedExternal))
+                throw new InvalidOperationException("账号已变更或登录已失效，请重新登录并确认角色。");
+            bool StillCurrent() => Accounts.Contains(target) && target.IsValid && target.Uuid == confirmedExternal.Uuid &&
+                ReferenceEquals(target.RuntimeAccount, confirmedExternal);
+            await OfficialSkinService.UploadYggdrasilSkinAsync(confirmedExternal, skin, StillCurrent, _lifetime.Token);
+            const string pending = "皮肤站已接收上传，暂未确认新外观。请稍后刷新账号资料。";
+            if (!StillCurrent()) return pending;
+            var beforeRefresh = target.SkinPng;
+            await RefreshSkinAsync(target, true);
+            // 刷新失败时会保留旧缓存，不能用旧缓存确认本次上传。
+            if (!StillCurrent() || target.SkinPng is not { } actual || actual == beforeRefresh ||
+                target.IsSlimSkin != skin.IsSlim) return pending;
+            try
+            {
+                bool matches = await Task.Run(() => PlayerSkinStore.TextureKey(actual) == PlayerSkinStore.TextureKey(skin.Png!));
+                return matches && StillCurrent() && actual == target.SkinPng
+                    ? $"已同步到角色 {target.Name}，重新进入游戏后查看。" : pending;
+            }
+            catch (Exception error) when (PlayerSkinStore.IsImageError(error)) { return pending; }
+        }
+
+        var name = target.Name;
+        if (skin.Png == null || string.IsNullOrWhiteSpace(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            throw new InvalidDataException("角色名或皮肤无效，无法保存本地皮肤。");
+        var targets = LocalSkinTargets().ToArray();
+        var token = _lifetime.Token;
+        int saved = await Task.Run(() => LocalSkinStore.SaveAsync(targets, name, skin.Png, token), token);
+        if (saved == 0) throw new InvalidOperationException("没有可写入的游戏目录。");
+        var cape = target.CapePng;
+        var capeStatus = "";
+        if (outfit is { Outfit: true, HasCape: true } && skin.CapePng is { } png)
+        {
+            try
+            {
+                await Task.Run(() => LocalSkinStore.SaveCape(targets, name, png, token), token);
+                cape = png;
+                capeStatus = " 披风已保存。";
+            }
+            catch (Exception error) when (IsSkinError(error)) { capeStatus = " 披风未能全部写入。"; }
+        }
+        if (Accounts.Contains(target) && target.Name == name)
+        {
+            target.ApplySkin(skin.Head, skin.Png, skin.IsSlim, cape);
+            target.SetSkinState(false, "");
+            Signal();
+        }
+        return $"已为 {name} 写入 {saved} 个游戏目录。{capeStatus}";
+    }
+
+    internal Task<IReadOnlyList<OfficialSkinService.CapeEntry>> GetCapesAsync(MicrosoftAccount account) =>
+        Skins.GetCapesAsync(account, _lifetime.Token);
+
+    internal async Task SetCapeAsync(PreviewAccount target, MicrosoftAccount account, string? capeId)
+    {
+        await Skins.SetCapeAsync(account, capeId, _lifetime.Token);
+        if (!Accounts.Contains(target) || !ReferenceEquals(target.RuntimeAccount, account)) return;
+        ProfileRevision++;
+        await RefreshSkinAsync(target, true);
+    }
+
     /// <summary>恢复已有正版账号的头像缓存，不把缓存恢复当作会话认证。</summary>
     private async Task RestoreSkinCacheAsync()
     {
+        if (CurrentAccount is { IsOnline: false } current) await RefreshLocalSkinAsync(current);
         foreach (var account in Accounts.Where(account => account.IsMicrosoft || account.IsYggdrasil).ToArray())
         {
             try
@@ -88,19 +223,24 @@ public sealed partial class PreviewSession
         var paths = new[] { CurrentInstance?.GameDirectory, SavedSettings.GameDirectory }
             .Concat(Instances.Select(instance => instance.GameDirectory))
             .Where(directory => !string.IsNullOrWhiteSpace(directory))
-            .Select(directory => LocalSkinStore.FileFor(directory!, name)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         try
         {
             var skin = await Task.Run(async () =>
             {
-                var path = paths.FirstOrDefault(File.Exists);
-                if (path == null) return null;
+                var directory = paths.FirstOrDefault(dir => File.Exists(LocalSkinStore.FileFor(dir!, name)));
+                if (directory == null) return null;
+                var path = LocalSkinStore.FileFor(directory, name);
                 if (new FileInfo(path).Length > 1024 * 1024) throw new InvalidDataException("本地皮肤图片过大。");
-                return OfficialSkinService.DecodeSkin(await File.ReadAllBytesAsync(path, _lifetime.Token));
+                var decoded = OfficialSkinService.DecodeSkin(await File.ReadAllBytesAsync(path, _lifetime.Token));
+                var capePath = LocalSkinStore.CapeFor(directory, name);
+                if (!File.Exists(capePath)) return decoded;
+                try { return decoded with { CapePng = PlayerSkinStore.ReadCape(capePath) }; }
+                catch (Exception error) when (IsSkinError(error)) { return decoded; }
             }, _lifetime.Token);
             if (Accounts.Contains(account) && account.Name == name)
             {
-                account.ApplySkin(skin?.Head, skin?.Png, skin?.IsSlim ?? false);
+                account.ApplySkin(skin?.Head, skin?.Png, skin?.IsSlim ?? false, skin?.CapePng);
                 account.SetSkinState(false, "");
             }
         }
@@ -124,8 +264,13 @@ public sealed partial class PreviewSession
             try
             {
                 account.SetRestoring(true);
-                var result = await YggdrasilSessionService.RestoreAsync(account.Stored.YggdrasilServer, account.Stored.ProtectedYggdrasil, _lifetime.Token);
-                if (result.Account is { } external && Accounts.Contains(account)) account.ApplyYggdrasil(external, result.Protected);
+                var result = await RestoreGameSessionAsync(account);
+                if (!Accounts.Contains(account)) return false;
+                if (result.Account is { } external)
+                {
+                    account.ApplyYggdrasil(external, result.Protected);
+                    SaveAccountSelection();
+                }
                 else if (result.RequiresLogin) account.MarkLoginFailure("需要重新登录");
                 if (!account.IsValid) return false;
                 await RefreshSkinAsync(account, true);
@@ -162,5 +307,7 @@ public sealed partial class PreviewSession
             Signal();
         }
     }
-    private static bool IsSkinError(Exception error) => error is IOException or UnauthorizedAccessException or HttpRequestException or JsonException or NotSupportedException or ArgumentException or InvalidOperationException or FormatException;
+    private static bool IsSkinError(Exception error) => error is IOException or InvalidDataException or UnauthorizedAccessException
+        or HttpRequestException or JsonException or NotSupportedException or ArgumentException or InvalidOperationException
+        or FormatException or System.Runtime.InteropServices.COMException;
 }

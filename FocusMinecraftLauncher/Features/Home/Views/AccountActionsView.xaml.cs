@@ -1,9 +1,9 @@
-using System;
+using System.ComponentModel;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
-using FocusMinecraftLauncher.Features.Home.ViewModels;
+using FocusMinecraftLauncher.Features.Accounts.ViewModels;
 
 namespace FocusMinecraftLauncher.Features.Home.Views;
 
@@ -16,9 +16,55 @@ public partial class AccountActionsView : UserControl
     /// <summary>展开方向。</summary>
     public enum RevealMode { Vertical, Horizontal }
 
-    public AccountActionsView() => InitializeComponent();
+    private AccountActionsViewModel? _openAppearance;
+    private Popup? _popup;
 
-    private HomeViewModel? Home => DataContext as HomeViewModel;
+    public AccountActionsView()
+    {
+        InitializeComponent();
+        AppearanceButton.DataContextChanged += (_, _) =>
+        {
+            CloseMenus();
+            RebuildCapes();
+        };
+        Unloaded += (_, _) => CloseMenus();
+    }
+
+    public bool ShowSwitch
+    {
+        get => SwitchButton.Visibility == Visibility.Visible;
+        set
+        {
+            SwitchButton.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+            Width = value ? 296 : 200;
+            if (value) SwitchButton.ClearValue(DataContextProperty);
+            else SwitchButton.DataContext = null;
+        }
+    }
+
+    internal void AttachPopup(Popup popup)
+    {
+        ActionRow.Margin = new Thickness(0);
+        // 子菜单接管鼠标捕获时保留父弹层，操作结束或点击外部时一起收起。
+        foreach (var button in new[] { AppearanceButton, ProfileButton, SwitchButton })
+        {
+            if (button.ContextMenu is not { } menu) continue;
+            button.ContextMenuOpening += (_, _) => popup.StaysOpen = true;
+            menu.Closed += (_, _) =>
+            {
+                popup.IsOpen = false;
+                popup.StaysOpen = false;
+            };
+        }
+        _popup = popup;
+    }
+
+    internal void CloseMenus()
+    {
+        foreach (var button in new[] { AppearanceButton, ProfileButton, SwitchButton })
+            if (button.ContextMenu is { IsOpen: true } menu) menu.IsOpen = false;
+        StopObservingCapes();
+    }
 
     public RevealMode Mode
     {
@@ -37,6 +83,7 @@ public partial class AccountActionsView : UserControl
     private void OpenMenu(object sender, RoutedEventArgs e)
     {
         if (sender is not FrameworkElement { ContextMenu: { } menu } element) return;
+        if (_popup != null) _popup.StaysOpen = true;
         menu.PlacementTarget = element;
         menu.Placement = PlacementMode.Bottom;
         menu.HorizontalOffset = 0;
@@ -44,17 +91,40 @@ public partial class AccountActionsView : UserControl
         menu.IsOpen = true;
     }
 
-    /// <summary>每次打开菜单都按当前账号重建披风行：旧行先删，避免重复或残留上一账号的披风。</summary>
+    // 披风可能在菜单展开之后才返回。只在菜单可见时跟踪当前目标，避免沿用上个账号的选项。
     private void CapeMenuOpened(object sender, RoutedEventArgs e)
     {
-        if (sender is not ContextMenu menu || Home is not { } home) return;
-        home.EnsureCapesLoaded();
-        foreach (var stale in menu.Items.OfType<MenuItem>().Where(item => Equals(item.Tag, "cape")).ToArray())
-            menu.Items.Remove(stale);
-        if (menu.Items.OfType<MenuItem>().LastOrDefault(item => item.Name == nameof(RefreshCapesItem)) is not { } refresh) return;
-        var index = menu.Items.IndexOf(refresh);
+        StopObservingCapes();
+        if (AppearanceButton.DataContext is not AccountActionsViewModel actions) return;
+        actions.EnsureCapesLoaded();
+        _openAppearance = actions;
+        actions.PropertyChanged += AppearanceChanged;
+        RebuildCapes();
+    }
+
+    private void CapeMenuClosed(object sender, RoutedEventArgs e) => StopObservingCapes();
+
+    private void StopObservingCapes()
+    {
+        if (_openAppearance == null) return;
+        _openAppearance.PropertyChanged -= AppearanceChanged;
+        _openAppearance = null;
+    }
+
+    private void AppearanceChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(AccountActionsViewModel.CapeOptions)) RebuildCapes();
+    }
+
+    private void RebuildCapes()
+    {
+        foreach (var stale in CapeMenu.Items.OfType<MenuItem>().Where(item => Equals(item.Tag, "cape")).ToArray())
+            CapeMenu.Items.Remove(stale);
+        if (_openAppearance?.Account.IsMicrosoft != true) return;
+        var index = CapeMenu.Items.IndexOf(RefreshCapesItem);
+        if (index < 0) return;
         var style = (Style)FindResource("CapeMenuItem");
-        foreach (var choice in home.CapeOptions)
-            menu.Items.Insert(index++, new MenuItem { DataContext = choice, Style = style, Tag = "cape" });
+        foreach (var choice in _openAppearance.CapeOptions)
+            CapeMenu.Items.Insert(index++, new MenuItem { DataContext = choice, Style = style, Tag = "cape" });
     }
 }

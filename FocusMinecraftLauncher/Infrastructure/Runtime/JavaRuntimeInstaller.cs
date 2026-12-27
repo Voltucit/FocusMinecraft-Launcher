@@ -82,9 +82,11 @@ public static class JavaRuntimeInstaller
                 case "file":
                     if (file["downloads"]?["raw"] is not JsonObject raw) throw new InvalidDataException($"Java 文件缺少原始下载声明：{entry.Key}");
                     var url = raw["url"]?.GetValue<string>() ?? throw new InvalidDataException($"Java 文件缺少下载地址：{entry.Key}");
+                    var preferred = Rewrite(url, mirror);
                     requests.Add(new DownloadRequest
                     {
-                        Url = Rewrite(url, mirror),
+                        Url = preferred, FallbackUrls = preferred == url ? [] : [url], UseSourcePerformance = false,
+                        HeadersTimeout = TimeSpan.FromSeconds(30), IdleTimeout = TimeSpan.FromSeconds(45),
                         FilePath = target,
                         Size = raw["size"]?.GetValue<long>() ?? 0,
                         Sha1 = raw["sha1"]?.GetValue<string>() ?? "",
@@ -99,9 +101,10 @@ public static class JavaRuntimeInstaller
         foreach (var directory in directories) Directory.CreateDirectory(directory);
 
         report?.Invoke(new JavaInstallProgress(JavaInstallStage.DownloadingFiles, $"下载 Java {major} 运行时文件"));
-        var results = await FileDownloader.DownloadManyAsync(requests, 4,
-            progress => report?.Invoke(new JavaInstallProgress(JavaInstallStage.DownloadingFiles, $"下载 Java {major} 运行时文件", progress)),
-            cancellationToken);
+        var results = await DownloadRecovery.BatchAsync(DownloadRecovery.BatchConcurrency, threads =>
+            FileDownloader.DownloadManyAsync(requests, threads,
+                progress => report?.Invoke(new JavaInstallProgress(JavaInstallStage.DownloadingFiles, $"下载 Java {major} 运行时文件", progress)),
+                cancellationToken), cancellationToken, message => report?.Invoke(new JavaInstallProgress(JavaInstallStage.DownloadingFiles, message)));
 
         report?.Invoke(new JavaInstallProgress(JavaInstallStage.VerifyingJava, "检查已安装的 Java 版本"));
         var executable = Path.Combine(installDirectory, "bin", "java.exe");
@@ -129,9 +132,7 @@ public static class JavaRuntimeInstaller
     /// <summary>official 版本会校验声明的 SHA-1；镜像返回的清单经重新序列化，只做结构校验。</summary>
     private static async Task<JsonObject> ReadJsonAsync(string url, int depth, JsonObject? declaration, CancellationToken cancellationToken)
     {
-        using var response = await Client.GetAsync(url, HttpCompletionOption.ResponseContentRead, cancellationToken);
-        response.EnsureSuccessStatusCode();
-        var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken);
+        var bytes = await DownloadRecovery.ReadAsync(() => Client.GetByteArrayAsync(url, cancellationToken), cancellationToken);
         if (bytes.LongLength > MaximumMetadataBytes) throw new InvalidDataException("Java 元数据超出允许的大小。");
         if (depth == 1 && declaration is not null && !url.Contains(MirrorRoot, StringComparison.OrdinalIgnoreCase))
         {

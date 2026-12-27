@@ -48,7 +48,7 @@ public sealed class VanillaCatalogViewModel : ObservableObject
     public VanillaCatalogViewModel(Action<GameVersionItem> configure) => _configure=configure;
     public async Task LoadAsync(CancellationToken token)
     {
-        var versions = await FMCore.Installer.MinecraftInstaller.GetVersionsAsync(token);
+        var versions = await DownloadRecovery.ReadAsync(() => FMCore.Installer.MinecraftInstaller.GetVersionsAsync(token), token);
         var jokes = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "1.RV-Pre1", "3D Shareware v1.34", "20w14infinite", "22w13oneblockatatime", "23w13a_or_b", "24w14potato", "25w14craftmine" };
         var games = versions.Select(v => new GameVersionItem(v.Id, v.Id, jokes.Contains(v.Id) ? "愚人节版" : v.Type switch { "release" => "正式版", "snapshot" => "预览版", _ => "远古版" }, v.Type, DateOnly.FromDateTime(v.ReleaseTime.Date))).ToArray();
         VanillaVersionRowViewModel Row(GameVersionItem game) => new(game, _configure);
@@ -184,9 +184,9 @@ public sealed class VanillaInstallViewModel : ObservableObject
             {
                 IReadOnlyList<ComponentVersionItem> versions = group.Name switch
                 {
-                    "Fabric" => await WithDatesAsync("Fabric", (await FMCore.Modsloader.FabricInstaller.GetLoaderVersionsAsync(Game.Number, session.MetadataSource)).Select(v => new ComponentVersionItem(v.Version, "", v.Stable ? "稳定版" : "测试版", [])).ToArray()),
-                    "Forge" => await WithDatesAsync("Forge", (await FMCore.Modsloader.ForgeInstaller.GetVersionsAsync(Game.Number, session.MetadataSource)).Select(v => new ComponentVersionItem(v, "", "", [])).ToArray()),
-                    "NeoForge" => await WithDatesAsync("NeoForge", (await FMCore.Modsloader.NeoForgeInstaller.GetVersionsAsync(Game.Number, session.MetadataSource)).Select(v => new ComponentVersionItem(v, "", "", [])).ToArray()),
+                    "Fabric" => await WithDatesAsync("Fabric", (await DownloadRecovery.ReadAsync(() => FMCore.Modsloader.FabricInstaller.GetLoaderVersionsAsync(Game.Number, session.MetadataSource), CancellationToken.None)).Select(v => new ComponentVersionItem(v.Version, "", v.Stable ? "稳定版" : "测试版", [])).ToArray()),
+                    "Forge" => await WithDatesAsync("Forge", (await DownloadRecovery.ReadAsync(() => FMCore.Modsloader.ForgeInstaller.GetVersionsAsync(Game.Number, session.MetadataSource), CancellationToken.None)).Select(v => new ComponentVersionItem(v, "", "", [])).ToArray()),
+                    "NeoForge" => await WithDatesAsync("NeoForge", (await DownloadRecovery.ReadAsync(() => FMCore.Modsloader.NeoForgeInstaller.GetVersionsAsync(Game.Number, session.MetadataSource), CancellationToken.None)).Select(v => new ComponentVersionItem(v, "", "", [])).ToArray()),
                     _ => await LoadOptiFineOptionsAsync(session)
                 };
                 group.SetOptions(versions, "当前游戏版本暂无可用版本");
@@ -199,7 +199,8 @@ public sealed class VanillaInstallViewModel : ObservableObject
     {
         try
         {
-            var versions = await FocusMinecraftLauncher.Infrastructure.Runtime.CommunitySource.NewClient().GetVersionsAsync("fabric-api", Game.Number, "fabric");
+            var versions = await DownloadRecovery.ReadAsync(() =>
+                CommunitySource.NewClient().GetVersionsAsync("fabric-api", Game.Number, "fabric"), CancellationToken.None);
             var version = versions.FirstOrDefault(item => item.Files.Count > 0);
             _fabricApiAvailable = version is not null;
             FabricApiText = version is null ? "当前游戏版本没有可自动安装的 Fabric API" : "Fabric API " + version.VersionNumber + " 将随 Fabric 自动安装";
@@ -221,7 +222,7 @@ public sealed class VanillaInstallViewModel : ObservableObject
     }
     private async Task<IReadOnlyList<ComponentVersionItem>> LoadOptiFineOptionsAsync(FocusMinecraftLauncher.Preview.PreviewSession session)
     {
-        var versions=await FMCore.Modsloader.OptiFineOnlineInstaller.GetVersionsAsync(Game.Number);
+        var versions=await DownloadRecovery.ReadAsync(() => FMCore.Modsloader.OptiFineOnlineInstaller.GetVersionsAsync(Game.Number), CancellationToken.None);
         IReadOnlyDictionary<string,OptiFineForgeSupport>? support=null;
         try{support=await OptiFineForgeIntegration.GetSupportAsync();}
         catch(Exception error){session.Log("OptiFine Forge 兼容标注："+RuntimeSupport.Error(error));}

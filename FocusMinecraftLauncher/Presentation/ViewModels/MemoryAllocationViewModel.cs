@@ -1,5 +1,7 @@
 using System.Globalization;
+using System.Windows.Input;
 using FocusMinecraftLauncher.Common;
+using FocusMinecraftLauncher.Infrastructure.Runtime;
 
 namespace FocusMinecraftLauncher.Presentation.ViewModels;
 
@@ -100,7 +102,44 @@ public sealed class MemoryAllocationViewModel : ObservableObject
         SetAllocation(TotalMemoryGb is > 0 ? Math.Clamp(gb, MinimumMemoryGb, MaximumMemoryGb) : gb);
     }
 
-    public MemoryAllocationViewModel() => RefreshSystemMemory();
+    // 全局和实例页在同一个 UI 线程上，手动回收针对同一个启动器进程。
+    private static bool _releaseInProgress;
+    private string _releaseStatus = "";
+    public string ReleaseStatus { get => _releaseStatus; private set => Set(ref _releaseStatus, value); }
+    public UiCommand ReleaseMemory { get; }
+
+    public MemoryAllocationViewModel()
+    {
+        ReleaseMemory = new(async _ => await ReleaseMemoryAsync(), _ => !_releaseInProgress);
+        RefreshSystemMemory();
+    }
+
+    private async Task ReleaseMemoryAsync()
+    {
+        _releaseInProgress = true;
+        CommandManager.InvalidateRequerySuggested();
+        try
+        {
+            ReleaseStatus = "正在释放启动器内存…";
+            var (before, after, trimmed) = await RuntimeSupport.TrimLauncherMemoryAsync();
+            var change = before == after ? "占用未变" : before > after
+                ? $"减少 {RuntimeSupport.FormatSize(before - after)}"
+                : $"增加 {RuntimeSupport.FormatSize(after - before)}";
+            ReleaseStatus = $"启动器占用 {RuntimeSupport.FormatSize(before)} → {RuntimeSupport.FormatSize(after)}，{change}";
+            if (!trimmed) ReleaseStatus += "。已完成垃圾回收，Windows 未能进一步缩减占用。";
+        }
+        catch (Exception error)
+        {
+            ReleaseStatus = "释放启动器内存失败。" + RuntimeSupport.Error(error);
+        }
+        finally
+        {
+            _releaseInProgress = false;
+            CommandManager.InvalidateRequerySuggested();
+            RefreshSystemMemory();
+        }
+    }
+
     /// <summary>读取 Windows 物理内存，失败时清除旧读数，避免把缓存值冒充当前值。</summary>
     public void RefreshSystemMemory()
     {

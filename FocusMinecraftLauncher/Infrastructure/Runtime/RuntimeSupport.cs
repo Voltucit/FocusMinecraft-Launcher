@@ -247,6 +247,26 @@ public static class RuntimeSupport
         catch (Exception) { return false; }
     }
     public static void ReleaseLauncherMemory() { GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); }
+
+    /// <summary>仅在手动释放时请求 Windows 缩减当前进程的工作集。启动游戏前仍只做托管回收。</summary>
+    internal static async Task<(long Before, long After, bool Trimmed)> TrimLauncherMemoryAsync()
+    {
+        var before = Environment.WorkingSet;
+        var trimmed = await Task.Run(() =>
+        {
+            ReleaseLauncherMemory();
+            using var process = Process.GetCurrentProcess();
+            return SetProcessWorkingSetSize(process.SafeHandle, nuint.MaxValue, nuint.MaxValue);
+        }).ConfigureAwait(false);
+
+        // 等当前界面重新访问常用页面后再采样，避免把刚缩减时的瞬时低点当作结果。
+        await Task.Delay(500).ConfigureAwait(false);
+        return (before, Environment.WorkingSet, trimmed);
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetProcessWorkingSetSize(Microsoft.Win32.SafeHandles.SafeProcessHandle process, nuint minimum, nuint maximum);
+
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern IntPtr CommandLineToArgvW(string command, out int count);
     [DllImport("kernel32.dll")] private static extern IntPtr LocalFree(IntPtr memory);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GlobalMemoryStatusEx(ref MemoryStatus status);

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -14,10 +15,26 @@ public partial class OtherSettingsPage : UserControl
         Loaded += (_, _) =>
         {
             if (DataContext is not OtherSettingsViewModel viewModel) return;
-            PasswordBox? password = FindPasswordBox(this);
-            if (password != null && password.Password != viewModel.SharedNodePassword)
-                password.Password = viewModel.SharedNodePassword;
+            if (_viewModel is not null) _viewModel.PropertyChanged -= ViewModelChanged;
+            _viewModel = viewModel;
+            _viewModel.PropertyChanged += ViewModelChanged;
+            SyncPassword();
         };
+    }
+
+    private OtherSettingsViewModel? _viewModel;
+
+    private void ViewModelChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is null or nameof(OtherSettingsViewModel.NetworkMode) or nameof(OtherSettingsViewModel.SharedNodePassword)) SyncPassword();
+    }
+
+    private void SyncPassword()
+    {
+        if (DataContext is not OtherSettingsViewModel viewModel) return;
+        PasswordBox? password = FindPasswordBox(this);
+        if (password != null && password.Password != viewModel.SharedNodePassword)
+            password.Password = viewModel.SharedNodePassword;
     }
 
     private void SharedNodePassword_OnPasswordChanged(object sender, RoutedEventArgs e)

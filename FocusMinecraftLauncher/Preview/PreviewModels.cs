@@ -26,11 +26,14 @@ public sealed class PreviewAccount : ObservableObject
     public Guid Id => Stored.Id;
     public Guid Uuid => Stored.Uuid;
     public string Name => Stored.Name;
-    public string Kind => IsMicrosoft ? "Microsoft 正版账号" : IsYggdrasil ? "外置账号" : "离线账号";
-    /// <summary>账号卡片的类型标记：正版 / 离线 / 外置。</summary>
-    public string KindLabel => IsMicrosoft ? "正版" : IsYggdrasil ? "外置" : "离线";
+    public string Kind => IsMicrosoft ? "Microsoft 正版账号" : IsLittleSkin ? "LittleSkin 账号" : IsYggdrasil ? "外置账号" : "离线账号";
+    /// <summary>账号卡片的类型标记。</summary>
+    public string KindLabel => IsMicrosoft ? "正版" : IsLittleSkin ? "LittleSkin" : IsYggdrasil ? "外置" : "离线";
     public bool IsMicrosoft => Stored.Type == "Microsoft";
-    public bool IsYggdrasil => Stored.Type == "Yggdrasil";
+    public bool IsLittleSkin => Stored.Type == "LittleSkin";
+    public bool CanRelogin => IsMicrosoft || IsLittleSkin;
+    /// <summary>两种独立的登录入口都使用 Yggdrasil 游戏会话。</summary>
+    public bool IsYggdrasil => Stored.Type == "Yggdrasil" || IsLittleSkin;
     /// <summary>需要验证服务的账号都归在“正版/在线”一侧，离线账号单独一栏。</summary>
     public bool IsOnline => IsMicrosoft || IsYggdrasil;
     public bool IsValid => _valid && (RuntimeAccount is not FMCore.Accounts.MicrosoftAccount microsoft || microsoft.ExpiresAt > DateTimeOffset.UtcNow);
@@ -80,7 +83,7 @@ public sealed class PreviewAccount : ObservableObject
     /// <summary>仅更改离线昵称；沿用账户标识和原 UUID，不重新生成存档身份。</summary>
     internal void RenameOffline(string name)
     {
-        if (IsMicrosoft) throw new InvalidOperationException("正版账号请前往官网修改玩家名称。");
+        if (IsOnline) throw new InvalidOperationException("在线账号请前往对应网站修改玩家名称。");
         var renamed = FMCore.Accounts.OfflineAccount.Create(name) with { Uuid = Stored.Uuid };
         Stored.Name = renamed.Username;
         RuntimeAccount = renamed; _valid = true;

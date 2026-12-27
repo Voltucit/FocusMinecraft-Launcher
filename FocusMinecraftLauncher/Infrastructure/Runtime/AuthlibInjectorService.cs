@@ -35,13 +35,13 @@ public static class AuthlibInjectorService
             report?.Invoke("下载 authlib-injector");
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(120) };
             http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", CommunitySource.UserAgent);
-            using var document = JsonDocument.Parse(await http.GetStringAsync(MetadataAddress, cancellationToken));
+            using var document = JsonDocument.Parse(await DownloadRecovery.ReadAsync(() => http.GetStringAsync(MetadataAddress, cancellationToken), cancellationToken));
             var download = document.RootElement.GetProperty("download_url").GetString()
                 ?? throw new InvalidDataException("authlib-injector 发布信息不完整。");
             var expected = document.RootElement.TryGetProperty("checksums", out var checksums)
                 && checksums.TryGetProperty("sha256", out var sha) ? sha.GetString() ?? "" : "";
 
-            var bytes = await http.GetByteArrayAsync(download, cancellationToken);
+            var bytes = await DownloadRecovery.ReadAsync(() => http.GetByteArrayAsync(download, cancellationToken), cancellationToken);
             if (expected.Length == 64 && !Convert.ToHexString(SHA256.HashData(bytes)).Equals(expected, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("authlib-injector 下载内容校验失败，请重试。");
 

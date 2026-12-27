@@ -119,7 +119,8 @@ public sealed class CommunityCatalogViewModel : ObservableObject
     private static Task<IReadOnlyList<FMCore.Installer.MinecraftInstallVersion>> VersionsAsync()
     {
         var pending=_versions;
-        if(pending==null||pending.IsFaulted||pending.IsCanceled)_versions=pending=FMCore.Installer.MinecraftInstaller.GetVersionsAsync();
+        if (pending == null || pending.IsFaulted || pending.IsCanceled)
+            _versions = pending = DownloadRecovery.ReadAsync(() => FMCore.Installer.MinecraftInstaller.GetVersionsAsync(), CancellationToken.None);
         return pending;
     }
     /// <summary>后台加载分类标签；失败请求不复用，且不占用全部前台查询名额。</summary>
@@ -361,7 +362,7 @@ public sealed class CommunityCatalogViewModel : ObservableObject
             return new(page.Items.Select(project=>(project,project.IconUrl)).ToArray(),page.Total);
         }
         var client=catalog.Client;
-        var result=await MirrorGate.RunAsync(()=>client.SearchAsync(new()
+        var result=await MirrorGate.QueryAsync(()=>client.SearchAsync(new()
             {Query=keyword,ResourceType=ResourceCatalog.Type(section),GameVersion=version,Loader=loader,Categories=categories,Offset=offset,Limit=limit}),background:background);
         return new(result.Hits.Select(hit=>(catalog.FromHit(hit,section),(string?)hit.IconUrl)).ToArray(),result.TotalHits);
     }

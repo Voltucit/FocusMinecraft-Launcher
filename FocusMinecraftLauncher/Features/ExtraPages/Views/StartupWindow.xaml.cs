@@ -21,19 +21,19 @@ public partial class StartupWindow : Window
     public StartupWindow(StartupAnimationMode mode)
     {
         InitializeComponent();
-        if (mode == StartupAnimationMode.Classic || SystemParameters.HighContrast)
+        if (SystemParameters.HighContrast)
         {
             Brand.Visibility = Visibility.Collapsed;
-            ClassicSurface.Visibility = Visibility.Visible;
-            if (SystemParameters.HighContrast)
-            {
-                ClassicSurface.Background = SystemColors.WindowBrush;
-                ProductName.Foreground = SystemColors.WindowTextBrush;
-            }
+            ContrastSurface.Visibility = Visibility.Visible;
+        }
+        else if (mode == StartupAnimationMode.Classic)
+        {
+            Wordmark.Visibility = Visibility.Collapsed;
+            Mark.Width = Mark.Height = 128;
+            Gleam.X = Mark.Width;
         }
         else
         {
-            MarkOffset.Y = 0;
             Logo.Visibility = Wordmark.Visibility = Visibility.Hidden;
             PreparePieces((ImageSource)FindResource("LauncherIcon"));
             Opacity = 1;
@@ -82,8 +82,17 @@ public partial class StartupWindow : Window
             return;
         }
 
-        Animate(ClassicSurface, OpacityProperty, 0, 1, 0, UiMotion.Enter);
-        Animate(ClassicOffset, TranslateTransform.YProperty, -6, 0, 0, UiMotion.Enter);
+        if (ContrastSurface.Visibility == Visibility.Visible)
+        {
+            Animate(ContrastSurface, OpacityProperty, 0, 1, 0, UiMotion.Enter);
+            Animate(ContrastOffset, TranslateTransform.YProperty, -6, 0, 0, UiMotion.Enter);
+        }
+        else
+        {
+            Animate(Brand, OpacityProperty, 0, 1, 0, UiMotion.Enter);
+            // 在同一时间轴上保留完整图标，背景加载可同时进行。
+            _intro.Duration = TimeSpan.FromMilliseconds(UiMotion.Enter + 300);
+        }
         BeginIntro();
     }
 

@@ -47,11 +47,15 @@ public static class YggdrasilSessionService
         return new(account, Protect(account), false);
     }
 
-    public static async Task<LoginResult> RestoreAsync(string address, string protectedSession, CancellationToken cancellationToken)
+    public static async Task<LoginResult> RestoreAsync(string address, string protectedSession, CancellationToken cancellationToken,
+        Guid? littleSkinProfile = null)
     {
         if (protectedSession.Length == 0) return new(null, "", true);
         if (!TryUnprotect(protectedSession, out var cached) || cached is null) return new(null, "", true);
         var source = string.IsNullOrWhiteSpace(cached.Address) ? address : cached.Address;
+        if (littleSkinProfile is { } expected && (expected == Guid.Empty || cached.Profile != expected ||
+            !string.Equals(cached.Address?.TrimEnd('/'), LittleSkin, StringComparison.Ordinal)))
+            return new(null, "", true);
         try
         {
             var account = await new YggdrasilAuthenticator(source)
@@ -67,7 +71,7 @@ public static class YggdrasilSessionService
 
     private sealed record Cached(string Address, string Login, Guid Profile, string AccessToken, string ClientToken);
 
-    private static string Protect(YggdrasilAccount account) => Convert.ToBase64String(ProtectedData.Protect(
+    internal static string Protect(YggdrasilAccount account) => Convert.ToBase64String(ProtectedData.Protect(
         JsonSerializer.SerializeToUtf8Bytes(new Cached(
             account.ApiRoot.ToString().TrimEnd('/'), account.LoginName, account.Uuid, account.AccessToken, account.ClientToken)),
         null, DataProtectionScope.CurrentUser));

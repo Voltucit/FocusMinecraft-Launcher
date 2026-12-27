@@ -4,8 +4,7 @@ using System.Collections.Specialized;
 using FocusMinecraftLauncher.Features.Home.ViewModels.Instances;
 using System.Diagnostics;
 using System.Windows.Input;
-using System.IO;
-using Microsoft.Win32;
+using FocusMinecraftLauncher.Features.Accounts.ViewModels;
 using FocusMinecraftLauncher.Common;
 using FocusMinecraftLauncher.Navigation;
 using FocusMinecraftLauncher.Preview;
@@ -92,10 +91,10 @@ public sealed class HomeViewModel : ObservableObject, IDisposable
     public bool CanChangeIdentity => !Session.IsEditingBlocked && !Session.IsLoading && !Session.IsAuthenticating;
     public bool HasCurrentAccount => Session.CurrentAccount != null;
     public bool HasInstance => Session.CurrentInstance != null;
-    public bool NeedsLogin => Session.CurrentAccount is { IsMicrosoft: true, IsValid: false, IsRestoring: false };
+    public bool NeedsLogin => Session.CurrentAccount is { CanRelogin: true, IsValid: false, IsRestoring: false };
     public string PlayerName => Session.CurrentAccount?.Name ?? (Session.MicrosoftMode ? "添加正版账号" : "创建离线账号");
     public string WelcomeText => Session.CurrentAccount is { } account ? "欢迎回来，" + account.Name : "欢迎使用";
-    public string AccountState => Session.CurrentAccount?.IsMicrosoft == true && !Session.CurrentAccount.IsValid ? Session.CurrentAccount.LoginState : "";
+    public string AccountState => Session.CurrentAccount?.CanRelogin == true && !Session.CurrentAccount.IsValid ? Session.CurrentAccount.LoginState : "";
     public string AddAccountText => Session.MicrosoftMode ? "添加正版账号" : "创建离线账号";
     public string PrimaryText => ShowTask
         ? LaunchStage=="已启动" ? "已启动" : LaunchStage.Contains("检查") ? "正在检查" : LaunchStage.Contains("补全") ? "正在补全" : LaunchStage.Contains("启动") ? "正在启动" : "正在准备"
@@ -125,35 +124,17 @@ public sealed class HomeViewModel : ObservableObject, IDisposable
     public UiCommand InstallGame { get; }
     public UiCommand Primary { get; }
     public UiCommand OpenNews { get; }
-    public UiCommand OpenProfile { get; }
-    public UiCommand OpenPassword { get; }
-    public UiCommand RenameOffline { get; }
+    public AccountActionsViewModel? AccountActions { get; private set; }
     public UiCommand OpenNewsItem { get; }
-    public UiCommand RefreshSkin { get; }
-    public UiCommand SaveSkin { get; }
-    public UiCommand RefreshCapes { get; }
-    public UiCommand SetCape { get; }
-    public UiCommand UploadLocalSkin { get; }
-    public UiCommand RemoveLocalSkin { get; }
-    /// <summary>离线本地皮肤按玩家名写进每个游戏目录，这里给出当前账号是否已有可用的皮肤文件。</summary>
-    public string LocalSkinStatus => Session.CurrentAccount is not { } account || account.Name.Length == 0 ? ""
-        : LocalSkinTargets().Any(directory => File.Exists(Infrastructure.Authentication.LocalSkinStore.FileFor(directory, account.Name)))
-            ? "本地皮肤 " + account.Name + ".png"
-            : account.IsMicrosoft ? "" : "本地皮肤未设置";
-    public ObservableCollection<CapeChoice> CapeOptions { get; } = [];
-    public bool CanRefreshSkin => Session.CurrentAccount is { IsMicrosoft: true, IsValid: true, IsSkinLoading: false };
-    public bool CanSaveSkin => Session.CurrentAccount?.SkinPng != null;
-    public bool CanEditLocalSkin => CanChangeIdentity && Session.CurrentAccount is { } account && account.Name.Length > 0;
+    public string LocalSkinStatus => AccountActions?.LocalSkinStatus ?? "";
     public string SkinStatus => Session.CurrentAccount?.SkinMessage ?? "";
-    public string SkinRefreshHint => Session.CurrentAccount?.IsMicrosoft == true ? "重新读取官方皮肤与头像" : "离线账号没有官方皮肤";
-
     public HomeViewModel(PreviewSession session, Action<bool>? addAccount = null, Action? renameOffline = null)
     {
         Session = session; _addAccount = addAccount;_renameOffline=renameOffline;
         InstanceSelection = new(session, () => { IsSelectingInstance = false; IsManagingInstance = false; });
         Accounts = new(_ => session.Navigate(MainPage.Accounts));
         AddAccount = new(_ => OpenAccountEditor(), _ => CanChangeIdentity);
-        Relogin = new(async _ => { session.Navigate(MainPage.Accounts); await session.LoginMicrosoftAsync(session.CurrentAccount); }, _ => CanChangeIdentity && NeedsLogin);
+        Relogin = new(async _ => { session.Navigate(MainPage.Accounts); await session.ReloginAsync(session.CurrentAccount); }, _ => CanChangeIdentity && NeedsLogin);
         UseAccount = new(p => { session.CurrentAccount = (PreviewAccount)p!; session.CurrentAccount.Refresh(); Notice = ""; }, p => p is PreviewAccount a && session.Accounts.Contains(a) && CanChangeIdentity);
         OpenInstances = new(_ => { InstanceSelection.Open(); IsManagingInstance=false; IsSelectingInstance = true; }, _ => CanChangeIdentity);
         ReturnHome = new(_ => { IsSelectingInstance=false;IsManagingInstance=false; });
@@ -166,48 +147,8 @@ public sealed class HomeViewModel : ObservableObject, IDisposable
             else if (!HasCurrentAccount) OpenAccountEditor();
             else session.Launch.Execute(null);
         }, _ => CanChangeIdentity && session.CurrentAccount?.IsRestoring != true && (!HasInstance || !HasCurrentAccount || NeedsLogin || session.CanLaunch));
-        RefreshSkin = new(async _ => { if (session.CurrentAccount is { } account) await session.RefreshSkinAsync(account); }, _ => CanRefreshSkin);
-        RefreshCapes = new(async _ => await RefreshCapesAsync(), _ => CanEditCapes);
-        SetCape = new(async parameter =>
-        {
-            if (parameter is not CapeChoice choice || choice.Id.Length == 0) return;
-            if (session.CurrentAccount?.RuntimeAccount is not FMCore.Accounts.MicrosoftAccount account) return;
-            try
-            {
-                // 再次点击当前披风即取消披风，与官方档案的切换语义保持一致。
-                var removing = choice.IsActive;
-                await Capes().SetCapeAsync(account, removing ? null : choice.Id, CancellationToken.None);
-                if (session.CurrentAccount?.Uuid != account.Uuid) return;
-                session.NotifyTask(removing ? $"披风（{choice.Alias}）已取消" : $"披风（{choice.Alias}）修改成功", false);
-                await LoadCapesAsync(account);
-                if (session.CurrentAccount is { } selected && ReferenceEquals(selected.RuntimeAccount, account))
-                    await session.RefreshSkinAsync(selected, true);
-            }
-            catch (Exception error) { session.NotifyTask(Infrastructure.Runtime.RuntimeSupport.Error(error), true); }
-        }, parameter => parameter is CapeChoice { Id.Length: > 0 } && CanEditCapes);
-        SaveSkin = new(async _ =>
-        {
-            if (session.CurrentAccount?.SkinPng is not { } png) return;
-            var dialog = new SaveFileDialog { Title = "保存皮肤文件", Filter = "PNG 图片|*.png", FileName = "Minecraft-skin.png", DefaultExt = ".png", AddExtension = true };
-            if (dialog.ShowDialog(System.Windows.Application.Current.MainWindow) != true) return;
-            try { await File.WriteAllBytesAsync(dialog.FileName, png); Notice = "皮肤文件已保存。"; }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-            { Notice = "皮肤文件保存失败，请检查所选位置的写入权限。"; }
-        }, _ => CanSaveSkin);
-        UploadLocalSkin = new(async _ => await UploadLocalSkinAsync(), _ => CanEditLocalSkin);
-        RemoveLocalSkin = new(async _ =>
-        {
-            if (Session.CurrentAccount is not { } account || account.Name.Length == 0) return;
-            var removed = Infrastructure.Authentication.LocalSkinStore.Remove(LocalSkinTargets(), account.Name);
-            await Session.RefreshLocalSkinAsync(account);
-            Session.NotifyTask(removed > 0 ? "本地皮肤已移除" : "没有可移除的本地皮肤", removed == 0);
-            Refresh();
-        }, _ => CanEditLocalSkin);
         OpenNews = new(_ => OpenExternal("https://www.minecraft.net/en-us/updates"));
         OpenLauncherUpdates = new(_=>OpenExternal("https://github.com/Voltucit/FocusMinecraft-Launcher/releases"));
-        OpenProfile = new(_ => OpenExternal("https://www.minecraft.net/en-us/msaprofile"), _ => session.CurrentAccount?.IsMicrosoft == true);
-        OpenPassword = new(_ => OpenExternal("https://account.microsoft.com/security"), _ => session.CurrentAccount?.IsMicrosoft == true);
-        RenameOffline = new(_=>_renameOffline?.Invoke(),_=>session.CurrentAccount is {IsMicrosoft:false}&&CanChangeIdentity);
         OpenNewsItem = new(p => { if (p is HomeNewsItem { HasTarget: true } item) OpenExternal(item.Target!.AbsoluteUri); }, p => p is HomeNewsItem { HasTarget: true });
         session.PropertyChanged += SessionChanged;
         session.Accounts.CollectionChanged += AccountsChanged;
@@ -215,67 +156,25 @@ public sealed class HomeViewModel : ObservableObject, IDisposable
         if (session.HomeLayout == HomeLayout.Custom && session.HomeLayoutReadError is { } error)
             FallbackHome(error);
         else LoadSelectedUpdates();
-        // 提前读一次披风，外观菜单展开时才能直接列出可选项。
-        EnsureCapesLoaded();
+        UpdateAccountActions();
     }
-    private bool CanEditCapes => Session.CurrentAccount is { IsMicrosoft: true, IsValid: true } && !Session.IsEditingBlocked;
-    private static Infrastructure.Authentication.OfficialSkinService Capes() =>
-        new(((App)System.Windows.Application.Current).Configuration.ConfigDirectory);
-    private async Task RefreshCapesAsync()
+
+    private void UpdateAccountActions()
     {
-        if (Session.CurrentAccount?.RuntimeAccount is not FMCore.Accounts.MicrosoftAccount account) return;
-        try { await LoadCapesAsync(account); Notice = "披风列表已刷新。"; }
-        catch (Exception error)
-        {
-            Notice = Infrastructure.Runtime.RuntimeSupport.Error(error);
-            CapeOptions.Clear();
-            CapeOptions.Add(new("", "读取披风失败", false, SetCape));
-        }
+        var account = Session.CurrentAccount;
+        if (ReferenceEquals(AccountActions?.Account, account)) return;
+        AccountActions = account == null ? null : new(Session, account,
+            () => CanChangeIdentity && ReferenceEquals(Session.CurrentAccount, account),
+            () => _renameOffline?.Invoke(), (message, error) =>
+            {
+                if (!ReferenceEquals(Session.CurrentAccount, account)) return;
+                if (IsClassicHome) Notice = message;
+                else if (message.Length > 0) Session.NotifyTask(message, error);
+            });
+        Changed(nameof(AccountActions));
+        AccountActions?.EnsureCapesLoaded();
     }
-    private async Task LoadCapesAsync(FMCore.Accounts.MicrosoftAccount account)
-    {
-        var capes = await Capes().GetCapesAsync(account, CancellationToken.None);
-        if (Session.CurrentAccount?.Uuid != account.Uuid) return;
-        CapeOptions.Clear();
-        // 每项自带命令，避免子菜单弹出层里拿不到 ContextMenu 的 DataContext。
-        foreach (var cape in capes) CapeOptions.Add(new(cape.Id, cape.Alias, cape.IsActive, SetCape));
-        // 子菜单为空时无法展开，用一个不可点击的占位项说明当前账号没有披风。
-        if (CapeOptions.Count == 0) CapeOptions.Add(new("", "没有可用披风", false, SetCape));
-    }
-    /// <summary>打开外观菜单时补一次披风列表，用户不必先手动刷新就能直接切换披风。</summary>
-    public void EnsureCapesLoaded()
-    {
-        if (!RefreshCapes.CanExecute(null) || CapeOptions.Count > 0) return;
-        CapeOptions.Add(new("", "正在读取披风", false, SetCape));
-        RefreshCapes.Execute(null);
-    }
-    /// <summary>共享目录加每个实例的实际游戏目录，覆盖版本隔离与非隔离两种情况。</summary>
-    private IReadOnlyList<string> LocalSkinTargets()
-    {
-        var targets = new List<string> { Session.SavedSettings.GameDirectory };
-        foreach (var instance in Session.Instances) targets.Add(instance.GameDirectory);
-        return targets;
-    }
-    private async Task UploadLocalSkinAsync()
-    {
-        if (Session.CurrentAccount is not { } account || account.Name.Length == 0) return;
-        var dialog = new OpenFileDialog { Title = "选择皮肤文件", Filter = "PNG 图片|*.png", CheckFileExists = true };
-        if (dialog.ShowDialog(System.Windows.Application.Current.MainWindow) != true) return;
-        var targets = LocalSkinTargets();
-        try
-        {
-            var png = await File.ReadAllBytesAsync(dialog.FileName);
-            Infrastructure.Authentication.LocalSkinStore.Validate(png);
-            var saved = await Infrastructure.Authentication.LocalSkinStore.SaveAsync(targets, account.Name, png, CancellationToken.None);
-            await Session.RefreshLocalSkinAsync(account);
-            Session.NotifyTask($"本地皮肤已保存到 {saved} 个游戏目录", false);
-            if (targets.Any(directory => !Infrastructure.Authentication.LocalSkinStore.HasLoader(directory)))
-                Session.NotifyTask("未检测到 CustomSkinLoader，游戏内不会显示本地皮肤，请先给游戏安装该 Mod。", true);
-            Refresh();
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
-        { Session.NotifyTask(Infrastructure.Runtime.RuntimeSupport.Error(error), true); }
-    }
+
     /// <summary>按实例缓存子页草稿；重新载入后的新实例对象不会误用旧上下文。</summary>
     private void OpenWorkspace()
     {
@@ -303,8 +202,7 @@ public sealed class HomeViewModel : ObservableObject, IDisposable
     {
         if (e.PropertyName is nameof(PreviewSession.ShowLauncherUpdates) or nameof(PreviewSession.ShowGameUpdates)
             or nameof(PreviewSession.HomeLayout) or nameof(PreviewSession.HomeTiles) or nameof(PreviewSession.AutomaticHomePlan)) LoadSelectedUpdates();
-        if(e.PropertyName==nameof(PreviewSession.CurrentAccount)){CapeOptions.Clear();EnsureCapesLoaded();}
-        if(e.PropertyName==nameof(PreviewSession.ProfileRevision)){CapeOptions.Clear();EnsureCapesLoaded();}
+        if (e.PropertyName == nameof(PreviewSession.CurrentAccount)) UpdateAccountActions();
         if (e.PropertyName == nameof(PreviewSession.HomeLayout))
         {
             if (Session.HomeLayout == HomeLayout.Custom && Session.HomeLayoutReadError is { } error)
@@ -329,7 +227,7 @@ public sealed class HomeViewModel : ObservableObject, IDisposable
         _menuAccountNames=accounts.Select(account=>account.Name).ToArray();
         AccountMenu.Clear();
         if (accounts.Length == 0) AccountMenu.Add(new("没有可用账号", null, IsPlaceholder: true));
-        foreach (var account in accounts) AccountMenu.Add(new(account.IsOnline ? account.Name : account.Name + "（离线）", UseAccount, account, account));
+        foreach (var account in accounts) AccountMenu.Add(new(account.IsMicrosoft ? account.Name : $"{account.Name}（{account.KindLabel}）", UseAccount, account, account));
         AccountMenu.Add(new("", null, IsSeparator: true));
         AccountMenu.Add(new(AddAccountText, AddAccount));
         AccountMenu.Add(new("管理账号", Accounts));
@@ -429,6 +327,3 @@ public sealed class HomeNewsItem : ObservableObject
         finally{_loading=false;}
     }
 }
-
-/// <summary>外观菜单里的一个披风选项；自带命令，子菜单弹出后不依赖祖先的 DataContext。</summary>
-public sealed record CapeChoice(string Id, string Alias, bool IsActive, Common.UiCommand Command);

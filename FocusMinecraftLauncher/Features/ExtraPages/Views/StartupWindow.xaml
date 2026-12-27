@@ -14,7 +14,7 @@
             </Grid.RenderTransform>
             <Grid x:Name="Mark" Width="96" Height="96">
                 <Grid.RenderTransform>
-                    <TranslateTransform x:Name="MarkOffset" Y="-22"/>
+                    <TranslateTransform x:Name="MarkOffset"/>
                 </Grid.RenderTransform>
                 <Canvas x:Name="Pieces" ClipToBounds="False" UseLayoutRounding="False"/>
                 <Grid x:Name="Logo" ClipToBounds="True">
@@ -51,14 +51,14 @@
                 </TextBlock>
             </Grid>
         </Grid>
-        <Border x:Name="ClassicSurface" Visibility="Collapsed" Height="160"
-                Background="#FCFCFC" CornerRadius="16" Padding="24">
+        <Border x:Name="ContrastSurface" Visibility="Collapsed" Height="160"
+                Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}" CornerRadius="16" Padding="24">
             <Border.RenderTransform>
-                <TranslateTransform x:Name="ClassicOffset"/>
+                <TranslateTransform x:Name="ContrastOffset"/>
             </Border.RenderTransform>
-            <TextBlock x:Name="ProductName" Text="FocusMinecraftLauncher"
+            <TextBlock Text="FocusMinecraftLauncher"
                        FontFamily="Segoe UI Variable Text, Microsoft YaHei UI"
-                       FontSize="24" FontWeight="SemiBold" Foreground="#202020"
+                       FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}"
                        HorizontalAlignment="Center" VerticalAlignment="Center"/>
         </Border>
     </Grid>

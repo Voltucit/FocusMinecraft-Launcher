@@ -54,7 +54,7 @@ public sealed partial class PreviewSession
     public DownloadSource MetadataSource => LauncherConfiguration.Text(_configuration.ReadLauncher()["downloads"]?["versionListSource"]) == "自动选择"
         ? DownloadSource.Automatic : IsMirrorSource(LauncherConfiguration.Text(_configuration.ReadLauncher()["downloads"]?["versionListSource"])) ? DownloadSource.BmclApi : DownloadSource.Official;
     private static bool IsMirrorSource(string value)=>value.Contains("BMCLAPI")||value.StartsWith("优先使用镜像");
-    public int DownloadConcurrency => _configuration.MaximumDownloadThreads;
+    public int DownloadConcurrency => DownloadRecovery.BatchConcurrency;
 
     private void RestoreRuntimeConfiguration(JsonObject root)
     {
@@ -582,6 +582,53 @@ public sealed partial class PreviewSession
             MarkDependencyVersion(root, game);
         }
     }
+    private Task InstallVanillaAsync(string game, string root, int threads, DownloadSource source, PreviewTask task, CancellationToken token) =>
+        DownloadRecovery.BatchAsync(threads, count =>
+            new MinecraftInstaller(game, root, count) { Source = source }
+                .InstallAsync(p => Report(task, p.Message, p.Download), token), token, message => Report(task, message));
+
+    // 只在核心明确处于下载阶段时重试。处理器执行、补丁应用、写入实例等阶段不能重放。
+    private Task InstallJavaLoaderAsync(string loader, string game, string version, string root, string java, string name,
+        int threads, DownloadSource source, PreviewTask task, CancellationToken token)
+    {
+        var downloading = false;
+        return DownloadRecovery.BatchAsync(threads, async count =>
+        {
+            switch (loader)
+            {
+                case "Forge":
+                    await new ForgeInstaller(game, version, root, java, name, count) { Source = source, RemoveCreatedBaseVersion = true }
+                        .InstallAsync(p =>
+                        {
+                            downloading = p.Stage is ForgeInstallStage.DownloadingInstaller or ForgeInstallStage.PreparingBaseGame
+                                or ForgeInstallStage.DownloadingLibraries;
+                            Report(task, p.Message, p.Download, p.InstallerDownload);
+                        }, token);
+                    break;
+                case "NeoForge":
+                    await new NeoForgeInstaller(game, version, root, java, name, count) { Source = source, RemoveCreatedBaseVersion = true }
+                        .InstallAsync(p =>
+                        {
+                            downloading = p.Stage is NeoForgeInstallStage.DownloadingInstaller or NeoForgeInstallStage.PreparingBaseGame
+                                or NeoForgeInstallStage.DownloadingLibraries;
+                            Report(task, p.Message, p.Download, p.InstallerDownload);
+                        }, token);
+                    break;
+                case "OptiFine":
+                    await new OptiFineOnlineInstaller(game, version, root, java, name, count) { RemoveCreatedBaseVersion = true }
+                        .InstallAsync(p =>
+                        {
+                            downloading = p.Stage is OptiFineInstallStage.ReadingVersions or OptiFineInstallStage.DownloadingInstaller
+                                or OptiFineInstallStage.PreparingBaseGame;
+                            Report(task, p.Message, p.Download, p.InstallerDownload);
+                        }, token);
+                    break;
+                default: throw new ArgumentOutOfRangeException(nameof(loader));
+            }
+            return true;
+        }, token, message => Report(task, message), () => downloading);
+    }
+
     private async Task InstallComponentsAsync(string root, string name, string game, string loader, string loaderVersion, string optifine, PreviewTask task, CancellationToken token, InstanceOptions? installationSettings = null, IReadOnlyList<string>? bundledJava = null)
     {
                 Report(task, "读取游戏安装设置");
@@ -591,7 +638,7 @@ public sealed partial class PreviewSession
                 if(loader=="Forge"&&optifine.Length>0)
                 {
                     Report(task, "检查 Forge 与 OptiFine 兼容性");
-                    var versions=await OptiFineOnlineInstaller.GetVersionsAsync(game,token);
+                    var versions=await DownloadRecovery.ReadAsync(() => OptiFineOnlineInstaller.GetVersionsAsync(game,token), token);
                     optiFineMod=versions.SingleOrDefault(v=>v.Edition==optifine)??throw new InvalidOperationException("未找到所选 OptiFine 版本。");
                     await OptiFineForgeIntegration.CheckCombinationAsync(optiFineMod,loaderVersion,token);
                 }
@@ -600,7 +647,7 @@ public sealed partial class PreviewSession
                 if (loader is "Forge" or "NeoForge" || optifine.Length > 0)
                 {
                     Report(task, "安装 Minecraft 基础文件");
-                    await new MinecraftInstaller(game,root,threads){Source=source}.InstallAsync(p=>Report(task,p.Message,p.Download),token);
+                    await InstallVanillaAsync(game, root, threads, source, task, token);
                     var baseInstance=new PreviewInstance(game,game,game,"原版"){Root=root,IsolationMode=SavedSettings.VersionIsolation};
                     Report(task, "检测安装所需的 Java");
                     try { java = await ResolveInstallerJavaAsync(baseInstance, javaSettings, bundledJava, task, token); }
@@ -620,7 +667,14 @@ public sealed partial class PreviewSession
                 Report(task, "安装 " + loader);
                 if (loader == "Fabric")
                 {
-                    await new FabricInstaller(game, loaderVersion, root, name, threads) { Source = source, RemoveCreatedBaseVersion = true }.InstallAsync(p => Report(task, p.Message, p.Download), token);
+                    var downloading = false;
+                    await DownloadRecovery.BatchAsync(threads, count =>
+                        new FabricInstaller(game, loaderVersion, root, name, count) { Source = source, RemoveCreatedBaseVersion = true }
+                            .InstallAsync(p =>
+                            {
+                                downloading = p.Stage is FabricInstallStage.ReadingMetadata or FabricInstallStage.InstallingBaseGame;
+                                Report(task, p.Message, p.Download);
+                            }, token), token, message => Report(task, message), () => downloading);
                     try { await InstallFabricApiAsync(root, name, game, task, token); }
                     catch (Exception error) when (error is not OperationCanceledException)
                     {
@@ -632,7 +686,7 @@ public sealed partial class PreviewSession
                 {
                     if (java != null)
                     {
-                        await new ForgeInstaller(game,loaderVersion,root,java,name,threads){Source=source,RemoveCreatedBaseVersion=true}.InstallAsync(p=>Report(task,p.Message,p.Download,p.InstallerDownload),token);
+                        await InstallJavaLoaderAsync("Forge", game, loaderVersion, root, java, name, threads, source, task, token);
                         if(optiFineMod!=null)
                         {
                             token.ThrowIfCancellationRequested();
@@ -648,16 +702,16 @@ public sealed partial class PreviewSession
                 else if (loader == "NeoForge")
                 {
                     if (java != null)
-                        await new NeoForgeInstaller(game, loaderVersion, root, java, name, threads) { Source = source, RemoveCreatedBaseVersion = true }.InstallAsync(p => Report(task, p.Message, p.Download, p.InstallerDownload), token);
+                        await InstallJavaLoaderAsync("NeoForge", game, loaderVersion, root, java, name, threads, source, task, token);
                 }
                 else if (optifine.Length > 0)
                 {
                     if (java != null)
-                        await new OptiFineOnlineInstaller(game, optifine, root, java, name, threads) { RemoveCreatedBaseVersion = true }.InstallAsync(p => Report(task, p.Message, p.Download, p.InstallerDownload), token);
+                        await InstallJavaLoaderAsync("OptiFine", game, optifine, root, java, name, threads, source, task, token);
                 }
                 else
                 {
-                    await new MinecraftInstaller(game, root, threads) { Source = source }.InstallAsync(p => Report(task, p.Message, p.Download), token);
+                    await InstallVanillaAsync(game, root, threads, source, task, token);
                     if (name != game)
                     {
                         var directory = Path.Combine(root, "versions", name); Directory.CreateDirectory(directory);
@@ -716,12 +770,11 @@ public sealed partial class PreviewSession
         Report(task, "安装 " + loader);
         if (loader == "Forge")
         {
-            await new ForgeInstaller(game, options.PendingLoaderVersion, instance.Root, javaPath, instance.Id, DownloadConcurrency)
-                { Source = FileSource, RemoveCreatedBaseVersion = true }
-                .InstallAsync(p => Report(task, p.Message, p.Download, p.InstallerDownload), token);
+            await InstallJavaLoaderAsync("Forge", game, options.PendingLoaderVersion, instance.Root, javaPath, instance.Id,
+                DownloadConcurrency, FileSource, task, token);
             if (options.PendingOptiFine.Length > 0)
             {
-                var optiFineVersions = await OptiFineOnlineInstaller.GetVersionsAsync(game, token);
+                var optiFineVersions = await DownloadRecovery.ReadAsync(() => OptiFineOnlineInstaller.GetVersionsAsync(game, token), token);
                 var optiFine = optiFineVersions.SingleOrDefault(v => v.Edition == options.PendingOptiFine)
                     ?? throw new InvalidOperationException("未找到所选 OptiFine 版本。");
                 await OptiFineForgeIntegration.CheckCombinationAsync(optiFine, options.PendingLoaderVersion, token);
@@ -732,13 +785,11 @@ public sealed partial class PreviewSession
             }
         }
         else if (loader == "NeoForge")
-            await new NeoForgeInstaller(game, options.PendingLoaderVersion, instance.Root, javaPath, instance.Id, DownloadConcurrency)
-                { Source = FileSource, RemoveCreatedBaseVersion = true }
-                .InstallAsync(p => Report(task, p.Message, p.Download, p.InstallerDownload), token);
+            await InstallJavaLoaderAsync("NeoForge", game, options.PendingLoaderVersion, instance.Root, javaPath, instance.Id,
+                DownloadConcurrency, FileSource, task, token);
         else if (options.PendingOptiFine.Length > 0)
-            await new OptiFineOnlineInstaller(game, options.PendingOptiFine, instance.Root, javaPath, instance.Id, DownloadConcurrency)
-                { RemoveCreatedBaseVersion = true }
-                .InstallAsync(p => Report(task, p.Message, p.Download, p.InstallerDownload), token);
+            await InstallJavaLoaderAsync("OptiFine", game, options.PendingOptiFine, instance.Root, javaPath, instance.Id,
+                DownloadConcurrency, FileSource, task, token);
 
         options = await InstanceStore.UpdateAsync(instance, value =>
         {
@@ -785,7 +836,7 @@ public sealed partial class PreviewSession
         ModpackArchive.EnsureInstanceWritePath(instance);
         var client = CommunitySource.NewClient();
         Report(task, "查询 Fabric API");
-        var versions = await client.GetVersionsAsync("fabric-api", game, "fabric", token);
+        var versions = await DownloadRecovery.ReadAsync(() => client.GetVersionsAsync("fabric-api", game, "fabric", token), token);
         var version = versions.FirstOrDefault(item => item.Files.Count > 0);
         var file = version?.PrimaryFile ?? version?.Files.FirstOrDefault();
         if (version is null || file is null)

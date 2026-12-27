@@ -424,21 +424,12 @@ public static class ModUpdateService
             token.ThrowIfCancellationRequested();
             progress?.Report($"正在下载 {update.LatestFileName}");
             var target = Path.Combine(directory, update.LatestFileName);
-            var temporary = target + ".download";
+            var temporary = target + "." + Guid.NewGuid().ToString("N") + ".download";
             try
             {
-                using (var response = await MirrorGate.SendAsync(Client, () =>
-                {
-                    var request = new HttpRequestMessage(HttpMethod.Get, update.DownloadUrl);
-                    AddHeaders(request);
-                    return request;
-                }, token))
-                {
-                    response.EnsureSuccessStatusCode();
-                    await using var input = await response.Content.ReadAsStreamAsync(token);
-                    await using var output = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None);
-                    await input.CopyToAsync(output, token);
-                }
+                await using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true))
+                    await MirrorGate.RunAsync(() => HttpFileTransfer.DownloadAsync(update.DownloadUrl, output, token,
+                        verifyHashAfterDownload: update.LatestSha1.Length == 40), token);
                 if (update.LatestSha1.Length > 0)
                 {
                     await using var stream = File.OpenRead(temporary);
@@ -446,6 +437,7 @@ public static class ModUpdateService
                     if (!string.Equals(actual, update.LatestSha1, StringComparison.OrdinalIgnoreCase))
                         throw new InvalidDataException($"{update.LatestFileName} 校验失败，已放弃这次更新。");
                 }
+                token.ThrowIfCancellationRequested();
                 var old = Path.Combine(directory, update.FileName);
                 if (!string.Equals(old, target, StringComparison.OrdinalIgnoreCase) && File.Exists(old))
                     Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(old, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);

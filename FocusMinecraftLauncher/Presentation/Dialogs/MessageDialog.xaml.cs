@@ -94,6 +94,24 @@ public partial class MessageDialog : Window
         return dialog.ShowDialog() == true;
     }
 
+    internal static (bool Accepted, bool DontAsk) ConfirmAction(string headline, string body,
+        string action, bool canSuppress = false)
+    {
+        if (Application.Current?.MainWindow is not { IsLoaded: true, IsVisible: true } owner) return default;
+        var dialog = new MessageDialog(headline, body) { Owner = owner };
+        dialog.MessageIcon.Data = System.Windows.Media.Geometry.Parse("M12 2 A10 10 0 1 1 12 22 A10 10 0 1 1 12 2 M12 11 V17 M12 7 V7.5");
+        dialog.MessageIcon.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "AccentText");
+        dialog.ConfirmButton.Content = action;
+        dialog.ConfirmButton.IsDefault = false;
+        dialog.ConfirmButton.IsCancel = false;
+        System.Windows.Automation.AutomationProperties.SetName(dialog.ConfirmButton, action);
+        dialog.CancelButton.Content = canSuppress ? "稍后" : "取消";
+        dialog.CancelButton.IsCancel = true;
+        dialog.CancelButton.Visibility = Visibility.Visible;
+        if (canSuppress) dialog.DontAsk.Visibility = Visibility.Visible;
+        return (dialog.ShowDialog() == true, dialog.DontAsk.IsChecked == true);
+    }
+
     /// <summary>关闭窗口时区分后台运行和真正退出；Esc 仅取消本次操作。</summary>
     public static CloseChoice ChooseWindowClose(string body)
     {

@@ -19,8 +19,9 @@ public sealed class SettingsViewModel : ObservableObject
     private string _gcMode = "Auto";
     private const int WallpaperPageSize = 12;
     private IReadOnlyList<WallpaperOption> _allWallpapers = [];
+    private IReadOnlyList<WallpaperOption> _filteredWallpapers = [];
     private WallpaperChoiceViewModel? _selectedWallpaper;
-    private string _wallpaperListStatus = "展开后读取本地壁纸";
+    private string _wallpaperListStatus = "展开后读取本地壁纸", _wallpaperSearch = "", _wallpaperKindFilter = "全部";
     private bool _isWallpaperExpanded;
     private bool _isWallpaperPropertiesExpanded;
     private bool _suppressWallpaperApply;
@@ -42,7 +43,7 @@ public sealed class SettingsViewModel : ObservableObject
     public IReadOnlyList<StartupAnimationOption> StartupAnimationOptions { get; } =
     [
         new(StartupAnimationMode.Logo, "2D 图标拼合"),
-        new(StartupAnimationMode.Classic, "经典淡入"),
+        new(StartupAnimationMode.Classic, "LOGO 淡入"),
         new(StartupAnimationMode.Off, "关闭")
     ];
     public IReadOnlyList<BackgroundSizeOption> BackgroundSizeOptions { get; } =
@@ -107,6 +108,18 @@ public sealed class SettingsViewModel : ObservableObject
         }
     }
     public string WallpaperListStatus { get => _wallpaperListStatus; private set => Set(ref _wallpaperListStatus, value); }
+    public string WallpaperSearch
+    {
+        get => _wallpaperSearch;
+        set { if (Set(ref _wallpaperSearch, value)) ApplyWallpaperFilter(false); }
+    }
+    public string WallpaperKindFilter
+    {
+        get => _wallpaperKindFilter;
+        set { if (Set(ref _wallpaperKindFilter, value)) ApplyWallpaperFilter(true); }
+    }
+    public IReadOnlyList<string> WallpaperKindFilters { get; } = ["全部", "视频", "场景", "Web", "图片"];
+    public event Action? WallpaperFilterChanged;
     public bool IsWallpaperExpanded
     {
         get => _isWallpaperExpanded;
@@ -117,7 +130,7 @@ public sealed class SettingsViewModel : ObservableObject
         }
     }
     public bool IsWallpaperPropertiesExpanded { get => _isWallpaperPropertiesExpanded; set => Set(ref _isWallpaperPropertiesExpanded, value); }
-    public bool HasMoreWallpapers => VisibleWallpapers.Count < _allWallpapers.Count;
+    public bool HasMoreWallpapers => VisibleWallpapers.Count < _filteredWallpapers.Count;
     public IReadOnlyList<GcOption> GcChoices { get; } =
     [
         new("Auto", "自动"),
@@ -270,16 +283,15 @@ public sealed class SettingsViewModel : ObservableObject
             IReadOnlyList<WallpaperOption> wallpapers = await Task.Run(() => WallpaperEngineService.GetLocalWallpapers(force));
             if (force) await Session.RetrySkinWallpaperAsync(wallpapers);
             _allWallpapers = wallpapers;
-            VisibleWallpapers.Clear();
-            WallpaperRows.Clear();
-            AddNextWallpapers();
+            _wallpapersLoaded = true;
+            ApplyWallpaperFilter(false);
             LoadWallpaperProperties();
             UpdateWallpaperStatus();
-            _wallpapersLoaded = true;
         }
         catch (Exception error)
         {
             _allWallpapers = [];
+            _filteredWallpapers = [];
             VisibleWallpapers.Clear();
             WallpaperRows.Clear();
             SelectedWallpaper = null;
@@ -300,7 +312,7 @@ public sealed class SettingsViewModel : ObservableObject
     private void AddNextWallpapers()
     {
         int start = VisibleWallpapers.Count;
-        foreach (WallpaperOption option in _allWallpapers.Skip(start).Take(WallpaperPageSize))
+        foreach (WallpaperOption option in _filteredWallpapers.Skip(start).Take(WallpaperPageSize))
             VisibleWallpapers.Add(new WallpaperChoiceViewModel(option));
         for (int index = start; index < VisibleWallpapers.Count; index += 3)
             WallpaperRows.Add(new WallpaperRowViewModel(VisibleWallpapers.Skip(index).Take(3).ToArray()));
@@ -319,11 +331,37 @@ public sealed class SettingsViewModel : ObservableObject
         }
         finally { _suppressWallpaperApply = false; }
     }
+    private void ApplyWallpaperFilter(bool animate)
+    {
+        if (!_wallpapersLoaded) return;
+        WallpaperKind? kind = WallpaperKindFilter switch
+        {
+            "视频" => WallpaperKind.Video,
+            "场景" => WallpaperKind.Scene,
+            "Web" => WallpaperKind.Web,
+            "图片" => WallpaperKind.Image,
+            _ => null
+        };
+        string query = WallpaperSearch.Trim();
+        _filteredWallpapers = _allWallpapers
+            .Where(option => (kind is null || option.Kind == kind)
+                && (query.Length == 0 || option.Title.Contains(query, StringComparison.OrdinalIgnoreCase)))
+            .ToArray();
+        VisibleWallpapers.Clear();
+        WallpaperRows.Clear();
+        AddNextWallpapers();
+        UpdateWallpaperStatus();
+        if (animate) WallpaperFilterChanged?.Invoke();
+    }
     private void UpdateWallpaperStatus()
     {
         WallpaperListStatus = _allWallpapers.Count == 0
             ? "未找到本地 Wallpaper Engine 壁纸"
-            : $"已找到 {_allWallpapers.Count} 个壁纸，显示 {VisibleWallpapers.Count} 个";
+            : _filteredWallpapers.Count == 0
+                ? "没有匹配的壁纸"
+                : _filteredWallpapers.Count == _allWallpapers.Count
+                    ? $"已找到 {_allWallpapers.Count} 个壁纸，显示 {VisibleWallpapers.Count} 个"
+                    : $"已找到 {_allWallpapers.Count} 个壁纸，筛选后 {_filteredWallpapers.Count} 个，显示 {VisibleWallpapers.Count} 个";
     }
     /// <summary>通过原生文件选择器导入图片；操作期间避免重复导入与清理。</summary>
     private async Task ChangeBackgroundAsync(string? path)

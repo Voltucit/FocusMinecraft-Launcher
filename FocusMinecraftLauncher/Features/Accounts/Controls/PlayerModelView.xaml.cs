@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using FocusMinecraftLauncher.Presentation.Controls;
 using FocusMinecraftLauncher.Preview;
+using SkinImage = FocusMinecraftLauncher.Infrastructure.Authentication.OfficialSkinService.SkinImage;
 
 namespace FocusMinecraftLauncher.Features.Accounts.Controls;
 
@@ -16,10 +17,25 @@ public partial class PlayerModelView : UserControl
         nameof(Account), typeof(PreviewAccount), typeof(PlayerModelView), new PropertyMetadata(null, AccountChanged));
     public PreviewAccount? Account { get => (PreviewAccount?)GetValue(AccountProperty); set => SetValue(AccountProperty, value); }
 
+    /// <summary>皮肤库试穿与真实账号分开，不向账号发布预览变化。</summary>
+    public static readonly DependencyProperty PreviewSkinProperty = DependencyProperty.Register(
+        nameof(PreviewSkin), typeof(SkinImage), typeof(PlayerModelView),
+        new PropertyMetadata(null, (sender, _) =>
+        {
+            var view = (PlayerModelView)sender;
+            if (view.CompareToggle != null) view.CompareToggle.IsChecked = false;
+            view.RefreshModel();
+        }));
+    public SkinImage? PreviewSkin { get => (SkinImage?)GetValue(PreviewSkinProperty); set => SetValue(PreviewSkinProperty, value); }
+
     private MinecraftPlayerModel? _model;
     private byte[]? _skin, _cape;
     private bool _slim, _subscribed, _dragging;
     private Point _previous;
+    public bool TryOn { get; set; }
+    private bool _outer = true;
+    private double _zoom = 1;
+    private double _yaw = -25, _pitch = 10;
 
     static PlayerModelView()
     {
@@ -47,6 +63,13 @@ public partial class PlayerModelView : UserControl
 
     private void ViewLoaded(object sender, RoutedEventArgs e)
     {
+        if (TryOn)
+        {
+            StandardTools.Visibility = Visibility.Collapsed;
+            TryOnTools.Visibility = Visibility.Visible;
+            RotationSurface.ToolTip = "拖动旋转，滚轮缩放，Home 重置";
+            System.Windows.Automation.AutomationProperties.SetHelpText(RotationSurface, "方向键调整视角，加减键缩放，Home 重置");
+        }
         if (!_subscribed)
         {
             _subscribed = true;
@@ -78,19 +101,36 @@ public partial class PlayerModelView : UserControl
     private void RefreshModel()
     {
         if (PlayerVisual == null || !IsLoaded) return;
-        if (Account == null) { PlayerVisual.Content = null; return; }
-        if (_model != null && ReferenceEquals(_skin, Account.SkinPng) && ReferenceEquals(_cape, Account.CapePng) && _slim == Account.IsSlimSkin) return;
-        var yaw = _model?.Yaw.Angle ?? -25;
-        var pitch = _model?.Pitch.Angle ?? 10;
+        if (TryOn && !IsVisible) return;
+        if (_model != null) { _yaw = _model.Yaw.Angle; _pitch = _model.Pitch.Angle; }
+        CompareToggle.IsEnabled = Account != null && PreviewSkin != null;
+        if (!CompareToggle.IsEnabled) CompareToggle.IsChecked = false;
+        var preview = CompareToggle.IsChecked == true ? null : PreviewSkin;
+        if (Account == null && preview == null)
+        {
+            _model?.SetWalking(false);
+            _model = null;
+            _skin = _cape = null;
+            PlayerVisual.Content = null;
+            return;
+        }
+        var skin = preview?.Png ?? Account?.SkinPng;
+        var cape = preview != null ? preview.CapePng : Account?.CapePng;
+        CapeToggle.IsEnabled = cape != null;
+        if (CapeToggle.IsChecked == false) cape = null;
+        bool outer = OuterToggle.IsChecked != false;
+        var slim = preview?.IsSlim ?? Account?.IsSlimSkin ?? false;
+        if (_model != null && ReferenceEquals(_skin, skin) && ReferenceEquals(_cape, cape) && _slim == slim && _outer == outer) return;
+        _outer = outer;
         _model?.SetWalking(false);
-        _skin = Account.SkinPng; _cape = Account.CapePng; _slim = Account.IsSlimSkin;
-        try { _model = new MinecraftPlayerModel(_skin, _slim, _cape); }
-        catch (Exception error) when (error is IOException or NotSupportedException or ArgumentException or InvalidOperationException or FileFormatException)
+        _skin = skin; _cape = cape; _slim = slim;
+        try { _model = new MinecraftPlayerModel(MinecraftPlayerModel.Prepare(_skin, _slim, _cape, outer)); }
+        catch (Exception error) when (error is IOException or InvalidDataException or NotSupportedException or ArgumentException or InvalidOperationException or FileFormatException or System.Runtime.InteropServices.COMException)
         {
             Trace.TraceWarning("玩家模型纹理无法读取：{0}", error.GetType().Name);
             _model = new MinecraftPlayerModel(null, false, null);
         }
-        _model.Yaw.Angle = yaw; _model.Pitch.Angle = pitch;
+        _model.Yaw.Angle = _yaw; _model.Pitch.Angle = _pitch;
         PlayerVisual.Content = _model.Root;
         UpdateWalking();
     }
@@ -103,21 +143,45 @@ public partial class PlayerModelView : UserControl
     private void ViewVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
         if (!IsVisible) StopDragging();
+        else if (TryOn) RefreshModel();
         UpdateWalking();
     }
     private void WalkChanged(object sender, RoutedEventArgs e) => UpdateWalking();
     private void UpdateWalking()
     {
-        if (WalkToggle == null) return;
+        if (WalkToggle == null || PosePicker == null) return;
         var allowed = ThemeVisuals.GetMotionAllowed(this) && SystemParameters.ClientAreaAnimation;
         WalkToggle.IsEnabled = allowed;
-        _model?.SetWalking(IsLoaded && IsVisible && IsEnabled && allowed
-            && ThemeVisuals.GetWindowActive(this) && WalkToggle.IsChecked == true);
+        var pose = TryOn ? (MinecraftPlayerModel.Pose)PosePicker.SelectedIndex :
+            WalkToggle.IsChecked == true ? MinecraftPlayerModel.Pose.Walk : MinecraftPlayerModel.Pose.Stand;
+        if (pose is MinecraftPlayerModel.Pose.Run or MinecraftPlayerModel.Pose.Walk &&
+            (!IsLoaded || !IsVisible || !IsEnabled || !allowed || !ThemeVisuals.GetWindowActive(this)))
+            pose = MinecraftPlayerModel.Pose.Stand;
+        _model?.SetPose(pose);
     }
 
-    private void ResizeViewport(object sender, SizeChangedEventArgs e)
+    private void LayerChanged(object sender, RoutedEventArgs e) => RefreshModel();
+    private void PoseChanged(object sender, SelectionChangedEventArgs e) => UpdateWalking();
+    private void AngleChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (PlayerViewport.ActualHeight > 0) PlayerCamera.Width = Math.Max(26, 39 * PlayerViewport.ActualWidth / PlayerViewport.ActualHeight);
+        if (sender is not ComboBox { SelectedIndex: > 0 } picker) return;
+        _yaw = (picker.SelectedIndex - 1) * 90;
+        _pitch = 0;
+        if (_model != null) { _model.Yaw.Angle = _yaw; _model.Pitch.Angle = _pitch; }
+    }
+
+    private void ResizeViewport(object sender, SizeChangedEventArgs e) => AdjustZoom(1);
+    private void AdjustZoom(double factor)
+    {
+        _zoom = Math.Clamp(_zoom * factor, .55, 3);
+        if (PlayerViewport.ActualHeight > 0)
+            PlayerCamera.Width = Math.Max(26, 39 * PlayerViewport.ActualWidth / PlayerViewport.ActualHeight) / _zoom;
+    }
+    private void ZoomPlayer(object sender, MouseWheelEventArgs e)
+    {
+        if (!TryOn || _model == null) return;
+        AdjustZoom(Math.Pow(1.12, e.Delta / 120d));
+        e.Handled = true;
     }
     private void StartRotation(object sender, MouseButtonEventArgs e)
     {
@@ -131,6 +195,7 @@ public partial class PlayerModelView : UserControl
     {
         if (!_dragging || _model == null) return;
         if (e.LeftButton != MouseButtonState.Pressed) { StopDragging(); return; }
+        AnglePicker.SelectedIndex = 0;
         var point = e.GetPosition(RotationSurface);
         _model.Yaw.Angle = (_model.Yaw.Angle + (point.X - _previous.X) * .6) % 360;
         _model.Pitch.Angle = Math.Clamp(_model.Pitch.Angle - (point.Y - _previous.Y) * .4, -45, 45);
@@ -147,7 +212,9 @@ public partial class PlayerModelView : UserControl
     private void ResetAngles()
     {
         if (_model == null) return;
+        AnglePicker.SelectedIndex = 0;
         _model.Yaw.Angle = -25; _model.Pitch.Angle = 10;
+        _zoom = 1; AdjustZoom(1);
     }
     private void RotationKeyDown(object sender, KeyEventArgs e)
     {
@@ -158,9 +225,12 @@ public partial class PlayerModelView : UserControl
             case Key.Right: _model.Yaw.Angle = (_model.Yaw.Angle + 15) % 360; break;
             case Key.Up: _model.Pitch.Angle = Math.Clamp(_model.Pitch.Angle + 5, -45, 45); break;
             case Key.Down: _model.Pitch.Angle = Math.Clamp(_model.Pitch.Angle - 5, -45, 45); break;
+            case Key.Add or Key.OemPlus when TryOn: AdjustZoom(1.12); break;
+            case Key.Subtract or Key.OemMinus when TryOn: AdjustZoom(1 / 1.12); break;
             case Key.Home: ResetAngles(); break;
             default: return;
         }
+        if (e.Key is Key.Left or Key.Right or Key.Up or Key.Down) AnglePicker.SelectedIndex = 0;
         e.Handled = true;
     }
 }

@@ -214,9 +214,11 @@ public sealed partial class PreviewSession
             foreach (var node in list)
                 try
                 {
-                    if (node?.Deserialize<StoredAccount>(AccountJson) is not { } stored || stored.Type is not ("Offline" or "Microsoft" or "Yggdrasil") || string.IsNullOrWhiteSpace(stored.Name))
+                    if (node?.Deserialize<StoredAccount>(AccountJson) is not { } stored || stored.Type is not ("Offline" or "Microsoft" or "Yggdrasil" or "LittleSkin") || string.IsNullOrWhiteSpace(stored.Name))
                         throw new JsonException("账户资料不完整。");
                     stored.ProtectedSession ??= "";
+                    stored.ProtectedYggdrasil ??= "";
+                    stored.YggdrasilServer ??= "";
                     if (Accounts.Any(account => account.Id == stored.Id)) throw new JsonException("重复的账户标识。");
                     Accounts.Add(new PreviewAccount(stored));
                 }
@@ -338,12 +340,12 @@ public sealed partial class PreviewSession
     public async Task<bool> RenameOfflineAccountAsync(PreviewAccount account, string name)
     {
         if (!Accounts.Contains(account)) throw new InvalidOperationException("这个账号已被移除。");
-        if (account.IsMicrosoft) throw new InvalidOperationException("正版账号请前往官网修改玩家名称。");
+        if (account.IsOnline) throw new InvalidOperationException("在线账号请前往对应网站修改玩家名称。");
         if (IsEditingBlocked || IsLoading || IsAuthenticating) throw new InvalidOperationException("请等待游戏或文件操作结束后再修改昵称。");
         name = name.Trim();
         var error = ValidateOfflineName(name);
         if (error.Length > 0) throw new ArgumentException(error);
-        if (Accounts.Any(other => other != account && !other.IsMicrosoft && other.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
+        if (Accounts.Any(other => other != account && !other.IsOnline && other.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
             throw new ArgumentException("这个离线昵称已被其他账号使用。");
         account.RenameOffline(name);
         SaveAccountSelection();
@@ -380,6 +382,10 @@ public sealed partial class PreviewSession
         }
         finally { _validatingAccounts = false; }
     }
+    private Task<YggdrasilSessionService.LoginResult> RestoreGameSessionAsync(PreviewAccount account) =>
+        YggdrasilSessionService.RestoreAsync(account.Stored.YggdrasilServer, account.Stored.ProtectedYggdrasil,
+            _lifetime.Token, account.IsLittleSkin ? account.Uuid : null);
+
     /// <summary>启动时恢复外置账号：只重发刷新请求，失败保留资料并提示重新登录。</summary>
     public async Task RestoreYggdrasilAccountsAsync()
     {
@@ -390,7 +396,7 @@ public sealed partial class PreviewSession
             account.SetRestoring(true);
             try
             {
-                var result = await YggdrasilSessionService.RestoreAsync(account.Stored.YggdrasilServer, account.Stored.ProtectedYggdrasil, _lifetime.Token);
+                var result = await RestoreGameSessionAsync(account);
                 if (!Accounts.Contains(account)) continue;
                 if (result.Account is { } runtime)
                 {
@@ -419,12 +425,14 @@ public sealed partial class PreviewSession
     public async Task<PreviewAccount> LoginYggdrasilAsync(string server, string username, string password)
     {
         if (IsAuthenticating) throw new InvalidOperationException("正在登录，请稍候。");
-        IsAuthenticating = true; LoginError = ""; LoginProgress = "正在登录外置账号";
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        BeginLogin("外置账号登录", "正在登录外置账号", cancellation);
         try
         {
-            var result = await YggdrasilSessionService.LoginAsync(server, username, password, SelectYggdrasilProfileAsync, _lifetime.Token);
+            var result = await YggdrasilSessionService.LoginAsync(server, username, password, SelectYggdrasilProfileAsync, cancellation.Token);
+            cancellation.Token.ThrowIfCancellationRequested();
             if (result.Account is not { } runtime) throw new InvalidOperationException("验证服务没有返回角色。");
-            var target = Accounts.FirstOrDefault(account => account.IsYggdrasil && account.Uuid == runtime.Uuid && account.Stored.YggdrasilServer == runtime.ApiRoot.ToString().TrimEnd('/'));
+            var target = Accounts.FirstOrDefault(account => account.IsYggdrasil && !account.IsLittleSkin && account.Uuid == runtime.Uuid && account.Stored.YggdrasilServer == runtime.ApiRoot.ToString().TrimEnd('/'));
             if (target == null) { target = new PreviewAccount(new StoredAccount { Type = "Yggdrasil", Name = runtime.Username, Uuid = runtime.Uuid }); Accounts.Add(target); }
             target.ApplyYggdrasil(runtime, result.Protected);
             CurrentAccount = target; SaveAccountSelection(); Signal();
@@ -433,29 +441,56 @@ public sealed partial class PreviewSession
         }
         finally
         {
-            IsAuthenticating = false; LoginProgress = ""; Signal();
+            EndLogin(); Signal();
         }
     }
 
     /// <summary>角色选择在界面线程弹框，取消时让核心的登录流程一起中止。</summary>
     private Task<Guid> SelectYggdrasilProfileAsync(IReadOnlyList<FMCore.Accounts.YggdrasilProfile> profiles, CancellationToken cancellationToken)
     {
-        var completion = new TaskCompletionSource<Guid>();
+        var completion = new TaskCompletionSource<Guid>(TaskCreationOptions.RunContinuationsAsynchronously);
         PostUi(() =>
         {
             try
             {
+                if (cancellationToken.IsCancellationRequested) return;
                 var selected = Presentation.Dialogs.YggdrasilProfileDialog.Ask(System.Windows.Application.Current?.MainWindow, profiles);
                 if (selected is { } id) completion.TrySetResult(id);
                 else completion.TrySetCanceled(cancellationToken);
             }
             catch (Exception error) { completion.TrySetException(error); }
         });
-        return completion.Task;
+        return completion.Task.WaitAsync(cancellationToken);
     }
 
-    public Task LoginMicrosoftAsync(PreviewAccount? account = null) => AuthenticateMicrosoftAsync(account, true);    public void CancelMicrosoftLogin()
-    { foreach (var attempt in _accountAttempts.Values.ToArray()) attempt.Cancellation.Cancel(); }
+    private CancellationTokenSource? _interactiveLogin;
+    private string _loginTitle = "";
+    public string LoginTitle { get => _loginTitle; private set => Set(ref _loginTitle, value); }
+
+    private void BeginLogin(string title, string progress, CancellationTokenSource cancellation)
+    {
+        _interactiveLogin = cancellation;
+        LoginTitle = title; LoginProgress = progress; LoginError = "";
+        LoginCode = ""; LoginUri = null; LoginHint = "";
+        IsAuthenticating = true;
+    }
+
+    private void EndLogin()
+    {
+        _interactiveLogin = null;
+        IsAuthenticating = false;
+        LoginCode = ""; LoginUri = null; LoginHint = ""; LoginProgress = "";
+    }
+
+    public void CancelLogin() => _interactiveLogin?.Cancel();
+    public Task LoginMicrosoftAsync() => AuthenticateMicrosoftAsync(null, true);
+
+    public Task ReloginAsync(PreviewAccount? account) => account switch
+    {
+        { IsLittleSkin: true, IsRestoring: false } => LoginLittleSkinAsync(account),
+        { IsMicrosoft: true, IsRestoring: false } => AuthenticateMicrosoftAsync(account, true),
+        _ => Task.CompletedTask
+    };
 
     private async Task AuthenticateMicrosoftAsync(PreviewAccount? existing, bool interactive)
     {
@@ -469,7 +504,7 @@ public sealed partial class PreviewSession
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _accountAttempts[attemptId] = (cancellation, completion);
-        if (interactive) { IsAuthenticating = true; LoginCode = ""; LoginError = ""; LoginHint = ""; LoginUri = null; LoginProgress = "正在恢复 Microsoft 授权"; }
+        if (interactive) BeginLogin("Microsoft 授权", "正在恢复 Microsoft 授权", cancellation);
         existing?.SetRestoring(true);
         try
         {
@@ -515,7 +550,7 @@ public sealed partial class PreviewSession
                 _accountAttempts.Remove(attemptId);
             completion.TrySetResult();
             existing?.SetRestoring(false);
-            if (interactive) { IsAuthenticating = false; LoginCode = ""; LoginUri = null; LoginHint = ""; }
+            if (interactive) EndLogin();
             Signal();
         }
     }

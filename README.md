@@ -62,4 +62,4 @@ FMLauncher 及其更新器采用 [GNU 通用公共许可证第 3 版](LICENSE)�
 
 在 [发布页](https://github.com/Voltucit/FocusMinecraft-Launcher/releases) 找到对应版本，选择 **Source code (zip)** 下载源码。自行构建时使用 Windows、.NET 10 SDK 和自己的 Microsoft 应用客户端 ID，通过环境变量 `FMLAUNCHER_MICROSOFT_CLIENT_ID` 提供该 ID。
 
-[FMCore](https://github.com/Voltucit/FocusMinecraftCore) 继续采用 MIT 许可证。第三方依赖的许可和署名见 [许可声明](FMLauncher.NOTICES.txt)。启动器图标由長瀬有花贡献。分享皮肤包时请遵循作者及所含素材的许可，发布改版时请清楚标明发布者，避免与官方版本混淆。
+

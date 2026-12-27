@@ -10,8 +10,11 @@
     </PropertyGroup>
 
     <ItemGroup>
+      <!-- 可选的 LittleSkin 公共客户端 ID，留空时仍可使用原有外置登录。 -->
+      <AssemblyMetadata Include="LittleSkinClientId" Value="$(FMLAUNCHER_LITTLESKIN_CLIENT_ID)"
+                        Condition="'$(FMLAUNCHER_LITTLESKIN_CLIENT_ID)' != ''" />
       <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" />
-      <PackageReference Include="FocusMinecraftCore" Version="2.1.4" />
+      <PackageReference Include="FocusMinecraftCore" Version="2.1.5" />
       <PackageReference Include="WPF-UI" Version="4.3.0" />
       <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
       <ProjectReference Include="..\FMLauncher.UpdateShared\FMLauncher.UpdateShared.csproj">
@@ -42,7 +45,7 @@
         <Copyright>Copyright (c) 2026 Voltucit</Copyright>
         <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
         <!-- 软件版本号 -->
-        <Version Condition="'$(Version)' == ''">2.1.7</Version>
+        <Version Condition="'$(Version)' == ''">2.1.8</Version>
         <ReleaseNumber>$([System.Text.RegularExpressions.Regex]::Match('$(Version)', '^\d+\.\d+\.\d+').Value)</ReleaseNumber>
 
         <!-- 程序集版本 -->

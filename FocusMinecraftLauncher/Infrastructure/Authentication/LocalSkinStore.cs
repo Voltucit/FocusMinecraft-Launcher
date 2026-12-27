@@ -16,17 +16,35 @@ public static class LocalSkinStore
     public static string FileFor(string gameDirectory, string playerName) =>
         Path.Combine(gameDirectory, LoaderFolder, "LocalSkin", SkinFileName, playerName + ".png");
 
-    /// <summary>游戏目录里是否放了 CustomSkinLoader；没有它本地皮肤不会被加载。</summary>
-    public static bool HasLoader(string gameDirectory)
+    internal static string CapeFor(string gameDirectory, string playerName) =>
+        Path.Combine(gameDirectory, LoaderFolder, "LocalSkin", "capes", playerName + ".png");
+
+    internal enum LoaderState { Missing, Installed, Disabled, Unavailable }
+
+    // 只枚举当前实例的 Mod 文件，不解压整合包里的每一个 JAR。
+    internal static LoaderState DetectLoader(string gameDirectory)
     {
         try
         {
             var mods = Path.Combine(gameDirectory, "mods");
-            return Directory.Exists(mods) && Directory.EnumerateFiles(mods, "*CustomSkinLoader*.jar", SearchOption.TopDirectoryOnly).Any();
+            var state = LoaderState.Missing;
+            foreach (var path in Directory.EnumerateFiles(mods, "*.jar*", SearchOption.TopDirectoryOnly))
+            {
+                var name = Path.GetFileName(path);
+                if (!name.Contains(LoaderFolder, StringComparison.OrdinalIgnoreCase) &&
+                    !name.Replace(" ", "").Replace("-", "").Replace("_", "").Contains(LoaderFolder, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (name.EndsWith(".jar", StringComparison.OrdinalIgnoreCase)) return LoaderState.Installed;
+                if (name.EndsWith(".jar.disabled", StringComparison.OrdinalIgnoreCase)) state = LoaderState.Disabled;
+            }
+            return state;
         }
-        catch (IOException) { return false; }
-        catch (UnauthorizedAccessException) { return false; }
+        catch (DirectoryNotFoundException) { return LoaderState.Missing; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+        { return LoaderState.Unavailable; }
     }
+
+    public static bool HasLoader(string gameDirectory) => DetectLoader(gameDirectory) == LoaderState.Installed;
 
     /// <summary>校验 PNG 皮肤尺寸；旧的 64×32 与 HD 皮肤都允许。</summary>
     public static void Validate(byte[] png)
@@ -61,6 +79,18 @@ public static class LocalSkinStore
             finally { if (File.Exists(temporary)) File.Delete(temporary); }
         }
         return saved;
+    }
+
+    internal static void SaveCape(IEnumerable<string> directories, string name, byte[] cape, CancellationToken token)
+    {
+        OfficialSkinService.ValidateCape(cape);
+        foreach (var directory in Distinct(directories))
+        {
+            token.ThrowIfCancellationRequested();
+            var path = CapeFor(directory, name);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            PlayerSkinStore.WritePng(path, cape, true, token);
+        }
     }
 
     /// <summary>删除所有目标游戏目录里该玩家的本地皮肤；返回删除的文件数。</summary>

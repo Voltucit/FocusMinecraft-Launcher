@@ -9,61 +9,49 @@
             <Border Style="{StaticResource GlassCard}" VerticalAlignment="Top" Margin="0,0,0,16">
                 <StackPanel>
                     <TextBlock Text="联机" Style="{StaticResource SectionTitle}" Margin="0,0,0,4"/>
-                    <ui:SettingRow Title="共享节点" Description="用于下一次创建房间">
-                        <StackPanel>
-                            <TextBlock Text="节点地址" Style="{StaticResource Caption}" Margin="0,0,0,4"/>
-                            <Grid>
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                <TextBox Text="{Binding SharedNode, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" MaxLength="256"
-                                         IsReadOnly="{Binding IsSavingSharedNode}" MinWidth="160" Margin="0,0,12,0"
-                                         ToolTip="填写 tcp://主机:端口，也可填写 主机:端口"
-                                         AutomationProperties.Name="联机共享节点地址" AutomationProperties.HelpText="填写节点协议、主机地址和端口；省略协议时使用 TCP">
-                                    <TextBox.InputBindings><KeyBinding Key="Enter" Command="{Binding SaveSharedNode}"/></TextBox.InputBindings>
-                                </TextBox>
-                                <fluent:Button Grid.Column="1" Content="保存节点" Command="{Binding SaveSharedNode}" Style="{StaticResource QuietButton}" AutomationProperties.Name="保存联机共享节点配置"/>
-                            </Grid>
-                            <TextBlock Text="私有节点网络名称" Style="{StaticResource Caption}" Margin="0,8,0,4"/>
-                            <TextBox Text="{Binding SharedNodeNetworkName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" MaxLength="64"
-                                     IsReadOnly="{Binding IsSavingSharedNode}" Margin="0,0,0,0"
-                                     ToolTip="私有节点填写节点网络名称；公益节点留空"
-                                     AutomationProperties.Name="私有共享节点网络名称" AutomationProperties.HelpText="公益节点留空；私有节点需填写节点提供者给出的 network-name"/>
-                            <TextBlock Text="私有节点密码" Style="{StaticResource Caption}" Margin="0,8,0,4"/>
-                            <PasswordBox Tag="SharedNodePassword" MaxLength="128" MinHeight="32" Margin="0,0,0,0"
-                                         PasswordChanged="SharedNodePassword_OnPasswordChanged"
-                                         ToolTip="私有节点填写网络密码；公益节点留空"
-                                         AutomationProperties.Name="私有共享节点密码" AutomationProperties.HelpText="公益节点留空；私有节点需填写节点提供者给出的 network-secret"/>
-                            <TextBlock Text="{Binding SharedNodeConnectivity}" Margin="0,8,0,0"
-                                       Visibility="{Binding HasSharedNodeConnectivity, Converter={StaticResource BoolVisibility}}"
-                                       AutomationProperties.LiveSetting="Polite">
-                                <TextBlock.Style>
-                                    <Style TargetType="TextBlock" BasedOn="{StaticResource Caption}">
-                                        <Setter Property="Foreground" Value="{DynamicResource AccentText}"/>
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding SharedNodeConnectivityError}" Value="True">
-                                                <Setter Property="Foreground" Value="{DynamicResource ErrorText}"/>
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </TextBlock.Style>
-                            </TextBlock>
-                            <TextBlock Text="{Binding SharedNodeError}" Style="{StaticResource ErrorMessage}" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite"/>
-                            <TextBlock Text="{Binding SharedNodeNotice}" Style="{StaticResource Muted}" Margin="0,8,0,0" TextWrapping="Wrap"
-                                       Visibility="{Binding SharedNodeNotice, Converter={StaticResource TextVisibility}}" AutomationProperties.LiveSetting="Polite"/>
-                        </StackPanel>
+                    <ui:SettingRow Title="联机方式" Description="切换后用于下一次联机">
+                        <ui:AnimatedComboBox ItemsSource="{Binding MultiplayerModes}" SelectedItem="{Binding NetworkMode, Mode=TwoWay}"
+                                             IsEnabled="{Binding CanChangeNetworkMode}" AutomationProperties.Name="联机方式"/>
                     </ui:SettingRow>
-                    <ui:SettingRow Title="联机组件" Description="按需安装，不随启动器内置">
+                    <ui:SettingRow Title="联机组件" Description="按所选方式下载对应组件">
                         <StackPanel>
                             <WrapPanel>
                                 <TextBlock Text="{Binding Network.ComponentStatus}" Style="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,12,0"/>
                                 <fluent:Button Content="安装联机组件" Command="{Binding InstallNetwork}" Style="{StaticResource QuietButton}"
-                                               Visibility="{Binding Network.ComponentInstalled, Converter={StaticResource NotVisibility}}" AutomationProperties.Name="提前安装 EasyTier 联机组件"/>
+                                               Visibility="{Binding Network.CanInstallComponents, Converter={StaticResource BoolVisibility}}" AutomationProperties.Name="提前安装联机组件"/>
                                 <fluent:Button Content="取消安装" Command="{Binding CancelNetworkInstall}" Style="{StaticResource QuietButton}"
                                                Visibility="{Binding Network.IsInstallingComponents, Converter={StaticResource BoolVisibility}}" AutomationProperties.Name="取消联机组件安装"/>
-                                <fluent:Button Content="卸载联机组件" Command="{Binding UninstallNetwork}" Style="{StaticResource QuietButton}" AutomationProperties.Name="卸载独立下载的 EasyTier 联机组件"/>
+                                <fluent:Button Content="卸载联机组件" Command="{Binding UninstallNetwork}" Style="{StaticResource QuietButton}"
+                                               Visibility="{Binding Network.ComponentInstalled, Converter={StaticResource BoolVisibility}}" AutomationProperties.Name="卸载联机组件"/>
                             </WrapPanel>
                             <TextBlock Text="{Binding Network.Notice}" Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite"/>
                         </StackPanel>
                     </ui:SettingRow>
+                    <ui:AnimatedExpander Header="高级选项" Margin="0,4,0,0" AutomationProperties.Name="联机高级选项"
+                                         Visibility="{Binding IsEasyTierNetwork, Converter={StaticResource BoolVisibility}}">
+                        <StackPanel Margin="0,8,0,0">
+                            <StackPanel Visibility="{Binding IsEasyTierNetwork, Converter={StaticResource BoolVisibility}}">
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <TextBox Text="{Binding SharedNode, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" MaxLength="256"
+                                             IsReadOnly="{Binding IsSavingSharedNode}" Margin="0,0,12,0"
+                                             Tag="自建节点地址，例如 tcp://主机:端口"
+                                             AutomationProperties.Name="自建 EasyTier 节点地址"/>
+                                    <fluent:Button Grid.Column="1" Content="保存" Command="{Binding SaveSharedNode}" Style="{StaticResource QuietButton}"
+                                                   AutomationProperties.Name="保存自建 EasyTier 节点"/>
+                                </Grid>
+                                <TextBox Text="{Binding SharedNodeNetworkName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" MaxLength="64"
+                                         IsReadOnly="{Binding IsSavingSharedNode}" Margin="0,0,0,8" Tag="网络名称（可选）"
+                                         AutomationProperties.Name="自建 EasyTier 网络名称"/>
+                                <PasswordBox Tag="SharedNodePassword" MaxLength="128" MinHeight="32" Margin="0,0,0,0"
+                                             PasswordChanged="SharedNodePassword_OnPasswordChanged"
+                                             AutomationProperties.Name="自建 EasyTier 网络密码"/>
+                            </StackPanel>
+                            <TextBlock Text="{Binding SharedNodeNotice}" Style="{StaticResource Muted}" Margin="0,8,0,0" TextWrapping="Wrap"
+                                       Visibility="{Binding SharedNodeNotice, Converter={StaticResource TextVisibility}}" AutomationProperties.LiveSetting="Polite"/>
+                            <TextBlock Text="{Binding SharedNodeError}" Style="{StaticResource ErrorMessage}" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite"/>
+                        </StackPanel>
+                    </ui:AnimatedExpander>
                 </StackPanel>
             </Border>
             <Border Style="{StaticResource GlassCard}" VerticalAlignment="Top">
@@ -84,16 +72,28 @@
                                              SelectedItem="{Binding VersionListSource, Mode=TwoWay}"
                                              AutomationProperties.Name="加载器版本列表源"/>
                     </ui:SettingRow>
-                    <ui:SettingRow Title="最大线程数">
-                        <Grid>
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="96"/></Grid.ColumnDefinitions>
-                            <Slider Minimum="1" Maximum="64" TickFrequency="1" SmallChange="1" LargeChange="8"
-                                    IsSnapToTickEnabled="True" IsMoveToPointEnabled="True" MinHeight="32"
-                                    Value="{Binding MaximumThreads, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                    FocusVisualStyle="{StaticResource FocusVisual}" AutomationProperties.Name="最大下载线程数"
-                                    ToolTip="{Binding MaximumThreads}"/>
-                            <TextBlock Grid.Column="1" Text="{Binding MaximumThreads}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="16,0,0,0"/>
-                        </Grid>
+                    <ui:SettingRow Title="下载并发数">
+                        <StackPanel>
+                            <WrapPanel>
+                                <RadioButton Content="自动调整" IsChecked="{Binding AutomaticConcurrency, Mode=TwoWay}"
+                                             MinHeight="32" Margin="0,0,24,0" FocusVisualStyle="{StaticResource FocusVisual}"/>
+                                <RadioButton Content="自定义" IsChecked="{Binding CustomConcurrency, Mode=TwoWay}"
+                                             MinHeight="32" FocusVisualStyle="{StaticResource FocusVisual}"/>
+                            </WrapPanel>
+                            <TextBlock Text="根据下载速度和设备负载调整，最高 128" Style="{StaticResource Muted}"
+                                       TextWrapping="Wrap" Margin="0,4,0,0"
+                                       Visibility="{Binding AutomaticConcurrency, Converter={StaticResource BoolVisibility}}"/>
+                            <Grid Visibility="{Binding CustomConcurrency, Converter={StaticResource BoolVisibility}}">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <Slider Minimum="1" Maximum="{Binding MaximumAllowedThreads}" TickFrequency="1" SmallChange="1" LargeChange="8"
+                                        IsSnapToTickEnabled="True" IsMoveToPointEnabled="True" MinHeight="32"
+                                        Value="{Binding MaximumThreads, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                        FocusVisualStyle="{StaticResource FocusVisual}" AutomationProperties.Name="最大下载并发数"
+                                        ToolTip="{Binding MaximumThreads}"/>
+                                <TextBlock Grid.Column="1" Text="{Binding MaximumThreads}" MinWidth="36" TextAlignment="Right"
+                                           VerticalAlignment="Center" Margin="12,0,0,0"/>
+                            </Grid>
+                        </StackPanel>
                     </ui:SettingRow>
                 </StackPanel>
             </Border>

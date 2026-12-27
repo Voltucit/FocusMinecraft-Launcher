@@ -1,6 +1,7 @@
 <UserControl x:Class="FocusMinecraftLauncher.Presentation.Controls.MemoryAllocationPanel"
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:fluent="http://schemas.lepo.co/wpfui/2022/xaml"
  xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
  xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
  mc:Ignorable="d" Focusable="False">
@@ -26,7 +27,18 @@
                 <TextBlock Text="{Binding MinimumMemoryGb, StringFormat={}{0:0.0} GB}" Style="{StaticResource Caption}"/>
                 <TextBlock Grid.Column="1" Text="{Binding MaximumMemoryText}" Style="{StaticResource Caption}"/>
             </Grid>
-            <CheckBox Content="启动前释放启动器可回收内存" IsChecked="{Binding OptimizeBeforeLaunch, Mode=TwoWay}"/>
+            <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <CheckBox IsChecked="{Binding OptimizeBeforeLaunch, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,0,12,0">
+                    <TextBlock Text="启动前释放启动器可回收内存" TextWrapping="Wrap"/>
+                </CheckBox>
+                <fluent:Button Grid.Column="1" Content="立即释放内存" Command="{Binding ReleaseMemory}"
+                               AutomationProperties.Name="立即释放启动器内存"
+                               ToolTip="仅释放启动器自身的内存，不影响游戏和其他程序。继续使用时占用可能回升。"/>
+            </Grid>
+            <TextBlock Text="{Binding ReleaseStatus}" Style="{StaticResource Caption}" Margin="0,8,0,0"
+                       AutomationProperties.LiveSetting="Polite"
+                       Visibility="{Binding ReleaseStatus, Converter={StaticResource TextVisibility}}"/>
             <Border BorderBrush="{DynamicResource SubtleBorder}" BorderThickness="0,1,0,0" Margin="0,20,0,0" Padding="0,16,0,0">
                 <StackPanel>
                     <Grid>
