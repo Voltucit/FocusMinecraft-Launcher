@@ -44,11 +44,20 @@ public partial class HomePage : UserControl
         try { host.Content = new CustomHomeView(); }
         catch (Exception error) { vm.FallbackHome(error); }
     }
+    // 首次显示时展开模板，此后保留滚动位置、筛选条件和实例编辑状态。
+    private void LoadPageWhenVisible(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (e.NewValue is true && sender is Border { Child: null, Tag: DataTemplate template } host)
+            host.Child = (UIElement)template.LoadContent();
+    }
+
     private void ClassicVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
-    { if (e.NewValue is false) ClassicActions.IsOpen = false; }
-    /// <summary>经典布局点头像：动作行在头像下展开，整列随之重新居中，头像被顶上去。</summary>
-    private void OpenClassicAccountActions(object sender, RoutedEventArgs e) => ClassicActions.Toggle();
-    private void PageUnloaded(object sender, RoutedEventArgs e) => CloseAccountActions();
-    /// <summary>切走页面或换布局时收起动作行，回来时是收缩状态。</summary>
-    public void CloseAccountActions() => ClassicActions.IsOpen = false;
+    {
+        if (e.NewValue is false && sender is AccountActionsView actions) actions.IsOpen = false;
+    }
+
+    private void OpenClassicAccountActions(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: AccountActionsView actions }) actions.Toggle();
+    }
 }

@@ -14,9 +14,15 @@ namespace FocusMinecraftLauncher.Infrastructure.Runtime;
 public sealed partial class CurseForgeClient
 {
     private const string Root = "https://mod.mcimirror.top/curseforge/v1/";
-    private static readonly HttpClient Http = new()
+    // 文件列表与搜索结果往往有大量重复的版本、依赖和地址，协商压缩可明显减少传输量。
+    private static readonly HttpClient Http = new(new HttpClientHandler { AutomaticDecompression = DecompressionMethods.All })
     {
         BaseAddress = new Uri(Root),
+        Timeout = TimeSpan.FromSeconds(40)
+    };
+    private static readonly HttpClient FallbackHttp = new()
+    {
+        BaseAddress = new Uri("https://www.curseforge.com/api/v1/"),
         Timeout = TimeSpan.FromSeconds(40)
     };
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -98,7 +104,7 @@ public sealed partial class CurseForgeClient
         if (categoryId is { } category) builder.Append("&categoryId=").Append(category.ToString(CultureInfo.InvariantCulture));
         if (LoaderType(loader) is { } type && section is DownloadSection.Mods or DownloadSection.Modpacks)
             builder.Append("&modLoaderType=").Append(type);
-        using var document = await GetAsync(builder.ToString(), token, background);
+        using var document = await GetAsync(builder.ToString(), token, background).ConfigureAwait(false);
         var data = document.RootElement.GetProperty("data");
         var mods = new List<CurseForgeMod>();
         foreach (var item in data.EnumerateArray()) mods.Add(ReadMod(item));
@@ -122,10 +128,12 @@ public sealed partial class CurseForgeClient
     /// <summary>镜像没有旧文件时，从 CurseForge 网页接口补文件名和大小；哈希需要下载后本地计算。</summary>
     public async Task<CurseForgeFallbackFile> GetFallbackFileAsync(long projectId, long fileId, CancellationToken token)
     {
-        using var client = new HttpClient { BaseAddress = new Uri("https://www.curseforge.com/api/v1/"), Timeout = TimeSpan.FromSeconds(40) };
-        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", UserAgent);
-        using var response = await MirrorGate.SendAsync(client, () =>
-            new HttpRequestMessage(HttpMethod.Get, $"mods/{projectId.ToString(CultureInfo.InvariantCulture)}/files/{fileId.ToString(CultureInfo.InvariantCulture)}"), token);
+        using var response = await MirrorGate.SendAsync(FallbackHttp, () =>
+        {
+            var request = new HttpRequestMessage(HttpMethod.Get, $"mods/{projectId.ToString(CultureInfo.InvariantCulture)}/files/{fileId.ToString(CultureInfo.InvariantCulture)}");
+            request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
+            return request;
+        }, token);
         response.EnsureSuccessStatusCode();
         using var document = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(token), cancellationToken: token);
         if (!document.RootElement.TryGetProperty("data", out var data)
@@ -165,7 +173,7 @@ public sealed partial class CurseForgeClient
 
     public async Task<CurseForgeMod> GetModAsync(long id, CancellationToken token)
     {
-        using var document = await GetAsync("mods/" + id.ToString(CultureInfo.InvariantCulture), token);
+        using var document = await GetAsync("mods/" + id.ToString(CultureInfo.InvariantCulture), token).ConfigureAwait(false);
         return ReadMod(document.RootElement.GetProperty("data"));
     }
 
@@ -179,26 +187,59 @@ public sealed partial class CurseForgeClient
     public async Task<IReadOnlyList<CurseForgeFile>> GetFilesAsync(long id, string? gameVersion, string? loader,
         CancellationToken token, bool allPages = false)
     {
-        var builder = new StringBuilder($"mods/{id}/files?pageSize=50");
+        // 仅合并双平台项目时需要完整历史。普通查询、依赖和更新检查仍使用原来的首批大小。
+        var pageSize = allPages ? 250 : 50;
+        var builder = new StringBuilder();
         if (!string.IsNullOrWhiteSpace(gameVersion)) builder.Append("&gameVersion=").Append(Uri.EscapeDataString(gameVersion));
         if (LoaderType(loader) is { } type) builder.Append("&modLoaderType=").Append(type);
-        var query = builder.ToString();
+        var filters = builder.ToString();
         var files = new Dictionary<long, CurseForgeFile>();
         var offset = 0;
+        var pageCount = 1;
         while (true)
         {
-            using var document = await GetAsync(offset == 0 ? query : query + "&index=" + offset.ToString(CultureInfo.InvariantCulture), token);
-            var data = document.RootElement.GetProperty("data");
-            var previousCount = files.Count;
-            foreach (var item in data.EnumerateArray())
-                if (ReadFile(item) is { } file) files.TryAdd(file.Id, file);
+            // 如果镜像限制每页条数，回退到原来的分页大小，短页从实际偏移继续。
+            var batch = Enumerable.Range(0, pageCount).Select(index => ReadPageAsync(offset + index * pageSize));
+            (CurseForgeFile[] Files, int Count, int Total)[] pages;
+            try { pages = await Task.WhenAll(batch).ConfigureAwait(false); }
+            catch (HttpRequestException error) when (pageSize > 50 && error.StatusCode is
+                HttpStatusCode.BadRequest or HttpStatusCode.UnprocessableEntity or HttpStatusCode.RequestEntityTooLarge)
+            {
+                pageSize = 50;
+                pageCount = 1;
+                continue;
+            }
+            foreach (var page in pages)
+            {
+                var previousCount = files.Count;
+                foreach (var file in page.Files) files.TryAdd(file.Id, file);
+                offset += page.Count;
+                if (!allPages || page.Count == 0 || offset >= page.Total)
+                    return files.Values.ToArray();
+                if (page.Files.Length != 0 && files.Count == previousCount)
+                    throw new InvalidDataException("CurseForge 返回了重复的文件分页，请稍后重试。");
 
-            offset += data.GetArrayLength();
-            if (!allPages || files.Count == previousCount
-                || !document.RootElement.TryGetProperty("pagination", out var pagination)
-                || !pagination.TryGetProperty("totalCount", out var total)
-                || offset >= total.GetInt32())
-                return files.Values.ToArray();
+                // 短页后必须从实际偏移继续，不能跳过中间文件。
+                if (page.Count != pageSize)
+                {
+                    if (offset == page.Count && page.Count < pageSize) pageSize = page.Count;
+                    pageCount = 1;
+                    break;
+                }
+                pageCount = Math.Min(3, 1 + (page.Total - offset - 1) / pageSize);
+            }
+        }
+
+        async Task<(CurseForgeFile[] Files, int Count, int Total)> ReadPageAsync(int index)
+        {
+            var query = $"mods/{id}/files?pageSize={pageSize}{filters}";
+            var path = index == 0 ? query : query + "&index=" + index.ToString(CultureInfo.InvariantCulture);
+            using var document = await GetAsync(path, token).ConfigureAwait(false);
+            var root = document.RootElement;
+            var data = root.GetProperty("data");
+            var total = allPages && root.TryGetProperty("pagination", out var pagination)
+                && pagination.TryGetProperty("totalCount", out var count) ? count.GetInt32() : 0;
+            return (data.EnumerateArray().Select(ReadFile).OfType<CurseForgeFile>().ToArray(), data.GetArrayLength(), total);
         }
     }
 
@@ -244,7 +285,7 @@ public sealed partial class CurseForgeClient
             await FMCore.Downloads.FileDownloader.DownloadAsync(new FMCore.Downloads.DownloadRequest
             {
                 Url = urls[0], FallbackUrls = urls.Skip(1).ToArray(), FilePath = destination,
-                Size = file.FileLength, Sha1 = file.Sha1, UseSourcePerformance = false,
+                Size = file.FileLength, Sha1 = file.Sha1, UseSourcePerformance = CommunitySource.Current.AutomaticSelection,
                 HeadersTimeout = TimeSpan.FromSeconds(30), IdleTimeout = TimeSpan.FromSeconds(45), Timeout = TimeSpan.FromHours(1)
             }, value => progress?.Invoke(value.Percentage), token);
             return;
@@ -281,10 +322,10 @@ public sealed partial class CurseForgeClient
             var request = new HttpRequestMessage(HttpMethod.Get, path);
             request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
             return request;
-        }, token, background);
+        }, token, background).ConfigureAwait(false);
         if (response.StatusCode == HttpStatusCode.NotFound) throw new InvalidDataException("CurseForge 镜像暂时没有这个资源，请稍后再试。");
         response.EnsureSuccessStatusCode();
-        return await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(token), cancellationToken: token);
+        return await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false), cancellationToken: token).ConfigureAwait(false);
     }
 
     private static CurseForgeMod ReadMod(JsonElement item) => new(
@@ -303,7 +344,8 @@ public sealed partial class CurseForgeClient
             ? categories.EnumerateArray().Select(category => Text(category, "name")).OfType<string>().ToArray()
             : [],
         item.TryGetProperty("latestFiles", out var latest) ? latest.EnumerateArray().Select(ReadFile).OfType<CurseForgeFile>().ToArray() : [],
-        item.TryGetProperty("classId", out var classId) ? classId.GetInt32() : 6);
+        item.TryGetProperty("classId", out var classId) && classId.ValueKind == JsonValueKind.Number
+            && classId.TryGetInt32(out var category) ? category : 6);
 
     private static string? ReadLogo(JsonElement item)
     {

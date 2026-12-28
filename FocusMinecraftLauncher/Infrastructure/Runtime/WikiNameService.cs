@@ -88,7 +88,7 @@ public static partial class WikiNameService
         NormalizeSearchTitle(title).Contains(NormalizeSearchTitle(keyword), StringComparison.Ordinal);
 
     /// <summary>用百科的模组标题或简称找出英文项目名，供两个下载来源重试搜索。</summary>
-    internal static async Task<ModSearchName?> ResolveModSearchNameAsync(string keyword)
+    internal static async Task<ModSearchName?> ResolveModSearchNameAsync(string keyword, CancellationToken token)
     {
         if (!CanResolveModSearch(keyword)) return null;
         var target = NormalizeSearchTitle(keyword);
@@ -97,13 +97,14 @@ public static partial class WikiNameService
         if (cached?.Split('\n', 2) is [{ Length: > 0 } chinese, { Length: > 0 } english])
             return new(chinese, english);
 
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
         (ModSearchName? Name, int Cost) best = (null, int.MaxValue);
         try
         {
             var html = await FetchSearchPageAsync(keyword, timeout.Token).ConfigureAwait(false);
             if (html is not null) best = PickModSearchName(html, target);
-            if (best.Cost > 1 && target.Length >= 4)
+            if (!timeout.IsCancellationRequested && best.Cost > 1 && target.Length >= 4)
             {
                 // 省略字词时，先用短关键词取候选，再用完整输入过滤候选标题。
                 var prefix = target[..Math.Min((target.Length + 1) / 2, 4)];

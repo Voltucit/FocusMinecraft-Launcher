@@ -35,14 +35,14 @@ public static class CommunityCache
 
     public static void WriteText(string key, string text) => Write(key, Encoding.UTF8.GetBytes(text), ".txt");
 
-    public static byte[]? ReadBytes(string key, TimeSpan lifetime)
+    public static byte[]? ReadBytes(string key, TimeSpan lifetime, bool touch = true)
     {
         var path = PathOf(key, ".bin");
         try
         {
             if (!IsFresh(path, lifetime)) return null;
             var bytes = File.ReadAllBytes(path);
-            Touch(path);
+            if (touch) Touch(path);
             return bytes;
         }
         catch (Exception error) { Trace(error); return null; }
@@ -130,39 +130,41 @@ public static class CommunityCache
                 File.WriteAllBytes(temporary, payload);
                 File.Move(temporary, path, true);
             }
-            Enforce();
+            // 同一页的缩略图、翻译和元数据会密集写入，合并为一次后台容量检查。
+            if (Interlocked.Exchange(ref _trimScheduled, 1) == 0) _ = TrimAsync();
         }
         catch (Exception error) { Trace(error); }
     }
 
-    /// <summary>超过上限就按最后写入时间删到 240 MB；任何一步失败都不影响正常使用。</summary>
-    private static void Enforce()
+    private static int _trimScheduled;
+    private static async Task TrimAsync()
     {
-        lock (Gate)
+        await Task.Delay(1000).ConfigureAwait(false);
+        Interlocked.Exchange(ref _trimScheduled, 0);
+        try
         {
-            try
+            if (!Directory.Exists(Root)) return;
+            var files = new DirectoryInfo(Root).EnumerateFiles("*", SearchOption.AllDirectories)
+                .Where(file => file.Extension != ".tmp").ToArray();
+            var total = files.Sum(file => file.Length);
+            if (total <= LimitBytes) return;
+            foreach (var file in files.OrderBy(file => file.LastWriteTimeUtc))
             {
-                if (!Directory.Exists(Root)) return;
-                var files = new List<(string Path, long Length, DateTime At)>();
-                foreach (var file in Directory.EnumerateFiles(Root, "*", SearchOption.AllDirectories))
+                if (total <= TrimToBytes) break;
+                try
                 {
-                    try
+                    lock (Gate)
                     {
-                        var info = new FileInfo(file);
-                        files.Add((file, info.Length, info.LastWriteTimeUtc));
+                        // 枚举期间有新的读取或覆盖时，保留最近访问的内容。
+                        if (File.GetLastWriteTimeUtc(file.FullName) != file.LastWriteTimeUtc) continue;
+                        File.Delete(file.FullName);
+                        total -= file.Length;
                     }
-                    catch (IOException) { }
                 }
-                var total = files.Sum(item => item.Length);
-                if (total <= LimitBytes) return;
-                foreach (var item in files.OrderBy(item => item.At))
-                {
-                    if (total <= TrimToBytes) break;
-                    try { File.Delete(item.Path); total -= item.Length; } catch (IOException) { }
-                }
+                catch (IOException) { }
             }
-            catch (Exception error) { Trace(error); }
         }
+        catch (Exception error) { Trace(error); }
     }
 
     private static void Trace(Exception error) =>

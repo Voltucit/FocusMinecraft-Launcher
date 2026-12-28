@@ -44,7 +44,7 @@
         <Grid Grid.Row="2">
             <ListBox ItemsSource="{Binding Items}" AutomationProperties.Name="下载与任务记录">
                 <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
-                    <Setter Property="Padding" Value="0"/><Setter Property="Focusable" Value="False"/>
+                    <Setter Property="Padding" Value="16,0"/><Setter Property="Focusable" Value="False"/>
                 </Style></ListBox.ItemContainerStyle>
             </ListBox>
             <TextBlock Text="还没有任务" Style="{StaticResource Muted}" Margin="0,12"

@@ -19,7 +19,7 @@ public sealed class InstanceSelectionViewModel : ObservableObject, IDisposable
     private string _search = "", _notice = "";
     public PreviewSession Session { get; }
     public ObservableCollection<InstanceFolderOption> Folders { get; } = [];
-    public IReadOnlyList<InstanceSelectionGroup> Groups { get; }
+    public IReadOnlyList<InstanceSelectionGroup> Groups { get; private set; }
     public InstanceFolderOption SelectedFolder
     {
         get => _selectedFolder;
@@ -53,11 +53,7 @@ public sealed class InstanceSelectionViewModel : ObservableObject, IDisposable
         foreach(var path in session.GameFolders) if(!Folders.Any(f => SamePath(f.FullPath,path))) Folders.Add(new(Path.GetFileName(path),path,true));
         var officialPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), ".minecraft");
         if (!SamePath(_currentFolder.FullPath, officialPath)) Folders.Add(new("官方启动器文件夹", officialPath, canRemove: false));
-        var modVersions = new ListCollectionView(session.Instances)
-            { Filter = item => item is PreviewInstance instance && Matches(instance) && SupportsMods(instance) };
-        var regularVersions = new ListCollectionView(session.Instances)
-            { Filter = item => item is PreviewInstance instance && Matches(instance) && !SupportsMods(instance) };
-        Groups = [new("可安装 Mod", modVersions), new("常规版本", regularVersions)];
+        Groups = CreateGroups();
         ReturnHome = new(_ => returnHome());
         InstallGame = new(_ => session.OpenVersions(), _ => CanChangeSelection);
         ChooseInstance = new(item => { session.CurrentInstance = (PreviewInstance)item!; returnHome(); },
@@ -76,14 +72,29 @@ public sealed class InstanceSelectionViewModel : ObservableObject, IDisposable
         session.PropertyChanged += SessionChanged;
     }
 
+    private IReadOnlyList<InstanceSelectionGroup> CreateGroups()
+    {
+        var source = Session.DisplayInstances;
+        var mods = new ListCollectionView(source)
+            { Filter = item => item is PreviewInstance instance && Matches(instance) && SupportsMods(instance) };
+        var regular = new ListCollectionView(source)
+            { Filter = item => item is PreviewInstance instance && Matches(instance) && !SupportsMods(instance) };
+        return [new("可安装 Mod", mods), new("常规版本", regular)];
+    }
+
+    private void RestoreSelection()
+    {
+        foreach (var group in Groups)
+            group.SelectedInstance = Session.DisplayInstance is { } instance && group.Versions.Contains(instance) ? instance : null;
+    }
+
     /// <summary>进入页面时恢复当前版本的选中标记；保留搜索、文件夹及分组展开状态。</summary>
     public void Open()
     {
         _currentFolder.FullPath = Session.SavedSettings.GameDirectory;
         Notice = "";
         RefreshVersions();
-        foreach (var group in Groups)
-            group.SelectedInstance = Session.CurrentInstance is { } instance && group.Versions.Contains(instance) ? instance : null;
+        RestoreSelection();
         // 进入页面重新读取磁盘，不仅刷新已缓存的集合视图。首次扫描尚未完成时复用其结果。
         if (!Session.IsLoading) _ = Session.RefreshInstancesAsync();
     }
@@ -145,10 +156,30 @@ public sealed class InstanceSelectionViewModel : ObservableObject, IDisposable
         Changed(nameof(CanChangeSelection)); Changed(nameof(IsLoading)); Changed(nameof(HasError));
         Changed(nameof(ShowGroups)); Changed(nameof(StateText));
     }
-    private void InstancesChanged(object? sender, NotifyCollectionChangedEventArgs e) => RefreshVersions();
+    private void InstancesChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        // ListCollectionView 自己接收集合变更，无需为每个新增条目再重跑一次筛选。
+        foreach (var group in Groups) group.RefreshSelection();
+        UpdateState();
+    }
+
     private void SessionChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if(e.PropertyName == nameof(PreviewSession.SelectedRoot))
+        if (e.PropertyName == nameof(PreviewSession.DisplayInstances))
+        {
+            var previous = Groups;
+            Groups = CreateGroups();
+            for (var i = 0; i < Groups.Count; i++) Groups[i].IsExpanded = previous[i].IsExpanded;
+            Changed(nameof(Groups));
+            foreach (var group in previous) ((ListCollectionView)group.Versions).DetachFromSourceCollection();
+            RestoreSelection();
+        }
+        else if (e.PropertyName == nameof(PreviewSession.IsLoading) && !IsLoading)
+        {
+            if (Search.Length > 0) RefreshVersions();
+            RestoreSelection();
+        }
+        else if(e.PropertyName == nameof(PreviewSession.SelectedRoot))
         {
             _currentFolder.FullPath = Session.SavedSettings.GameDirectory;
             var folder = Folders.FirstOrDefault(f => SamePath(f.FullPath, Session.SelectedRoot));
@@ -165,6 +196,7 @@ public sealed class InstanceSelectionViewModel : ObservableObject, IDisposable
     {
         Session.Instances.CollectionChanged -= InstancesChanged;
         Session.PropertyChanged -= SessionChanged;
+        foreach (var group in Groups) ((ListCollectionView)group.Versions).DetachFromSourceCollection();
     }
 }
 

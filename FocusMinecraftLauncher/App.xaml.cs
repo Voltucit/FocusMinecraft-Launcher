@@ -1,7 +1,5 @@
 using System.Windows;
-using System.Windows.Media.Imaging;
 using FocusMinecraftLauncher.Presentation;
-using FocusMinecraftLauncher.Preview;
 using FocusMinecraftLauncher.Infrastructure.Configuration;
 using FocusMinecraftLauncher.Features.ExtraPages.Views;
 using FocusMinecraftLauncher.Features.More.ViewModels;
@@ -16,14 +14,8 @@ public partial class App : Application
     public BackgroundImageStore BackgroundImages { get; private set; } = null!;
     public LauncherUpdateViewModel Updates { get; private set; } = null!;
     public Features.Multiplayer.Services.MultiplayerService Multiplayer { get; private set; } = null!;
-    private BitmapSource? _initialBackground;
     public string RequestedLaunchId { get; private set; } = "";
     public string RequestedLaunchRoot { get; private set; } = "";
-    public string InitialBackgroundError { get; private set; } = "";
-    /// <summary>把启动前加载的冻结图片交给共享会话，避免保留额外的图片引用。</summary>
-    public BitmapSource? TakeInitialBackground()
-    { var image = _initialBackground; _initialBackground = null; return image; }
-
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
@@ -65,17 +57,8 @@ public partial class App : Application
         if (updateError.Length > 0) Configuration.ReportNotice(updateError);
         Updates = new(Configuration);
         BackgroundImages = new BackgroundImageStore(Configuration.ConfigDirectory);
-        var storedTheme = LauncherConfiguration.Text(appearance?["theme"], "Glass");
-        var backgroundKey = storedTheme is "MinimalistFlat" or "SoftUI" ? storedTheme : "Glass";
-        var backgroundPath = LauncherConfiguration.Text(appearance?["themes"]?[backgroundKey]?["backgroundImage"]);
-        if (backgroundPath.Length > 0)
-        {
-            try { _initialBackground = await BackgroundImages.LoadAsync(backgroundPath); }
-            catch (Exception error) when (PreviewSession.IsBackgroundError(error))
-            { InitialBackgroundError = "背景图片无法读取，已使用默认背景，请重新选择图片。"; }
-        }
 
-        // 图片解码和动画并行。背景较慢时保留完整标志，提前关闭启动页则不再打开主窗口。
+        // 启动画面按原设置播放，主窗口首帧不等待壁纸解码。
         if (startup != null)
         {
             await startup.IntroFinished;

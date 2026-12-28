@@ -21,8 +21,12 @@ public partial class MainWindow : FluentWindow
 {
     private readonly NavigationViewModel _navigation = new();
     private readonly Dictionary<MainPage, UserControl> _pages = [];
-    // 设置页的视图模型提前创建，启动时就能预热一次 Java 检测并让结果直接显示在设置页。
-    private readonly Features.Settings.ViewModels.SettingsViewModel _settings;
+    private Features.Settings.ViewModels.SettingsViewModel? _settings;
+    private Features.Settings.ViewModels.JavaDetectionViewModel? _javaDetection;
+    private Features.Settings.ViewModels.JavaDetectionViewModel JavaDetection => _javaDetection ??= new(
+        path => Settings.JavaPath = path, () => Session.FileSource == FMCore.Downloads.DownloadSource.BmclApi,
+        javas => _ = Session.SaveJavaScanCacheAsync(javas));
+    private Features.Settings.ViewModels.SettingsViewModel Settings => _settings ??= new(Session, EditHomeLayout, JavaDetection);
     private bool _backendInitializationStarted;
     private bool _isExiting,_stoppingBackend,_backendStopped;
     private bool _exitAnimationFinished;
@@ -36,7 +40,6 @@ public partial class MainWindow : FluentWindow
     {
         InitializeComponent();
         ((App)Application.Current).Updates.Attach(_navigation.Session);
-        _settings = new(_navigation.Session, EditHomeLayout);
         AppTitleBar.WndProcInvoked += FixedWindowHitTest;
         UiTheme.Apply(_navigation.Session.Theme, _navigation.Session.GlassTransparency, _navigation.Session.HasCustomBackgroundImage || _navigation.Session.HasWallpaper);
         _navigation.PropertyChanged += NavigationChanged;
@@ -47,7 +50,6 @@ public partial class MainWindow : FluentWindow
         DataContext = _navigation;
         UpdateBarBackgrounds();
         PresentPage();
-        Loaded += InitializeBackendOnLoaded;
     }
 
     // 仅在启动画面交接时调用，托盘还原和后续导航不重播。
@@ -158,17 +160,28 @@ public partial class MainWindow : FluentWindow
         UiTheme.ApplyWindowMaterial(this, _navigation.Session.Theme, _navigation.Session.HasCustomBackgroundImage || _navigation.Session.HasWallpaper);
         if (_captionFeedback == null && PresentationSource.FromVisual(this) is HwndSource source)
             _captionFeedback = new CaptionButtonFeedback(source, AppTitleBar);
-    }
-
-    /// <summary>窗口加载后就开始读取本地版本，不等待首帧渲染或更新提示；恢复窗口不重复初始化。</summary>
-    private void InitializeBackendOnLoaded(object sender, RoutedEventArgs e)
-    {
         if (_backendInitializationStarted) return;
         _backendInitializationStarted = true;
-        Loaded -= InitializeBackendOnLoaded;
         _ = InitializeBackendAsync();
-        // 联网预热独立执行，不阻挡本地游戏目录扫描。
-        _ = Features.Downloads.ViewModels.CommunityCatalogViewModel.PrefetchAsync();
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (Session.Lifetime.IsCancellationRequested) return;
+            _ = Session.StartBackgroundLoadingAsync();
+            if (_pages[MainPage.Home].DataContext is Features.Home.ViewModels.HomeViewModel home)
+                home.StartContentLoading();
+        }, System.Windows.Threading.DispatcherPriority.Background);
+        _ = WarmCommunityAsync(Session.Lifetime);
+    }
+
+    private static async Task WarmCommunityAsync(CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(2), token);
+            await Features.Downloads.ViewModels.CommunityCatalogViewModel.PrefetchAsync(token);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception error) { System.Diagnostics.Trace.TraceWarning("社区资源预热失败：{0}", error.Message); }
     }
 
     private async Task InitializeBackendAsync()
@@ -176,7 +189,8 @@ public partial class MainWindow : FluentWindow
         try
         {
             await _navigation.Session.InitializeRuntimeAsync();
-            _ = _settings.JavaDetection.DetectOnceAsync();
+            if (Session.Lifetime.IsCancellationRequested) return;
+            _ = JavaDetection.DetectOnceAsync();
             await _navigation.Session.RestoreMicrosoftAccountsAsync();
             await _navigation.Session.RestoreYggdrasilAccountsAsync();
             if(((App)Application.Current).RequestedLaunchId is {Length:>0} id)
@@ -188,6 +202,7 @@ public partial class MainWindow : FluentWindow
                 else _navigation.Session.NotifyTask("无法启动指定版本，请检查账号与游戏。",true);
             }
         }
+        catch (OperationCanceledException) when (Session.Lifetime.IsCancellationRequested) { }
         catch(Exception error){_navigation.Session.NotifyTask(Infrastructure.Runtime.RuntimeSupport.Error(error),true);}
     }
     private static bool IsPack(string path)=>System.IO.File.Exists(path)&&(path.EndsWith(".mrpack",StringComparison.OrdinalIgnoreCase)||path.EndsWith(".zip",StringComparison.OrdinalIgnoreCase));
@@ -269,7 +284,7 @@ public partial class MainWindow : FluentWindow
     internal void OpenDownloadSettings()
     {
         RestoreFromTray();
-        _settings.SelectedTab = 2;
+        Settings.SelectedTab = 2;
         NavigateTo(MainPage.Settings);
         if (PageContent.Content is Features.Settings.Views.SettingsPage page) page.ScrollToDownloadSettings();
     }
@@ -345,7 +360,7 @@ public partial class MainWindow : FluentWindow
                 MainPage.Accounts => new Features.Accounts.Views.AccountsPage { DataContext = new Features.Accounts.ViewModels.AccountsViewModel(session) },
                 MainPage.Downloads => new Features.Downloads.Views.DownloadsPage { DataContext = new Features.Downloads.ViewModels.DownloadsViewModel(session) },
                 MainPage.Multiplayer => new Features.Multiplayer.Views.MultiplayerPage { DataContext = new Features.Multiplayer.ViewModels.MultiplayerViewModel(session) },
-                MainPage.Settings => new Features.Settings.Views.SettingsPage { DataContext = _settings },
+                MainPage.Settings => new Features.Settings.Views.SettingsPage { DataContext = Settings },
                 MainPage.More => new Features.More.Views.MorePage { DataContext = new Features.More.ViewModels.MoreViewModel(session) },
                 _ => throw new ArgumentOutOfRangeException(nameof(selected.Page))
             };

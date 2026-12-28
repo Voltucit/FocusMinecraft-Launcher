@@ -16,7 +16,7 @@
       <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" />
       <PackageReference Include="FocusMinecraftCore" Version="2.1.5" />
       <PackageReference Include="WPF-UI" Version="4.3.0" />
-      <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
+      <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4443.33" />
       <ProjectReference Include="..\FMLauncher.UpdateShared\FMLauncher.UpdateShared.csproj">
         <AdditionalProperties Condition="'$(Configuration)' == 'Release' and '$(PublishSingleFile)' == 'true'">DebugType=None;DebugSymbols=false</AdditionalProperties>
       </ProjectReference>
@@ -45,7 +45,7 @@
         <Copyright>Copyright (c) 2026 Voltucit</Copyright>
         <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
         <!-- 软件版本号 -->
-        <Version Condition="'$(Version)' == ''">2.1.8</Version>
+        <Version Condition="'$(Version)' == ''">2.1.9</Version>
         <ReleaseNumber>$([System.Text.RegularExpressions.Regex]::Match('$(Version)', '^\d+\.\d+\.\d+').Value)</ReleaseNumber>
 
         <!-- 程序集版本 -->

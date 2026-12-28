@@ -262,6 +262,7 @@ internal sealed class GameAccountTile : GameWidget
 
     private void Refresh(object? sender, PropertyChangedEventArgs e)
     {
+        if (sender == Home && !string.IsNullOrEmpty(e.PropertyName)) return;
         string name = Tile.Flag("playerName", true) ? Home.PlayerName : "";
         string detail = Tile.Flag("accountKind", true) ? Home.Session.CurrentAccount?.Kind ?? "" : "";
         if (Home.AccountState.Length > 0) detail = Home.AccountState;
@@ -305,9 +306,9 @@ internal sealed class GameLaunchTile : GameWidget
         get
         {
             var id = Tile.Get("gameId");
-            if (id.Length == 0) return _play ? Home.Session.CurrentInstance : null;
+            if (id.Length == 0) return _play ? Home.DisplayInstance : null;
             var root = Tile.Get("gameIdRoot");
-            return Home.Session.Instances.FirstOrDefault(i => i.Id.Equals(id, StringComparison.OrdinalIgnoreCase) &&
+            return Home.Session.DisplayInstances.FirstOrDefault(i => i.Id.Equals(id, StringComparison.OrdinalIgnoreCase) &&
                 (root.Length == 0 || root.Equals(i.Root, StringComparison.OrdinalIgnoreCase)));
         }
     }
@@ -346,6 +347,7 @@ internal sealed class GameLaunchTile : GameWidget
 
     private void Refresh(object? sender, PropertyChangedEventArgs e)
     {
+        if (sender == Home && !string.IsNullOrEmpty(e.PropertyName) && e.PropertyName != nameof(Home.PrimaryText)) return;
         var game = Target;
         Observe(game);
         _icon.Source = _customIcon ?? game?.DisplayIcon;

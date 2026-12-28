@@ -162,10 +162,10 @@ public sealed class SettingsViewModel : ObservableObject
     public UiCommand ResetBackground { get; }
     public UiCommand ResetBackgroundSize { get; }
     public UiCommand EditHomeLayout { get; }
-    public SettingsViewModel(PreviewSession session, Action editHomeLayout)
+    public SettingsViewModel(PreviewSession session, Action editHomeLayout, JavaDetectionViewModel javaDetection)
     {
         EditHomeLayout = new(_ => editHomeLayout(), _ => session.HomeLayout == HomeLayout.Custom);
-        JavaDetection = new(path => JavaPath = path, () => session.FileSource == FMCore.Downloads.DownloadSource.BmclApi, javas => _ = session.SaveJavaScanCacheAsync(javas));
+        JavaDetection = javaDetection;
         Session = session;
         Other = new(session);
         _assetsDirectory = session.ResourceAssetsDirectory;

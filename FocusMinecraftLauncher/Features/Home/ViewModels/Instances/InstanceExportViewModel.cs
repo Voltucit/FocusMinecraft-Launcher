@@ -253,8 +253,9 @@ public sealed class InstanceExportViewModel : ObservableObject, IDisposable
                 void ApplyProgress(PackExportProgress value)
                 {
                     if(!task.IsActive)return;
-                    Stage=value.Stage;task.Stage=value.Stage;task.Bytes=value.ProcessedBytes;task.Total=value.TotalBytes;
-                    task.CompletedFiles=value.CompletedFiles;task.TotalFiles=value.TotalFiles;task.Refresh();_session.Signal();
+                    Stage = value.Stage;
+                    task.UpdateProgress(value.Stage, value.ProcessedBytes, value.TotalBytes, 0, value.CompletedFiles, value.TotalFiles);
+                    Changed(nameof(ProgressPercent)); Changed(nameof(IsProgressIndeterminate)); Changed(nameof(ProgressText));
                 }
                 var progress=new Progress<PackExportProgress>(ApplyProgress);PackExportProgress? last=null;
                 await Task.Run(()=>ModpackArchive.ExportAsync(Instance,destination,name,version,summary,files,bundle,onlyModrinth,value=>{last=value;((IProgress<PackExportProgress>)progress).Report(value);},token),token);

@@ -8,7 +8,7 @@
     <StackPanel HorizontalAlignment="Stretch">
         <TextBlock Text="更多" Style="{StaticResource PageTitle}" Margin="0,0,0,32"/>
         <TextBlock Text="关于" Style="{StaticResource SectionTitle}"/>
-        <ui:SettingRow Title="FocusMinecraft!Launcher"><TextBlock Text="{Binding Version}" Style="{StaticResource Muted}"/></ui:SettingRow>
+        <ui:SettingRow Title="Focus! Minecraft Launcher"><TextBlock Text="{Binding Version}" Style="{StaticResource Muted}"/></ui:SettingRow>
         <ui:SettingRow Title="启动器更新">
             <StackPanel>
                 <TextBlock Text="{Binding Updates.Status}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>

@@ -1,7 +1,7 @@
 using System.ComponentModel;
 using System.IO;
+using System.Text.Json.Nodes;
 using FMCore.Java;
-using FMCore.Versions;
 using FocusMinecraftLauncher.Infrastructure.Runtime;
 using Microsoft.Win32;
 
@@ -89,9 +89,10 @@ public sealed partial class PreviewSession
         IReadOnlyList<string>? bundledJava, PreviewTask task, CancellationToken token)
     {
         Report(task, "检测安装所需的 Java");
-        var versions = await new MinecraftVersionReader().GetVersionsAsync(instance.Root, token);
-        var metadata = await InstanceStore.ReadVersionAsync(versions.Single(version => version.Id == instance.Id), versions, instance.Root, token);
-        instance.RequiredJava = metadata.RequiredJava;
+        // 调用方刚通过核心安装并校验了完整原版配置，只需该版本声明的 Java，无需再扫描所有实例。
+        var file = Path.Combine(instance.Folder, instance.Id + ".json");
+        var metadata = JsonNode.Parse(await File.ReadAllTextAsync(file, token));
+        instance.RequiredJava = metadata?["javaVersion"]?["majorVersion"]?.GetValue<int>();
 
         var bundled = new List<JavaInfo>();
         foreach (var path in bundledJava ?? [])

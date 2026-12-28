@@ -25,7 +25,7 @@ public sealed partial class PreviewSession
         var durations = config[PlayTimeKey] as JsonObject;
         var daily = config[DailyPlayTimeKey] as JsonObject;
         var today = DateTime.Today;
-        foreach (var game in Instances)
+        foreach (var game in DisplayInstances)
         {
             var key = InstanceStore.Key(game.Root, game.Id);
             DateTimeOffset? last = null;

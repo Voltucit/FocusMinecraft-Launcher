@@ -6,8 +6,8 @@ using FocusMinecraftLauncher.Preview;
 
 namespace FocusMinecraftLauncher.Infrastructure.Runtime;
 
-/// <summary>保存启动器的实例显示信息和覆盖设置；版本解析、继承和启动仍交由 FMCore。</summary>
-public static class InstanceStore
+/// <summary>管理实例的显示信息与设置。版本目录、继承、完整性校验和启动由 FMCore 负责。</summary>
+public static partial class InstanceStore
 {
     public const string FileName = "fmlauncher.instance.json";
     /// <summary>启动器为加载器自动补装的原版父版本，不作为独立游戏显示。</summary>
@@ -109,78 +109,90 @@ public static class InstanceStore
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
-    /// <summary>读取器负责基础元数据和继承；这里只补充 UI 所需的库标识和 Java 版本声明，不构造启动参数。</summary>
-    public static async Task<IReadOnlyList<PreviewInstance>> ScanAsync(string root, CancellationToken token)
-    {
-        var reader = new MinecraftVersionReader();
-        var versions = await reader.GetVersionsAsync(root, token);
-        var all = new List<PreviewInstance>();
-        foreach (var version in versions)
-        {
-            token.ThrowIfCancellationRequested();
-            all.Add(await ReadVersionAsync(version, versions, root, token));
-        }
-        // 加载器自动补装的原版父版本没有实例配置，不作为独立游戏显示；用户自己安装的版本仍有配置。
-        var loaderGames = all.Where(item => item.Loader is not "原版")
-            .Select(item => item.Version).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return all.Where(instance =>
-        {
-            if (File.Exists(Path.Combine(instance.DirectoryPath, FileName))) return true;
-            if (File.Exists(Path.Combine(instance.DirectoryPath, DependencyMarker))) return false;
-            return !(instance.Loader == "原版" && loaderGames.Contains(instance.Id));
-        }).ToArray();
-    }
-    /// <summary>单个实例的父版本缺失不阻止其他实例展示，启动时可尝试补齐官方父版本。</summary>
+    // 启动和补全完成后的复查始终使用 FMCore 本次读取的版本，独立于列表缓存。
     public static async Task<PreviewInstance> ReadVersionAsync(MinecraftVersion version, IReadOnlyList<MinecraftVersion> versions, string root, CancellationToken token)
     {
-            IReadOnlyList<MinecraftVersion> chain;
-            var issue = "";
-            try { chain = new MinecraftVersionReader().GetInheritanceChain(version, versions); }
-            catch (KeyNotFoundException error) { chain = [version]; issue = RuntimeSupport.Error(error) + "。启动时将尝试修复。"; }
-            var libraries = new List<string>();
-            int? java = null;
-            string? mainClass = null;
-            string? clientVersion = null;
-            bool hasLegacyArguments = false;
-            bool hasModernArguments = false;
-            foreach (var part in chain)
+        var (chain, issue) = ResolveChain(version, versions);
+        var parts = new List<VersionData>(chain.Count);
+        foreach (var part in chain)
+            parts.Add(await ReadDataAsync(VersionFile(part.Directory), token));
+        return CreateInstance(version, parts, root, issue);
+    }
+
+    private static (IReadOnlyList<MinecraftVersion> Chain, string Issue) ResolveChain(
+        MinecraftVersion version, IReadOnlyList<MinecraftVersion> versions)
+    {
+        try { return (new MinecraftVersionReader().GetInheritanceChain(version, versions), ""); }
+        catch (KeyNotFoundException error) { return ([version], RuntimeSupport.Error(error) + "。启动时将尝试修复。"); }
+    }
+
+    private static string VersionFile(string folder) => Path.Combine(folder, Path.GetFileName(folder) + ".json");
+
+    // 列表只保留识别版本、加载器和 Java 需要的字段，不缓存启动参数或实例配置。
+    private sealed record VersionData(string Id, string? Type, string? Parent, string? MainClass,
+        string? ClientVersion, int? Java, bool Legacy, bool Modern, string[] Libraries);
+
+    private static async Task<VersionData> ReadDataAsync(string path, CancellationToken token)
+    {
+        var json = JsonNode.Parse(await File.ReadAllTextAsync(path, token).ConfigureAwait(false)) as JsonObject
+            ?? throw new InvalidDataException($"版本 JSON 的最外层必须是对象：{path}");
+        string? Field(string key)
+        {
+            if (json[key] == null && key != "id") return null;
+            if (Text(json, key) is { } value && (key == "type" || !string.IsNullOrWhiteSpace(value))) return value;
+            throw new InvalidDataException($"版本字段 {key} 无效：{path}");
+        }
+
+        var libraries = new List<string>();
+        if (json["libraries"] is JsonArray list)
+        {
+            foreach (var item in list)
             {
-                var file = Path.Combine(part.Directory, Path.GetFileName(part.Directory) + ".json");
-                var json = JsonNode.Parse(await File.ReadAllTextAsync(file, token));
-                java ??= json?["javaVersion"]?["majorVersion"]?.GetValue<int>();
-                hasLegacyArguments |= Text(json, "minecraftArguments") is { Length: > 0 };
-                hasModernArguments |= json is JsonObject data && data.ContainsKey("arguments");
-                mainClass = Text(json, "mainClass") ?? mainClass;
-                // 整合包会把自己的完整启动信息写进版本文件，缺 inheritsFrom 时版本号只能从这些字段推断。
-                clientVersion = Text(json, "clientVersion") ?? clientVersion;
-                if (json?["libraries"] is JsonArray list)
-                    libraries.AddRange(list.Select(item => item?["name"]?.GetValue<string>()).OfType<string>());
+                if (item?["name"]?.GetValue<string>() is not { } name) continue;
+                if (name.StartsWith("net.neoforged:", StringComparison.OrdinalIgnoreCase)
+                    || name.StartsWith("net.minecraftforge:", StringComparison.OrdinalIgnoreCase)
+                    || IsLoaderLibrary("Fabric", name) || IsLoaderLibrary("OptiFine", name))
+                    libraries.Add(name);
             }
-            var loader = DetectLoader(libraries, mainClass);
-            var coordinates = libraries.FirstOrDefault(s => IsLoaderLibrary(loader, s));
-            var gameVersion=ResolveGameVersion(chain.Last().Id, clientVersion, libraries);
-            var loaderVersion=coordinates?.Split(':').ElementAtOrDefault(2)??"";
-            if(loader is "Forge" or "NeoForge"&&loaderVersion.StartsWith(gameVersion+"-"))loaderVersion=loaderVersion[(gameVersion.Length+1)..];
-            // 1.7.10/1.8.9 的 Forge 坐标形如“1.7.10-10.13.4.1614-1.7.10”，尾部还会再带一次游戏版本。
-            if(loader=="Forge"&&loaderVersion.EndsWith("-"+gameVersion,StringComparison.Ordinal))loaderVersion=loaderVersion[..^(gameVersion.Length+1)];
-            var instance = new PreviewInstance(version.Id, version.Id, gameVersion, loader, version.VersionType ?? "release")
-            { Root = Path.GetFullPath(root), DirectoryPath = version.Directory, RequiredJava = java, LoaderVersion = loaderVersion, MetadataIssue = issue };
-            instance.PrefersLegacyJava8 = java is null && hasLegacyArguments && !hasModernArguments
-                && Version.TryParse(gameVersion, out var release) && release.Major == 1 && release.Minor <= 12;
-            var settings = Read(instance);
-            if (!string.IsNullOrWhiteSpace(settings.PendingLoader))
-            {
-                instance.Loader = settings.PendingLoader;
-                instance.LoaderVersion = settings.PendingLoaderVersion;
-            }
-            if (!string.IsNullOrWhiteSpace(settings.GameVersion)) instance.Version = settings.GameVersion;
-            if (loader is "Forge" or "NeoForge" && instance.LoaderVersion.StartsWith(instance.Version + "-")) instance.LoaderVersion = instance.LoaderVersion[(instance.Version.Length + 1)..];
-            instance.Name = settings.Name.Length > 0 ? settings.Name : version.Id;
-            instance.Description = settings.Description; instance.Category = settings.Category; instance.IsFavorite = settings.Favorite;
-            instance.Options = settings;
-            instance.RefreshOptiFineState();
-            RefreshIcons(instance, settings);
-            return instance;
+        }
+        return new(Field("id")!, Field("type"), Field("inheritsFrom"), Field("mainClass"), Text(json, "clientVersion"),
+            json["javaVersion"]?["majorVersion"]?.GetValue<int>(), Text(json, "minecraftArguments") is { Length: > 0 },
+            json.ContainsKey("arguments"), libraries.ToArray());
+    }
+
+    private static PreviewInstance CreateInstance(MinecraftVersion version, IReadOnlyList<VersionData> chain, string root, string issue)
+    {
+        var libraries = chain.SelectMany(part => part.Libraries).ToArray();
+        var java = chain.Select(part => part.Java).FirstOrDefault(value => value != null);
+        var hasLegacyArguments = chain.Any(part => part.Legacy);
+        var hasModernArguments = chain.Any(part => part.Modern);
+        var mainClass = chain.LastOrDefault(part => part.MainClass != null)?.MainClass;
+        var clientVersion = chain.LastOrDefault(part => part.ClientVersion != null)?.ClientVersion;
+        var loader = DetectLoader(libraries, mainClass);
+        var coordinates = libraries.FirstOrDefault(s => IsLoaderLibrary(loader, s));
+        var gameVersion=ResolveGameVersion(chain[^1].Id, clientVersion, libraries);
+        var loaderVersion=coordinates?.Split(':').ElementAtOrDefault(2)??"";
+        if(loader is "Forge" or "NeoForge"&&loaderVersion.StartsWith(gameVersion+"-"))loaderVersion=loaderVersion[(gameVersion.Length+1)..];
+        // 1.7.10/1.8.9 的 Forge 坐标形如“1.7.10-10.13.4.1614-1.7.10”，尾部还会再带一次游戏版本。
+        if(loader=="Forge"&&loaderVersion.EndsWith("-"+gameVersion,StringComparison.Ordinal))loaderVersion=loaderVersion[..^(gameVersion.Length+1)];
+        var instance = new PreviewInstance(version.Id, version.Id, gameVersion, loader, version.VersionType ?? "release")
+        { Root = Path.GetFullPath(root), DirectoryPath = version.Directory, RequiredJava = java, LoaderVersion = loaderVersion, MetadataIssue = issue };
+        instance.PrefersLegacyJava8 = java is null && hasLegacyArguments && !hasModernArguments
+            && Version.TryParse(gameVersion, out var release) && release.Major == 1 && release.Minor <= 12;
+        var settings = Read(instance);
+        if (!string.IsNullOrWhiteSpace(settings.PendingLoader))
+        {
+            instance.Loader = settings.PendingLoader;
+            instance.LoaderVersion = settings.PendingLoaderVersion;
+        }
+        if (!string.IsNullOrWhiteSpace(settings.GameVersion)) instance.Version = settings.GameVersion;
+        if (loader is "Forge" or "NeoForge" && instance.LoaderVersion.StartsWith(instance.Version + "-")) instance.LoaderVersion = instance.LoaderVersion[(instance.Version.Length + 1)..];
+        instance.Name = settings.Name.Length > 0 ? settings.Name : version.Id;
+        instance.Description = settings.Description; instance.Category = settings.Category; instance.IsFavorite = settings.Favorite;
+        instance.Options = settings;
+        instance.RefreshOptiFineState();
+        RefreshIcons(instance, settings);
+        return instance;
     }
     /// <summary>只读取字符串字段，缺失或类型不符时返回 null。</summary>
     private static string? Text(JsonNode? json, string name) =>

@@ -11,7 +11,7 @@ public static class TranslationService
     private static readonly HttpClient Client = new() { Timeout = TimeSpan.FromSeconds(10) };
 
     /// <summary>没有译文的项目也记一笔，避免每次翻页都去问一遍。</summary>
-    private static readonly Dictionary<string, (DateTime At, string? Text)> Cache = [];
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime At, string? Text)> Cache = [];
     private static readonly TimeSpan Lifetime = TimeSpan.FromHours(12);
 
     static TranslationService()

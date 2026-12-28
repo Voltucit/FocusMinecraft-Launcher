@@ -188,10 +188,14 @@ public sealed partial class PreviewSession
         _wallpaperEnabled = LauncherConfiguration.Boolean(root["appearance"]?["wallpaperEnabled"], false);
         _wallpaperStaticMode = LauncherConfiguration.Boolean(root["appearance"]?["wallpaperStaticMode"], false);
         _wallpaperProject = LauncherConfiguration.Text(root["appearance"]?["wallpaperProject"]);
-        ActiveBackground.Image = ((App)Application.Current).TakeInitialBackground();
-        ActiveBackground.Error = ((App)Application.Current).InitialBackgroundError;
-        ActiveBackground.Loaded = true;
-        if (_wallpaperEnabled) _ = RefreshWallpaperAsync();
+    }
+
+    internal async Task StartBackgroundLoadingAsync()
+    {
+        if (_lifetime.IsCancellationRequested) return;
+        if (_wallpaperEnabled && _wallpaperRequestRevision == 0) await RefreshWallpaperAsync();
+        // 动态壁纸可用时无需再解码被遮住的静态图片，加载失败则沿用主题背景。
+        if (!_lifetime.IsCancellationRequested && !HasWallpaper && !_wallpaperLoading) SelectThemeBackground();
     }
 
     /// <summary>切换主题后按需读取该主题的背景，已有缓存不重复解码。</summary>

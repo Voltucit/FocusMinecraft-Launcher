@@ -15,6 +15,7 @@ namespace FocusMinecraftLauncher.Infrastructure.Runtime;
 public static partial class ModpackArchive
 {
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
+    private static readonly char[] InvalidFileNameChars = Path.GetInvalidFileNameChars();
     public static string SafePath(string root, string relative)
     {
         var parts = ValidateRelative(relative);
@@ -32,7 +33,7 @@ public static partial class ModpackArchive
     private static string[] ValidateRelative(string relative)
     {
         var parts=relative.Replace('\\','/').Split('/');
-        if(parts.Length==0||parts.Any(s=>string.IsNullOrWhiteSpace(s)||s is "." or ".."||s.IndexOfAny(Path.GetInvalidFileNameChars())>=0||s.EndsWith('.')||s.EndsWith(' ')||ReservedName(s)))throw new InvalidDataException("整合包包含无效的文件路径。");
+        if(parts.Length==0||parts.Any(s=>string.IsNullOrWhiteSpace(s)||s is "." or ".."||s.IndexOfAny(InvalidFileNameChars)>=0||s.EndsWith('.')||s.EndsWith(' ')||ReservedName(s)))throw new InvalidDataException("整合包包含无效的文件路径。");
         return parts;
     }
     public static void EnsureInstanceWritePath(PreviewInstance instance)
@@ -65,17 +66,15 @@ public static partial class ModpackArchive
     public static PackManifest ReadPreview(string path)
     {
         using var archive = ZipFile.OpenRead(path);
-        return archive.GetEntry("manifest.json") != null && archive.GetEntry("modrinth.index.json") == null
-            ? ReadCurseForgeIndex(archive) : Read(path);
+        return ReadContents(archive).Manifest;
     }
 
-    /// <summary>读取完整资源信息；CurseForge 的清单编号需要联网补齐文件名、地址和校验值。</summary>
-    public static async Task<PackManifest> ReadAsync(string path, CancellationToken token, Action<int, int>? metadataProgress = null)
+    // 归档由队列持有至安装结束。清单、Java 检测、资源校验和解压共用同一份条目索引。
+    internal static (PackManifest Manifest, IReadOnlyDictionary<string, ZipArchiveEntry> Overrides) ReadContents(ZipArchive archive)
     {
-        using (var archive = ZipFile.OpenRead(path))
-            if (archive.GetEntry("manifest.json") != null && archive.GetEntry("modrinth.index.json") == null)
-                return await ReadCurseForgeAsync(path, token, metadataProgress);
-        return Read(path);
+        var manifest = archive.GetEntry("manifest.json") != null && archive.GetEntry("modrinth.index.json") == null
+            ? ReadCurseForgeIndex(archive) : ReadModrinthIndex(archive);
+        return (manifest, ReadOverrideEntries(archive, manifest.OverridesDirectory));
     }
 
     private static PackManifest ReadCurseForgeIndex(ZipArchive archive)
@@ -105,12 +104,10 @@ public static partial class ModpackArchive
             { OverridesDirectory = overridesDirectory, PendingCurseForgeFiles = references };
     }
 
-    private static async Task<PackManifest> ReadCurseForgeAsync(string path, CancellationToken token, Action<int, int>? metadataProgress)
+    internal static async Task<PackManifest> ReadCurseForgeAsync(PackManifest manifest,
+        IReadOnlyDictionary<string, ZipArchiveEntry> overrides, CancellationToken token, Action<int, int>? metadataProgress)
     {
-        using var archive = ZipFile.OpenRead(path);
-        var manifest = ReadCurseForgeIndex(archive);
         var references = manifest.PendingCurseForgeFiles;
-        var overrides = ReadOverrideEntries(archive, manifest.OverridesDirectory);
         var client = new CurseForgeClient();
         var projects = new ConcurrentDictionary<long, Lazy<Task<CurseForgeMod?>>>();
         var files = new PackFile[references.Count];
@@ -191,9 +188,8 @@ public static partial class ModpackArchive
         }
     }
 
-    public static PackManifest Read(string path)
+    private static PackManifest ReadModrinthIndex(ZipArchive archive)
     {
-        using var archive = ZipFile.OpenRead(path);
         var index = archive.GetEntry("modrinth.index.json") ?? throw new InvalidDataException("此文件不是 Modrinth 整合包。当前不支持 CurseForge 格式。");
         if (index.Length > 16 * 1024 * 1024) throw new InvalidDataException("整合包索引过大。");
         using var reader = new StreamReader(index.Open(), System.Text.Encoding.UTF8);
@@ -206,7 +202,7 @@ public static partial class ModpackArchive
         var files = new List<PackFile>();
         foreach (var item in json["files"] as JsonArray ?? throw new InvalidDataException("整合包文件列表无效。"))
         {
-            var relative = item?["path"]?.GetValue<string>() ?? throw new InvalidDataException("资源缺少路径。");
+            var relative = item?["path"]?.GetValue<string>().Replace('\\', '/') ?? throw new InvalidDataException("资源缺少路径。");
             _ = ValidateRelative(relative);
             var sha1 = item?["hashes"]?["sha1"]?.GetValue<string>() ?? "";
             var sha512 = item?["hashes"]?["sha512"]?.GetValue<string>() ?? "";
@@ -222,15 +218,6 @@ public static partial class ModpackArchive
             files.Add(new(relative, urls, sha1, sha512, size, client));
         }
         if (files.Select(f => f.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count() != files.Count) throw new InvalidDataException("整合包包含重复资源路径。");
-        foreach (var entry in archive.Entries.Where(e => !e.FullName.EndsWith('/')))
-        {
-            var name = entry.FullName.Replace('\\', '/');
-            if (name.StartsWith("overrides/") || name.StartsWith("client-overrides/"))
-            {
-                _ = ValidateRelative(name[(name.IndexOf('/') + 1)..]);
-                if (((entry.ExternalAttributes >> 16) & 0xF000) == 0xA000 || (entry.ExternalAttributes & (int)FileAttributes.ReparsePoint) != 0) throw new InvalidDataException("整合包不能包含文件链接。");
-            }
-        }
         var key = loaders.FirstOrDefault();
         return new(json["name"]?.GetValue<string>() ?? "Modpack", json["summary"]?.GetValue<string>() ?? "", dependencies["minecraft"]?.GetValue<string>() ?? throw new InvalidDataException("缺少 Minecraft 版本。"),
             key.Key switch { "fabric-loader" => "Fabric", "forge" => "Forge", "neoforge" => "NeoForge", _ => "原版" }, key.Value?.GetValue<string>() ?? "", files);
@@ -252,22 +239,22 @@ public static partial class ModpackArchive
         return overrides;
     }
 
-    private static Dictionary<string, ZipArchiveEntry> ReadOverrides(ZipArchive archive, PreviewInstance instance, PackManifest manifest)
+    private static PackFile[] RequiredFiles(PackManifest manifest, IReadOnlyDictionary<string, ZipArchiveEntry> overrides,
+        PreviewInstance instance, Func<string, bool>? include = null)
     {
-        var overrides = ReadOverrideEntries(archive, manifest.OverridesDirectory);
-        foreach (var relative in overrides.Keys) ProtectProfile(relative, instance.Id, !instance.UsesGameIsolation);
-        return overrides;
+        var files = manifest.Files.Where(f => f.Client == "required" && !overrides.ContainsKey(f.Path.Replace('\\', '/'))
+            && (include == null || include(f.Path))).ToArray();
+        foreach (var file in files) ProtectProfile(file.Path, instance.Id, !instance.UsesGameIsolation);
+        return files;
     }
 
-    public static async Task InstallContentAsync(string archivePath, PackManifest manifest, PreviewInstance instance, InstanceOptions options, int concurrency,
+    internal static async Task InstallContentAsync(IReadOnlyDictionary<string, ZipArchiveEntry> overrides,
+        PackManifest manifest, PreviewInstance instance, InstanceOptions options, int concurrency,
         Action<DownloadBatchProgress> progress, CancellationToken token, Func<string, bool>? include = null,
-        Action<DownloadProgress>? fileProgress = null, Action<string>? phase = null)
+        Action<DownloadProgress>? fileProgress = null, Action<string>? phase = null, IReadOnlySet<PackFile>? downloaded = null)
     {
         EnsureGameDirectoryWritePath(instance);
-        using var archive = ZipFile.OpenRead(archivePath);
-        var overrides = ReadOverrides(archive, instance, manifest);
-        var files = manifest.Files.Where(f => f.Client == "required" && !overrides.ContainsKey(f.Path.Replace('\\','/')) && (include == null || include(f.Path))).ToArray();
-        foreach (var file in files) ProtectProfile(file.Path, instance.Id, !instance.UsesGameIsolation);
+        var files = RequiredFiles(manifest, overrides, instance, include);
         var manualFiles = files.Where(file => file.Urls.Length == 0 || file.SourcePath.Length > 0).ToArray();
         if (manualFiles.Length > 0) phase?.Invoke("复制已补齐的资源");
         long copied = 0, copyTotal = manualFiles.Sum(file => file.Size);
@@ -278,37 +265,68 @@ public static partial class ModpackArchive
             copied += file.Size;
             progress(new DownloadBatchProgress(manualFiles.Length, index + 1, 0, 1, copied, copyTotal));
         }
-        var downloads = files.Where(file => file.Urls.Length > 0 && file.SourcePath.Length == 0).ToArray();
+        var downloads = files.Where(file => file.Urls.Length > 0 && file.SourcePath.Length == 0 && downloaded?.Contains(file) != true)
+            .OrderByDescending(file => file.Size).ToArray();
         if (downloads.Length > 0) phase?.Invoke("下载整合包资源");
         await DownloadPackFilesAsync(downloads, instance, concurrency, progress, token, fileProgress);
+
         phase?.Invoke("校验整合包文件");
-        foreach (var file in files)
+        // FMCore 已校验大小和 SHA-1。限制额外 SHA-512 校验的并发量，来源记录仍在单线程写入。
+        await Parallel.ForEachAsync(files, new ParallelOptions
         {
-            await using var stream = File.OpenRead(SafePath(instance.GameDirectory, file.Path));
-            if (file.Sha512.Length > 0 && !Convert.ToHexString(await SHA512.HashDataAsync(stream, token)).Equals(file.Sha512, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("整合包资源 SHA-512 校验失败：" + file.Path);
-            RecordPackOrigin(file, instance, options);
-        }
+            CancellationToken = token, MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 2, 1, 4)
+        }, async (file, checkToken) =>
+        {
+            var path = SafePath(instance.GameDirectory, file.Path);
+            if (new FileInfo(path).Length != file.Size)
+                throw new InvalidDataException("整合包资源大小不一致：" + file.Path);
+            if (file.Sha512.Length == 0) return;
+            await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 65536,
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
+            if (!Convert.ToHexString(await SHA512.HashDataAsync(stream, checkToken)).Equals(file.Sha512, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("整合包资源 SHA-512 校验失败：" + file.Path);
+        });
+        foreach (var file in files) RecordPackOrigin(file, instance, options);
         phase?.Invoke("应用整合包内容");
-        foreach(var item in overrides.Where(item => include == null || include(item.Key)))
+        string? lastDirectory = null;
+        foreach (var item in overrides)
         {
-            token.ThrowIfCancellationRequested();var destination=SafePath(instance.GameDirectory,item.Key);
-            if(File.Exists(destination))
+            token.ThrowIfCancellationRequested();
+            if (include != null && !include(item.Key)) continue;
+            var destination = SafePath(instance.GameDirectory, item.Key);
+            if (File.Exists(destination))
             {
-                await using var current=File.OpenRead(destination);await using var expected=item.Value.Open();
-                var currentHash=await SHA512.HashDataAsync(current,token);
-                var expectedHash=await SHA512.HashDataAsync(expected,token);
-                var same=currentHash.SequenceEqual(expectedHash);
-                if(same)continue;
-                throw new IOException("已有文件与整合包内容不同，未继续覆盖："+item.Key);
+                await using var current = File.OpenRead(destination);
+                if (current.Length == item.Value.Length)
+                {
+                    await using var expected = item.Value.Open();
+                    var currentHash = await SHA512.HashDataAsync(current, token);
+                    var expectedHash = await SHA512.HashDataAsync(expected, token);
+                    if (currentHash.SequenceEqual(expectedHash)) continue;
+                }
+                throw new IOException("已有文件与整合包内容不同，未继续覆盖：" + item.Key);
             }
-            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-            var temporary=destination+"."+Guid.NewGuid().ToString("N")+".tmp";
+            var directory = Path.GetDirectoryName(destination)!;
+            if (lastDirectory != directory)
+            {
+                Directory.CreateDirectory(directory);
+                lastDirectory = directory;
+            }
+            var temporary = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                await using(var input=item.Value.Open())await using(var output=File.Create(temporary))await input.CopyToAsync(output,token);
-                token.ThrowIfCancellationRequested();File.Move(temporary,destination,false);
+                await using (var input = item.Value.Open())
+                await using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                    1, FileOptions.Asynchronous))
+                    await input.CopyToAsync(output, token);
+                token.ThrowIfCancellationRequested();
+                File.Move(temporary, destination, false);
             }
-            finally{if(File.Exists(temporary))File.Delete(temporary);}
+            catch
+            {
+                if (File.Exists(temporary)) File.Delete(temporary);
+                throw;
+            }
             options.ResourcesFor(instance).Remove(item.Key);
         }
         foreach (var file in manifest.Files.Where(file => file.Client == "required" && file.IsBundled && (include == null || include(file.Path))))

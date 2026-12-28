@@ -25,6 +25,9 @@ public sealed class ResourceFileRowViewModel : ObservableObject
 {
     private readonly ResourceDetailViewModel _owner;
     public ResourceFileItem File { get; }
+    // 文件名过长时只省略主体，保留原始扩展名和大小写。
+    public string FileExtension => System.IO.Path.GetExtension(File.FileName);
+    public string FileNameStem => File.FileName[..^FileExtension.Length];
     public bool IsSelected => ReferenceEquals(_owner.SelectedFile, File);
     public string SourceText => _owner.Entry.IsCrossPlatform ? (File.IsCurseForge ? "CurseForge" : "Modrinth") : "";
     public UiCommand Select { get; }
@@ -83,9 +86,18 @@ public sealed class ResourceDetailViewModel : ObservableObject, IDisposable
 
     public ObservableCollection<ResourceFileGroupViewModel> Groups { get; } = [];
     public ObservableCollection<DependencyViewModel> Dependencies => Entry.Dependencies;
-    public IReadOnlyList<GalleryImageViewModel> Gallery { get; private set; }
+    public IReadOnlyList<GalleryImageViewModel> Gallery { get; private set; } = [];
     public ResourceFileItem? SelectedFile { get => Entry.SelectedFile; set => Entry.SelectedFile = value; }
-    public int SelectedTab { get => _tab; set { if (Set(ref _tab, value) && value == 2) EnsureGroups(); } }
+    public int SelectedTab
+    {
+        get => _tab;
+        set
+        {
+            if (!Set(ref _tab, value)) return;
+            if (value == 1) EnsureGallery();
+            if (value == 2) EnsureGroups();
+        }
+    }
     public string Notice { get => _notice; private set => Set(ref _notice, value); }
     /// <summary>失败的提示旁边给一个重试按钮；加载中的提示不出按钮。</summary>
     public bool ShowRetry => _retryVisible;
@@ -143,7 +155,6 @@ public sealed class ResourceDetailViewModel : ObservableObject, IDisposable
             catch (ExternalException) { Notice = "剪贴板正被占用，请重试。"; }
         });
         VersionFilter = new(Project.Files.SelectMany(file => file.GameVersions), () => { if (_groupsBuilt) BuildGroups(); });
-        Gallery = BuildGallery();
         entry.PropertyChanged += EntryChanged;
         ApplyFilter(filter);
         RefreshDependencies();
@@ -183,7 +194,7 @@ public sealed class ResourceDetailViewModel : ObservableObject, IDisposable
         }
         if (e.PropertyName is nameof(ResourceEntryViewModel.HasDependencies) or nameof(ResourceEntryViewModel.DependencyStatus)) RefreshDependencies();
         if (e.PropertyName != nameof(ResourceEntryViewModel.SelectedFile)) return;
-        if (SelectedFile is { } selected)
+        if (ReferenceEquals(_boundProject, Project) && SelectedFile is { } selected)
         {
             var resetLoader = !MatchesLoader(selected);
             if (resetLoader) { _loader = ""; Changed(nameof(SelectedLoader)); }
@@ -199,9 +210,9 @@ public sealed class ResourceDetailViewModel : ObservableObject, IDisposable
         LoaderTabs = BuildLoaderTabs(); Changed(nameof(LoaderTabs)); Changed(nameof(HasLoaderNavigation));
         if (!LoaderTabs.Any(tab => tab.Key == _loader)) { _loader = ""; Changed(nameof(SelectedLoader)); }
         VersionFilter.UpdateVersions(Project.Files.SelectMany(file => file.GameVersions));
-        Gallery = BuildGallery(); Changed(nameof(Gallery)); Changed(nameof(HasGallery));
+        if (SelectedTab == 1) EnsureGallery();
         Changed(nameof(HasFiles)); Changed(nameof(AvailableFiles)); Changed(nameof(CanRetryFiles));
-        if (_groupsBuilt) BuildGroups();
+        if (_groupsBuilt) BuildGroups(resetScroll: false);
     }
     private void EnsureGroups()
     {
@@ -212,10 +223,15 @@ public sealed class ResourceDetailViewModel : ObservableObject, IDisposable
             ? Project.Files.SelectMany(FileLoaders).Where(loader => !string.IsNullOrWhiteSpace(loader)).Distinct(StringComparer.OrdinalIgnoreCase)
                 .OrderBy(LoaderOrder).ThenBy(LoaderTitle, StringComparer.OrdinalIgnoreCase).Select(loader => new ResourceLoaderTab(loader, LoaderTitle(loader)))
             : Enumerable.Empty<ResourceLoaderTab>())];
-    private IReadOnlyList<GalleryImageViewModel> BuildGallery() =>
-        Project.Gallery.Select((key, i) => new GalleryImageViewModel(key, "资源图片 " + (i + 1), _showImage)).ToArray();
+    // 只在查看图片时加载图库。补齐版本列表不重复创建图片或发起请求。
+    private void EnsureGallery()
+    {
+        if (Gallery.Select(image => image.Key).SequenceEqual(Project.Gallery)) return;
+        Gallery = Project.Gallery.Select((key, i) => new GalleryImageViewModel(key, "资源图片 " + (i + 1), _showImage)).ToArray();
+        Changed(nameof(Gallery)); Changed(nameof(HasGallery));
+    }
     /// <summary>加载器作为子导航，版本按系列归组；同一文件支持多个补丁版本时，在同一系列内只展示一次。</summary>
-    private void BuildGroups()
+    private void BuildGroups(bool resetScroll = true)
     {
         if (_applyingFilter) return;
         _groupsBuilt = true;
@@ -226,7 +242,7 @@ public sealed class ResourceDetailViewModel : ObservableObject, IDisposable
         var rows = files.SelectMany(file => (GameVersion == "全部" ? file.GameVersions : [GameVersion])
             .Select(MinecraftVersionOrder.Series).DefaultIfEmpty("未提供").Distinct(StringComparer.OrdinalIgnoreCase)
             .Select(series => (File: file, Series: series)));
-        foreach (var group in rows.OrderByDescending(row => row.Series, MinecraftVersionOrder.Instance).GroupBy(row => row.Series))
+        foreach (var group in rows.GroupBy(row => row.Series).OrderByDescending(group => group.Key, MinecraftVersionOrder.Instance))
         {
             var key = SelectedLoader + "|" + group.Key;
             var title = GameVersion != "全部" ? "Minecraft " + GameVersion : group.Key switch
@@ -237,7 +253,8 @@ public sealed class ResourceDetailViewModel : ObservableObject, IDisposable
         }
         if (SelectedFile == null || !Groups.SelectMany(group => group.Files).Any(row => ReferenceEquals(row.File, SelectedFile)))
             SelectedFile = Groups.FirstOrDefault()?.Files.FirstOrDefault()?.File;
-        Changed(nameof(HasFiles)); Changed(nameof(AvailableFiles)); Changed(nameof(CanRetryFiles)); FileScroll.Reset();
+        Changed(nameof(HasFiles)); Changed(nameof(AvailableFiles)); Changed(nameof(CanRetryFiles));
+        if (resetScroll) FileScroll.Reset();
     }
     private bool MatchesLoader(ResourceFileItem file) => SelectedLoader.Length == 0
         || FileLoaders(file).Contains(SelectedLoader, StringComparer.OrdinalIgnoreCase);
@@ -260,7 +277,8 @@ public sealed class GalleryImageViewModel : ObservableObject
     public System.Windows.Media.ImageSource Image => _image ?? ResourceArtwork.Get(null);
     public string Title { get; }
     public UiCommand Open { get; }
+    internal string Key { get; }
     public GalleryImageViewModel(string key,string title,Action<string> show)
-    {Title=title;Open=new(_=>show(key));_ = LoadAsync(key);}
+    {Key=key;Title=title;Open=new(_=>show(key));_ = LoadAsync(key);}
     private async Task LoadAsync(string key){_image=await RemoteArtwork.LoadAsync(key);Changed(nameof(Image));}
 }

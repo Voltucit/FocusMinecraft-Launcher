@@ -58,11 +58,28 @@
                                             <RadioButton Style="{StaticResource DownloadChoice}" IsChecked="{Binding IsSelected, Mode=OneWay}" Command="{Binding Select}" AutomationProperties.Name="{Binding File.Label}">
                                                 <StackPanel>
                                                     <Grid>
-                                                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                                        <TextBlock Text="资源版本" Style="{StaticResource DownloadMeta}" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                                                        <TextBlock Grid.Column="1" Text="{Binding File.ResourceVersion}" Style="{StaticResource ResourceBody}" FontWeight="SemiBold" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                            <ColumnDefinition Width="*"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <Grid.RowDefinitions>
+                                                            <RowDefinition Height="Auto"/>
+                                                            <RowDefinition Height="4"/>
+                                                            <RowDefinition Height="Auto"/>
+                                                        </Grid.RowDefinitions>
+                                                        <TextBlock Text="资源版本" Style="{StaticResource DownloadMeta}" Foreground="{DynamicResource MutedText}"
+                                                                   Margin="0,0,12,0" VerticalAlignment="Center"/>
+                                                        <TextBlock Grid.Column="1" Text="{Binding File.ResourceVersion}" Style="{StaticResource ResourceTitle}"
+                                                                   ToolTip="{Binding File.ResourceVersion}"/>
+                                                        <TextBlock Grid.Row="2" Text="文件名" Style="{StaticResource DownloadMeta}" Foreground="{DynamicResource MutedText}"
+                                                                   Margin="0,0,12,0" VerticalAlignment="Center"/>
+                                                        <DockPanel Grid.Row="2" Grid.Column="1" HorizontalAlignment="Left" ToolTip="{Binding File.FileName}">
+                                                            <TextBlock DockPanel.Dock="Right" Text="{Binding FileExtension}" Style="{StaticResource ResourceBody}"
+                                                                       FontWeight="SemiBold" Foreground="{DynamicResource AccentText}" TextWrapping="NoWrap"/>
+                                                            <TextBlock Text="{Binding FileNameStem}" Style="{StaticResource ResourceBody}"
+                                                                       TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+                                                        </DockPanel>
                                                     </Grid>
-                                                    <TextBlock Text="{Binding File.FileName}" Style="{StaticResource ResourceBody}" Margin="0,4,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding File.FileName}"/>
                                                     <WrapPanel Margin="0,4,0,0"><TextBlock Text="{Binding SourceText}" Style="{StaticResource DownloadMeta}" Visibility="{Binding SourceText, Converter={StaticResource TextVisibility}}"/><TextBlock Text="{Binding File.CompatibilityText}" Style="{StaticResource DownloadMeta}"/><TextBlock Text="{Binding File.EnvironmentText}" Style="{StaticResource DownloadMeta}" Visibility="{Binding File.EnvironmentText, Converter={StaticResource TextVisibility}}"/><TextBlock Text="{Binding File.DateText}" Style="{StaticResource DownloadMeta}"/><TextBlock Text="{Binding File.SizeText}" Style="{StaticResource DownloadMeta}"/><TextBlock Text="{Binding File.DownloadsText}" ToolTip="{Binding File.FullDownloads}" Style="{StaticResource DownloadMeta}"/><TextBlock Text="{Binding File.DependencyText}" Style="{StaticResource DownloadMeta}"/></WrapPanel>
                                                 </StackPanel>
                                             </RadioButton>

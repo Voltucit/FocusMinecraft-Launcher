@@ -176,7 +176,7 @@ public sealed class TrayViewModel : ObservableObject, IDisposable
         if (!ReferenceEquals(_observedGame, CurrentGame) || !ReferenceEquals(_observedAccount, Session.CurrentAccount)) RefreshState();
         else if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName is nameof(PreviewSession.IsLoading) or nameof(PreviewSession.InstanceError))
         {
-            // 进度回调也会触发全局 Signal，避免反复刷新搜索框、头像和版本列表。
+            // 任务进度由 TaskChanged 直接处理，只有状态切换需要更新操作区。
             Changed(nameof(RuntimeStatus));
             Changed(nameof(LaunchHint));
             Changed(nameof(LaunchText));
@@ -226,8 +226,10 @@ public sealed class TrayViewModel : ObservableObject, IDisposable
         }
         else if (task == SummaryTask)
         {
-            Changed(nameof(TaskDetail));
-            Changed(nameof(TransferText));
+            if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(PreviewTask.Stage))
+                Changed(nameof(TaskDetail));
+            if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName is nameof(PreviewTask.DownloadLabel) or nameof(PreviewTask.Speed))
+                Changed(nameof(TransferText));
         }
     }
 

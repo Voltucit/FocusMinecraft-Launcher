@@ -19,18 +19,31 @@ public sealed class ResourceCatalog : IDisposable
     private readonly HashSet<string> _loaded=[];
     private readonly HashSet<string> _projectLoaded=[];
     private readonly HashSet<string> _completeCurseForgeFiles = [];
+    private readonly HashSet<string> _refreshMetadata = [];
+    // FMCore 的 TeamMembers 不参与默认 JSON 序列化，需连同正文单独保留。
+    private sealed record ProjectInfo(ModrinthProject Project, IReadOnlyList<ModrinthTeamMember> Members);
     private readonly Dictionary<string,Task> _dependencyLoads=[];
     private readonly ConcurrentDictionary<string,Task<ResourceProject>> _detailLoads=[];
     private readonly ConcurrentDictionary<string,Task<ResourceProject>> _projectLoads=[];
     public IReadOnlyCollection<ResourceProject> Projects => _projects.Values;
     public ResourceProject? Find(string id) => _projects.GetValueOrDefault(id);
+
+    // 预热或读缓存时也保留搜索结果，后续可独立补齐介绍和文件列表。
+    internal void RememberSearchResult(ResourceProject project)
+    {
+        _projects.TryAdd(project.Id, project);
+        if (!project.Id.StartsWith("cf-", StringComparison.Ordinal)) return;
+        // CurseForge 搜索响应包含项目资料以及最新文件。
+        if (project.Files.Count > 0 && ReferenceEquals(Find(project.Id), project))
+            _projectLoaded.Add(project.Id);
+    }
     public static ModrinthResourceType Type(DownloadSection section) => section switch
     { DownloadSection.Modpacks => ModrinthResourceType.Modpack, DownloadSection.Datapacks => ModrinthResourceType.DataPack, DownloadSection.Resourcepacks => ModrinthResourceType.ResourcePack, DownloadSection.Shaders => ModrinthResourceType.Shader, _ => ModrinthResourceType.Mod };
     public static DownloadSection Section(string type) => type switch
     { "modpack" => DownloadSection.Modpacks, "datapack" => DownloadSection.Datapacks, "resourcepack" => DownloadSection.Resourcepacks, "shader" => DownloadSection.Shaders, _ => DownloadSection.Mods };
     public ResourceProject FromHit(ModrinthSearchHit hit, DownloadSection section)
     {
-        if (_projects.TryGetValue(hit.ProjectId, out var old)) return old;
+        if (!_refreshMetadata.Contains(hit.ProjectId) && _projects.TryGetValue(hit.ProjectId, out var old)) return old;
         var project = new ResourceProject(hit.ProjectId, section, hit.Title, [], hit.Description, hit.Tags.Select(t => t.DisplayName).ToArray(), hit.Versions.ToArray(),
             hit.Categories.Where(c => c is "fabric" or "forge" or "neoforge" or "quilt" or "iris" or "optifine").ToArray(), hit.Author, "Modrinth", hit.Downloads, DateOnly.FromDateTime(hit.UpdatedAt.Date), null)
         { IconUrl = hit.IconUrl, Slug = hit.Slug };
@@ -45,12 +58,12 @@ public sealed class ResourceCatalog : IDisposable
         var load=_detailLoads.GetOrAdd(key,LoadCoreAsync);
         return token.CanBeCanceled?load.WaitAsync(token):load;
     }
-    /// <summary>只取项目正文、图库与作者，让详情页首屏先出内容；文件列表随后由 LoadAsync 补齐。</summary>
+    /// <summary>只取项目正文、图库与作者，让详情页首屏先出内容；文件列表由 LoadAsync 并行补齐。</summary>
     public Task<ResourceProject> LoadProjectAsync(string id, CancellationToken token = default)
     {
         var key=Normalize(id);
         if(_projects.TryGetValue(key,out var alias))key=alias.Id;
-        if(_projects.TryGetValue(key,out var cached)&&(_loaded.Contains(key)||_projectLoaded.Contains(key)))return Task.FromResult(cached);
+        if(_projects.TryGetValue(key,out var cached)&&_projectLoaded.Contains(key))return Task.FromResult(cached);
         var load=_projectLoads.GetOrAdd(key,LoadProjectCoreAsync);
         return token.CanBeCanceled?load.WaitAsync(token):load;
     }
@@ -61,12 +74,19 @@ public sealed class ResourceCatalog : IDisposable
             _projects.TryGetValue(key,out var previous);
             if(key.StartsWith("cf-",StringComparison.Ordinal))
             {
-                var mod=await CurseForge.GetModAsync(long.Parse(key[3..],CultureInfo.InvariantCulture),CancellationToken.None);
+                var mod = await ResourceMetadataCache.GetAsync("project:" + key,
+                    () => CurseForge.GetModAsync(long.Parse(key[3..], CultureInfo.InvariantCulture), CancellationToken.None),
+                    _refreshMetadata.Contains(key));
                 var project=FromCurseForge(mod,previous?.Category??DownloadSection.Mods);
                 _projectLoaded.Add(key);
                 return project;
             }
-            var detail=await MirrorGate.QueryAsync(()=>Client.GetProjectAsync(key,CancellationToken.None));
+            var snapshot = await ResourceMetadataCache.GetAsync("project:" + key, async () =>
+            {
+                var info = await CommunitySource.BrowseAsync((client, ct) => client.GetProjectAsync(key, ct), headStartMs: 1200);
+                return new ProjectInfo(info, info.TeamMembers);
+            }, _refreshMetadata.Contains(key));
+            var detail = snapshot.Project with { TeamMembers = snapshot.Members };
             var result=new ResourceProject(detail.Id, detail.Loaders.Contains("datapack")?DownloadSection.Datapacks:Section(detail.ProjectType), detail.Title, [], detail.Description, detail.Tags.Select(t => t.DisplayName).ToArray(), detail.GameVersions.ToArray(), detail.Loaders.ToArray(),
                 string.Join(" / ", detail.Authors.Select(a => a.DisplayName)), "Modrinth", detail.Downloads, DateOnly.FromDateTime(detail.UpdatedAt.Date), null)
             { Body = detail.Body, Gallery = detail.Gallery.Select(g => g.Url).ToArray(), IconUrl = detail.IconUrl, Slug = detail.Slug };
@@ -79,7 +99,7 @@ public sealed class ResourceCatalog : IDisposable
         }
         finally{_projectLoads.TryRemove(key,out _);}
     }
-    /// <summary>文件与详情都已就绪；列表展开和详情页据此跳过等待。</summary>
+    /// <summary>文件列表已就绪，项目正文独立按需加载。</summary>
     public bool IsLoaded(string id)
     {
         var key=Normalize(id);
@@ -94,6 +114,8 @@ public sealed class ResourceCatalog : IDisposable
         _loaded.Remove(key);
         _projectLoaded.Remove(key);
         _completeCurseForgeFiles.Remove(key);
+        _refreshMetadata.Add(key);
+        _detailLoads.TryRemove("all-versions:" + key, out _);
         _detailLoads.TryRemove(key,out _);
         _projectLoads.TryRemove(key,out _);
     }
@@ -110,22 +132,22 @@ public sealed class ResourceCatalog : IDisposable
                 return await LoadCurseForgeAsync(id);
             if(_projects.TryGetValue(id,out var alias))id=alias.Id;
             if(_projects.TryGetValue(id,out var cached)&&_loaded.Contains(id))return cached;
-            var projectTask = LoadProjectAsync(id);
-            var versionsTask = MirrorGate.QueryAsync(() => Client.GetVersionsAsync(id, cancellationToken: CancellationToken.None));
+            // 搜索结果已经包含项目类型和名称。展开列表卡片只取文件，详情页另行拉取正文与作者。
+            var projectTask = cached is { Source: "Modrinth" } ? Task.FromResult(cached) : LoadProjectAsync(id);
+            var versionsTask = ResourceMetadataCache.GetAsync("versions:" + id,
+                () => CommunitySource.BrowseAsync((client, ct) => client.GetVersionsAsync(id, cancellationToken: ct)),
+                _refreshMetadata.Contains(id), list => list.Count > 0);
             await Task.WhenAll(projectTask, versionsTask);
-            var result = await projectTask;
+            // 正文可能先到，始终在最新的项目资料上附加文件。
+            var result = _projects.GetValueOrDefault(id) ?? await projectTask;
             var versions = await versionsTask;
-            if(versions.Count>0||result.Files.Count==0)AttachFiles(result,versions);
-            // 版本请求与详情请求可能同时完成；若详情对象已被替换，把文件补到当前对象上。
-            if(_projects.TryGetValue(id,out var current)&&!ReferenceEquals(current,result))
-            {
-                if(result.Files.Count>0||current.Files.Count==0)current.Files=result.Files;
-                if(current.LoadedImage is null)current.LoadedImage=result.LoadedImage;
-                result=current;
-            }
+            if (versions.Count > 0 || result.Files.Count == 0) AttachFiles(result, versions);
             // 空文件列表不写入已加载缓存，下一次打开或点重试会重新请求版本。
-            if(result.Files.Count>0)_loaded.Add(id);
-            if(await RemoteArtwork.LoadAsync(result.IconUrl) is {} image)result.LoadedImage=image;
+            if (result.Files.Count > 0)
+            {
+                _loaded.Add(id);
+                _refreshMetadata.Remove(id);
+            }
             return result;
         }
         finally{_detailLoads.TryRemove(key,out _);}
@@ -139,22 +161,33 @@ public sealed class ResourceCatalog : IDisposable
             foreach(var file in SelectInstallable(version.Files))
                 files.Add(new(version.Id+":"+file.Filename,version.VersionNumber,file.Filename,version.GameVersions.ToArray(),version.Loaders.Count>0?string.Join(" / ",version.Loaders):null,
                     DateOnly.FromDateTime(version.PublishedAt.Date),file.Size,null,dependencies)
-                    {DownloadFile=file,CoreVersion=version,ProjectId=project.Id,Loaders=version.Loaders.ToArray()});
+                    {DownloadFile=file,CoreVersion=version,ProjectId=project.Id,Section=project.Category,Loaders=version.Loaders.ToArray()});
         }
         project.Files=files;
     }
 
     // ---------------- CurseForge（经 mcimirror 转发，无需官方 Key） ----------------
-    public async Task<(IReadOnlyList<ResourceProject> Items, long Total)> SearchCurseForgeAsync(DownloadSection section, string query, string? version, string? loader, int offset, int limit, CancellationToken token, int? categoryId = null, bool background = false)
+    public async Task<(IReadOnlyList<ResourceProject> Items, long Total)> SearchCurseForgeAsync(DownloadSection section, string query,
+        string? version, string? loader, int offset, int limit, CancellationToken token, int? categoryId = null,
+        bool background = false, bool fresh = false)
     {
-        var page = await CurseForge.SearchAsync(section, query, version, loader, offset, limit, token, categoryId, background);
+        var key = string.Join('\x1f', "cf-search", section, query, version, loader, categoryId, offset, limit);
+        var page = await ResourceMetadataCache.GetAsync(key,
+            () => CurseForge.SearchAsync(section, query, version, loader, offset, limit, token, categoryId, background), fresh);
+        if (fresh)
+            foreach (var mod in page.Mods) Invalidate("cf-" + mod.Id);
         return (page.Mods.Select(mod => FromCurseForge(mod, section)).ToArray(), page.Total);
     }
 
     public ResourceProject FromCurseForge(CurseForgeMod mod, DownloadSection section)
     {
         var key = "cf-" + mod.Id;
-        if (_projects.TryGetValue(key, out var existing) && _loaded.Contains(key)) return existing;
+        if (mod.ClassId == CurseForgeClient.ClassId(DownloadSection.Modpacks)) section = DownloadSection.Modpacks;
+        if (_projects.TryGetValue(key, out var existing) && _loaded.Contains(key))
+        {
+            if (existing.Category == section) return existing;
+            Invalidate(key);
+        }
         var project = new ResourceProject(key, section, mod.Name, [], mod.Summary, mod.Categories, null, null,
             mod.Author, "CurseForge", mod.Downloads, mod.Updated, null)
         { Files = mod.LatestFiles.Where(Installable).Select(file => FileItem(key, file, section)).ToArray(), IconUrl = mod.Icon, Slug = mod.Slug };
@@ -175,15 +208,19 @@ public sealed class ResourceCatalog : IDisposable
     {
         try
         {
-            var project = await LoadProjectAsync(id);
-            var files = await CurseForge.GetFilesAsync(long.Parse(id[3..], CultureInfo.InvariantCulture), null, null,
-                CancellationToken.None, allPages: true);
-            project = Find(id) ?? project;
+            var projectTask = LoadProjectAsync(id);
+            var filesTask = ResourceMetadataCache.GetAsync("all-versions:" + id,
+                () => CurseForge.GetFilesAsync(long.Parse(id[3..], CultureInfo.InvariantCulture), null, null,
+                    CancellationToken.None, allPages: true), _refreshMetadata.Contains(id), list => list.Count > 0);
+            await Task.WhenAll(projectTask, filesTask);
+            var project = Find(id) ?? await projectTask;
+            var files = await filesTask;
             project.Files = files.Where(Installable).Select(file => FileItem(id, file, project.Category))
                 .Concat(project.Files).DistinctBy(file => file.Id).OrderByDescending(file => file.Date).ToArray();
             _projects[id] = project;
             _loaded.Add(id);
             _completeCurseForgeFiles.Add(id);
+            _refreshMetadata.Remove(id);
             return project;
         }
         finally { _detailLoads.TryRemove(loadKey, out _); }
@@ -194,7 +231,9 @@ public sealed class ResourceCatalog : IDisposable
     {
         var id = long.Parse(key[3..], CultureInfo.InvariantCulture);
         var projectTask = LoadProjectAsync(key);
-        var filesTask = CurseForge.GetFilesAsync(id, null, null, CancellationToken.None);
+        var filesTask = ResourceMetadataCache.GetAsync("versions:" + key,
+            () => CurseForge.GetFilesAsync(id, null, null, CancellationToken.None),
+            _refreshMetadata.Contains(key), list => list.Count > 0);
         await Task.WhenAll(projectTask, filesTask);
 
         if (_completeCurseForgeFiles.Contains(key) && Find(key) is { } complete) return complete;
@@ -204,7 +243,7 @@ public sealed class ResourceCatalog : IDisposable
             .DistinctBy(file => file.Id).OrderByDescending(file => file.Date).ToArray();
         _projects[key] = project;
         _loaded.Add(key);
-        if (await RemoteArtwork.LoadAsync(project.IconUrl) is { } image) project.LoadedImage = image;
+        _refreshMetadata.Remove(key);
         return project;
     }
 
@@ -255,8 +294,8 @@ public sealed class ResourceCatalog : IDisposable
     /// <summary>CurseForge 的前置只有项目编号，按编号补查名称，查不到时保留“按目标游戏选择”的占位说明。</summary>
     private async Task ResolveCurseForgeAsync(ResourceFileItem file)
     {
-        var resolved = new List<ResourceDependency>();
-        foreach (var dependency in file.CurseForgeDependencies?.Where(item => item.Required || item.Optional) ?? [])
+        var dependencies = file.CurseForgeDependencies?.Where(item => item.Required || item.Optional) ?? [];
+        async Task<ResourceDependency> ResolveAsync(CurseForgeDependency dependency)
         {
             var key = "cf-" + dependency.ModId;
             try
@@ -269,31 +308,36 @@ public sealed class ResourceCatalog : IDisposable
             {
                 System.Diagnostics.Trace.TraceWarning("CurseForge 前置信息读取失败：{0}", error.GetType().Name);
             }
-            resolved.Add(new(key, "按目标游戏选择兼容版本", dependency.Required, file.GameVersions, null, ""));
+            return new(key, "按目标游戏选择兼容版本", dependency.Required, file.GameVersions, null, "");
         }
+        // 分批并行，同时保留声明顺序并限制后台查询数量。
+        var resolved = new List<ResourceDependency>();
+        foreach (var batch in dependencies.Chunk(3))
+            resolved.AddRange(await Task.WhenAll(batch.Select(ResolveAsync)));
         file.ResolvedDependencies = resolved;
     }
     private async Task ResolveDependenciesAsync(ResourceFileItem file)
     {
-        var resolved=new List<ResourceDependency>();
-        foreach (var dependency in file.CoreVersion?.Dependencies.Where(d => d.DependencyType is "required" or "optional") ?? [])
+        var dependencies = file.CoreVersion?.Dependencies.Where(d => d.DependencyType is "required" or "optional") ?? [];
+        async Task<ResourceDependency?> ResolveAsync(ModrinthDependency dependency)
         {
-            ModrinthVersion? version = dependency.VersionId == null ? null : await MirrorGate.QueryAsync(() => Client.GetVersionAsync(dependency.VersionId));
-            var id = dependency.ProjectId;
-            if(id == null) id = version?.ProjectId;
-            if(id == null)continue;
-            var project = await MirrorGate.QueryAsync(() => Client.GetProjectAsync(id));
-            var item = new ResourceProject(id, Section(project.ProjectType), project.Title, [], project.Description, project.Tags.Select(t => t.DisplayName).ToArray(), project.GameVersions.ToArray(), project.Loaders.ToArray(),
-                string.Join(" / ", project.Authors.Select(a => a.DisplayName)), "Modrinth", project.Downloads, DateOnly.FromDateTime(project.UpdatedAt.Date), null);
-            if(!_projects.TryGetValue(id,out var existing)||!_loaded.Contains(id))
-            {item.LoadedImage=await RemoteArtwork.LoadAsync(project.IconUrl);_projects[id]=item;}
-            else item=existing;
-            if(dependency.ProjectId == null && dependency.VersionId != null) _projects[dependency.VersionId] = item;
-            resolved.Add(new(id,version?.VersionNumber??"按目标游戏选择兼容版本",dependency.DependencyType=="required",
-                version?.GameVersions.ToArray()??project.GameVersions.ToArray(),
-                string.Join(" / ",version?.Loaders??project.Loaders),version==null?"安装时选择兼容的文件版本。":"要求指定的文件版本。"));
+            var version = dependency.VersionId is not { } versionId ? null :
+                await ResourceMetadataCache.GetAsync("version:" + versionId,
+                    () => CommunitySource.BrowseAsync((client, ct) => client.GetVersionAsync(versionId, ct)));
+            var id = dependency.ProjectId ?? version?.ProjectId;
+            if (id is null) return null;
+            var project = await LoadProjectAsync(id);
+            project.LoadedImage ??= await RemoteArtwork.LoadAsync(project.IconUrl);
+            if (dependency.ProjectId is null && dependency.VersionId is { } alias) _projects[alias] = project;
+            return new(id, version?.VersionNumber ?? "按目标游戏选择兼容版本", dependency.DependencyType == "required",
+                version?.GameVersions.ToArray() ?? project.GameVersions ?? [],
+                string.Join(" / ", version?.Loaders ?? project.Environments ?? []),
+                version == null ? "安装时选择兼容的文件版本。" : "要求指定的文件版本。");
         }
-        file.ResolvedDependencies=resolved;
+        var resolved = new List<ResourceDependency>();
+        foreach (var batch in dependencies.Chunk(3))
+            resolved.AddRange((await Task.WhenAll(batch.Select(ResolveAsync))).OfType<ResourceDependency>());
+        file.ResolvedDependencies = resolved;
     }
     public void Dispose() { }
 }
@@ -304,6 +348,7 @@ public static class RemoteArtwork
     static RemoteArtwork() => Client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", Infrastructure.Runtime.CommunitySource.UserAgent);
     private const int CacheLimit = 64;
     private static readonly object CacheGate = new();
+    private static readonly Dictionary<string, Task<ImageSource?>> Pending = [];
     private static readonly Dictionary<string, LinkedListNode<(string Key, ImageSource Image)>> Cache = [];
     private static readonly LinkedList<(string Key, ImageSource Image)> RecentImages = [];
     /// <summary>一页列表会同时出现几十张缩略图，单独限流，不跟接口请求抢同一条通道。</summary>
@@ -315,6 +360,7 @@ public static class RemoteArtwork
     {
         if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) || uri.Scheme != "https") return null;
         var key = width + "|" + address;
+        Task<ImageSource?> load;
         lock (CacheGate)
         {
             if (Cache.TryGetValue(key, out var cached))
@@ -323,8 +369,25 @@ public static class RemoteArtwork
                 RecentImages.AddFirst(cached);
                 return cached.Value.Image;
             }
+            // 带取消令牌的调用保留独立生命周期，列表与详情共用同尺寸的在途请求。
+            if (!token.CanBeCanceled && Pending.TryGetValue(key, out var pending)) load = pending;
+            else
+            {
+                load = ReadImageAsync(uri, key, width, token);
+                if (!token.CanBeCanceled) Pending.Add(key, load);
+            }
         }
+        try { return await load.ConfigureAwait(false); }
+        finally
+        {
+            if (!token.CanBeCanceled)
+                lock (CacheGate)
+                    if (Pending.GetValueOrDefault(key) == load) Pending.Remove(key);
+        }
+    }
 
+    private static async Task<ImageSource?> ReadImageAsync(Uri uri, string key, int width, CancellationToken token)
+    {
         try
         {
             var diskKey = "icon:" + key;

@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Text.Json.Nodes;
@@ -26,6 +27,33 @@ public sealed partial class PreviewSession
     private Task? _instanceRefreshTask;
     private string _selectedRoot = "", _restoreId = "";
     private InstanceDirectoryWatcher? _instanceWatcher;
+    private InstanceStore.VersionIndex? _versionIndex;
+    private ObservableCollection<PreviewInstance>? _cachedInstances;
+    private PreviewInstance? _cachedSelection;
+
+    // 缓存只给主页和选择列表预览，安装、启动、修改设置始终使用核对过的 Instances。
+    internal ObservableCollection<PreviewInstance> DisplayInstances => _cachedInstances ?? Instances;
+    internal PreviewInstance? DisplayInstance => _cachedSelection ?? CurrentInstance;
+
+    private async Task RestoreVersionIndexAsync(string root)
+    {
+        var revision = _refreshRevision;
+        var index = new InstanceStore.VersionIndex(root);
+        var preview = await Task.Run(index.Restore, _lifetime.Token);
+        if (_lifetime.IsCancellationRequested || revision != _refreshRevision
+            || !string.Equals(root, SelectedRoot, StringComparison.OrdinalIgnoreCase)) return;
+        _versionIndex = index;
+        ShowCachedInstances(preview.Length > 0 ? preview : null);
+    }
+
+    private void ShowCachedInstances(PreviewInstance[]? preview)
+    {
+        if (preview == null && _cachedInstances == null) return;
+        _cachedInstances = preview == null ? null : new(preview.Where(item => !_incomplete.Contains(InstanceStore.Key(item.Root, item.Id))));
+        _cachedSelection = _cachedInstances?.FirstOrDefault(item => item.Id == _restoreId) ?? _cachedInstances?.FirstOrDefault();
+        Changed(nameof(DisplayInstances));
+        System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+    }
     public string SelectedRoot => _selectedRoot;
     private bool _applyingIsolation;
     public bool IsApplyingIsolation => _applyingIsolation;
@@ -74,7 +102,7 @@ public sealed partial class PreviewSession
         // 不在这里清空实例列表：先保留旧条目，等新目录扫描完成后由刷新逻辑逐条替换，
         // 避免切换文件夹时列表瞬间清空、页面出现空白帧。
         if (!string.Equals(root, SelectedRoot, StringComparison.OrdinalIgnoreCase))
-        { _selectedRoot = root; _restoreId = ""; CurrentInstance = null; Changed(nameof(SelectedRoot)); SaveSelectedInstance(); }
+        { ShowCachedInstances(null); _selectedRoot = root; _restoreId = ""; CurrentInstance = null; Changed(nameof(SelectedRoot)); SaveSelectedInstance(); }
         await EnsureResourceLinksAsync(root);
         StartInstanceWatcher();
         await RefreshInstancesAsync();
@@ -194,7 +222,8 @@ public sealed partial class PreviewSession
     }
     private async Task RefreshInstancesCoreAsync()
     {
-        IsLoading = true; InstanceError = ""; Signal();
+        InstanceError = "";
+        if (!IsLoading) { IsLoading = true; Signal(); }
         try
         {
             while (_instanceRefreshPending && !_lifetime.IsCancellationRequested)
@@ -205,33 +234,16 @@ public sealed partial class PreviewSession
                 InstanceError = "";
                 try
                 {
-                    var found = await Task.Run(() => InstanceStore.ScanAsync(root, _lifetime.Token), _lifetime.Token);
+                    bool Stale() => revision != _refreshRevision || !string.Equals(root, SelectedRoot, StringComparison.OrdinalIgnoreCase);
+                    if (_versionIndex == null || !string.Equals(_versionIndex.Root, Path.TrimEndingDirectorySeparator(root), StringComparison.OrdinalIgnoreCase))
+                        await RestoreVersionIndexAsync(root);
                     if (_lifetime.IsCancellationRequested) return;
-                    if (revision != _refreshRevision || !string.Equals(root, SelectedRoot, StringComparison.OrdinalIgnoreCase)) continue;
-                    var wanted = CurrentInstance?.Id ?? _restoreId;
-                    var items = found.Where(i => !_incomplete.Contains(InstanceStore.Key(root, i.Id))).ToArray();
-                    foreach (var item in items) item.IsolationMode = SavedSettings.VersionIsolation;
-                    // 尽量保留原对象，避免安装刷新打断当前编辑页及选择。
-                    bool SameInstance(PreviewInstance left, PreviewInstance right) =>
-                        string.Equals(InstanceStore.Key(left.Root, left.Id), InstanceStore.Key(right.Root, right.Id), StringComparison.OrdinalIgnoreCase)
-                        && left.Version == right.Version && left.Loader == right.Loader && left.LoaderVersion == right.LoaderVersion;
-                    foreach (var old in Instances.ToArray()) if (!items.Any(i => SameInstance(i, old))) Instances.Remove(old);
-                    foreach (var item in items)
-                    {
-                        var existing = Instances.FirstOrDefault(i => SameInstance(i, item));
-                        if (existing == null) Instances.Add(item);
-                        else
-                        {
-                            existing.Name = item.Name; existing.Description = item.Description; existing.Category = item.Category;
-                            existing.RequiredJava = item.RequiredJava; existing.MetadataIssue = item.MetadataIssue;
-                            existing.PrefersLegacyJava8 = item.PrefersLegacyJava8;
-                            existing.IsolationMode = SavedSettings.VersionIsolation;
-                            existing.IsFavorite = item.IsFavorite; existing.Options = item.Options; existing.IconImage = item.IconImage;existing.FallbackIconImage=item.FallbackIconImage;
-                            existing.RefreshOptiFineState();
-                        }
-                    }
-                    CurrentInstance = Instances.FirstOrDefault(i => i.Id == wanted) ?? Instances.FirstOrDefault();
-                    _restoreId = "";
+                    if (Stale() || _versionIndex is not { } index) continue;
+                    var found = await Task.Run(() => index.ScanAsync(_lifetime.Token), _lifetime.Token);
+                    if (_lifetime.IsCancellationRequested) return;
+                    if (Stale()) continue;
+                    ApplyScannedInstances(root, found);
+                    ShowCachedInstances(null);
                 }
                 catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { return; }
                 catch (Exception error)
@@ -241,14 +253,67 @@ public sealed partial class PreviewSession
                 }
             }
         }
-        finally { IsLoading = false; Signal(); }
+        finally { ShowCachedInstances(null); IsLoading = false; Signal(); }
     }
+
+    private void ApplyScannedInstances(string root, IReadOnlyList<PreviewInstance> found)
+    {
+        var wanted = CurrentInstance?.Id ?? _restoreId;
+        var previous = Instances.ToDictionary(item => item.DirectoryPath, StringComparer.OrdinalIgnoreCase);
+        var items = new List<PreviewInstance>(found.Count);
+        foreach (var item in found)
+        {
+            if (_incomplete.Contains(InstanceStore.Key(root, item.Id))) continue;
+            // 与之前相同的实例保留对象引用，避免丢失已打开的设置页和编辑状态。
+            if (previous.TryGetValue(item.DirectoryPath, out var existing) && existing.Id == item.Id
+                && string.Equals(existing.Root, item.Root, StringComparison.OrdinalIgnoreCase)
+                && existing.VersionType == item.VersionType && existing.Version == item.Version
+                && existing.Loader == item.Loader && existing.LoaderVersion == item.LoaderVersion)
+            {
+                if (!ReferenceEquals(existing, item))
+                {
+                    existing.Name = item.Name; existing.Description = item.Description; existing.Category = item.Category;
+                    existing.RequiredJava = item.RequiredJava; existing.MetadataIssue = item.MetadataIssue;
+                    existing.PrefersLegacyJava8 = item.PrefersLegacyJava8;
+                    existing.IsFavorite = item.IsFavorite; existing.Options = item.Options;
+                    existing.IconImage = item.IconImage; existing.FallbackIconImage = item.FallbackIconImage;
+                }
+                existing.IsolationMode = SavedSettings.VersionIsolation;
+                existing.RefreshOptiFineState();
+                items.Add(existing);
+            }
+            else
+            {
+                item.IsolationMode = SavedSettings.VersionIsolation;
+                items.Add(item);
+            }
+        }
+        _instances.Replace(items);
+        CurrentInstance = items.FirstOrDefault(i => i.Id == wanted) ?? items.FirstOrDefault();
+        _restoreId = "";
+    }
+
     public async Task InitializeRuntimeAsync()
     {
-        LoadJavaScanCache();
-        await ResolveStartupDirectoriesAsync();
-        StartInstanceWatcher();
-        await RefreshInstancesAsync();
+        IsLoading = true;
+        Signal();
+        try
+        {
+            var java = Task.Run(LoadJavaScanCache, _lifetime.Token);
+            await ResolveStartupDirectoriesAsync();
+            _lifetime.Token.ThrowIfCancellationRequested();
+            StartInstanceWatcher();
+            await Task.WhenAll(RefreshInstancesAsync(), java);
+        }
+        finally
+        {
+            if (IsLoading && _instanceRefreshTask is not { IsCompleted: false })
+            {
+                ShowCachedInstances(null);
+                IsLoading = false;
+                Signal();
+            }
+        }
     }
 
     /// <summary>恢复上次扫描到的 Java，重启后自动选择仍能使用全盘扫描结果。</summary>
@@ -260,7 +325,7 @@ public sealed partial class PreviewSession
         {
             string path = LauncherConfiguration.Text(item?["path"]);
             int major = (int)LauncherConfiguration.Number(item?["major"], 0);
-            if (path.Length == 0 || major <= 0 || !File.Exists(path)) continue;
+            if (path.Length == 0 || major <= 0) continue;
             javas.Add(new(path, LauncherConfiguration.Text(item?["version"]), major, LauncherConfiguration.Text(item?["architecture"])));
         }
         JavaScanner.LoadCached(javas);
@@ -330,17 +395,15 @@ public sealed partial class PreviewSession
         PostUi(() =>
         {
             if (!task.IsActive || !_taskStages.TryGetValue(task, out var currentStage) || currentStage != stage) return;
-            task.Stage = stage;
-            task.Bytes = batch?.ProcessedBytes ?? file?.DownloadedBytes ?? 0;
-            task.Total = batch?.TotalBytes ?? file?.TotalBytes ?? 0;
-            task.BytesPerSecond = batch?.BytesPerSecond ?? file?.BytesPerSecond ?? 0;
-            task.CompletedFiles = files?.Completed ?? batch?.CompletedFiles ?? (file is { AlreadyPresent: true } ? 1 : 0);
-            task.TotalFiles = files?.Total ?? batch?.TotalFiles ?? (file != null ? 1 : 0);
-            task.ActiveFiles = batch is { PeakActiveFiles: > 0 } ? batch.ActiveFiles
+            int? active = batch is { PeakActiveFiles: > 0 } ? batch.ActiveFiles
                 : file is { AlreadyPresent: false } ? 1 : null;
-            task.PeakActiveFiles = Math.Max(task.PeakActiveFiles, batch?.PeakActiveFiles ?? task.ActiveFiles ?? 0);
-            task.RemainingTime = batch?.RemainingTime ?? file?.RemainingTime;
-            task.Refresh(); Signal();
+            task.UpdateProgress(stage,
+                batch?.ProcessedBytes ?? file?.DownloadedBytes ?? 0,
+                batch?.TotalBytes ?? file?.TotalBytes ?? 0,
+                batch?.BytesPerSecond ?? file?.BytesPerSecond ?? 0,
+                files?.Completed ?? batch?.CompletedFiles ?? (file is { AlreadyPresent: true } ? 1 : 0),
+                files?.Total ?? batch?.TotalFiles ?? (file != null ? 1 : 0),
+                active, batch?.PeakActiveFiles ?? active ?? 0, batch?.RemainingTime ?? file?.RemainingTime);
         });
     }
     public PreviewTask Enqueue(PreviewTaskKind kind, string name, string version, string root, string instanceId, Func<PreviewTask, CancellationToken, Task> run)
@@ -629,7 +692,7 @@ public sealed partial class PreviewSession
         }, token, message => Report(task, message), () => downloading);
     }
 
-    private async Task InstallComponentsAsync(string root, string name, string game, string loader, string loaderVersion, string optifine, PreviewTask task, CancellationToken token, InstanceOptions? installationSettings = null, IReadOnlyList<string>? bundledJava = null)
+    private async Task InstallComponentsAsync(string root, string name, string game, string loader, string loaderVersion, string optifine, PreviewTask task, CancellationToken token, InstanceOptions? installationSettings = null, IReadOnlyList<string>? bundledJava = null, bool packIncludesFabricApi = false)
     {
                 Report(task, "读取游戏安装设置");
                 var source = FileSource; var threads = DownloadConcurrency;
@@ -675,11 +738,15 @@ public sealed partial class PreviewSession
                                 downloading = p.Stage is FabricInstallStage.ReadingMetadata or FabricInstallStage.InstallingBaseGame;
                                 Report(task, p.Message, p.Download);
                             }, token), token, message => Report(task, message), () => downloading);
-                    try { await InstallFabricApiAsync(root, name, game, task, token); }
-                    catch (Exception error) when (error is not OperationCanceledException)
+                    // 整合包自带 Fabric API 时使用作者指定的版本，避免额外查询和重复安装。
+                    if (!packIncludesFabricApi)
                     {
-                        Log("Fabric API 自动安装失败：" + RuntimeSupport.Error(error));
-                        Report(task, "Fabric API 自动安装失败，可稍后从下载页安装");
+                        try { await InstallFabricApiAsync(root, name, game, task, token); }
+                        catch (Exception error) when (error is not OperationCanceledException)
+                        {
+                            Log("Fabric API 自动安装失败：" + RuntimeSupport.Error(error));
+                            Report(task, "Fabric API 自动安装失败，可稍后从下载页安装");
+                        }
                     }
                 }
                 else if (loader == "Forge")

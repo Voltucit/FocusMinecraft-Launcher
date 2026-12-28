@@ -82,6 +82,10 @@ public sealed record ResourceFileItem(string Id, string ResourceVersion, string 
     public ResourceDownload? Download { get; init; }
     public IReadOnlyList<Infrastructure.Runtime.CurseForgeDependency>? CurseForgeDependencies { get; init; }
     public bool IsCurseForge => Download != null;
+    // CurseForge 的整合包和资源包都可能为 ZIP，下载目标取决于所属项目分类。
+    public bool IsModpack => Section == DownloadSection.Modpacks
+        || DownloadFile?.Filename.EndsWith(".mrpack", StringComparison.OrdinalIgnoreCase) == true;
+    internal string CurseForgeFileId => Id.StartsWith("cf:", StringComparison.Ordinal) ? Id[3..] : Id;
     public IReadOnlyList<ResourceDependency>? ResolvedDependencies { get; set; }
     public IReadOnlyList<ResourceDependency>? EffectiveDependencies => ResolvedDependencies ?? Dependencies;
     public string Label => ResourceVersion + " / " + CompatibilityText + (Environment == null ? "" : " / " + Environment);

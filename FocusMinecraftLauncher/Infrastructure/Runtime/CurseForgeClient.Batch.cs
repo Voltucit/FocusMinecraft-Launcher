@@ -15,33 +15,42 @@ public sealed partial class CurseForgeClient
     {
         var files = new Dictionary<long, (long ProjectId, CurseForgeFile File)>();
         var projects = new Dictionary<long, CurseForgeMod>();
-        await Task.WhenAll(ReadFiles(), ReadProjects());
+        await Task.WhenAll(
+            ReadBatchesAsync(references.Select(item => item.FileId), "mods/files", ids => new { fileIds = ids }, (ids, item) =>
+            {
+                if (ReadFile(item) is { Sha1.Length: 40 } file && ids.Contains(file.Id)
+                    && item.TryGetProperty("modId", out var owner) && owner.TryGetInt64(out var projectId) && projectId > 0)
+                    lock (files) files[file.Id] = (projectId, file);
+            }, token),
+            ReadBatchesAsync(references.Select(item => item.ProjectId), "mods", ids => new { modIds = ids }, (ids, item) =>
+            {
+                if (item.TryGetProperty("id", out var id) && id.TryGetInt64(out var projectId) && ids.Contains(projectId))
+                {
+                    var project = ReadMod(item);
+                    lock (projects) projects[projectId] = project;
+                }
+            }, token));
         return new(files, projects);
+    }
 
-        async Task ReadFiles()
-        {
-            foreach (var ids in references.Select(item => item.FileId).Distinct().Chunk(50))
+    // 每个接口最多三个在途批次，仍经过共享镜像限流。批量接口不可用时停止追加请求。
+    private static async Task ReadBatchesAsync(IEnumerable<long> values, string path, Func<long[], object> body,
+        Action<long[], JsonElement> accept, CancellationToken token)
+    {
+        var unavailable = false;
+        await Parallel.ForEachAsync(values.Distinct().Chunk(50),
+            new ParallelOptions { MaxDegreeOfParallelism = 3, CancellationToken = token }, async (ids, batchToken) =>
             {
-                using var document = await PostBatchAsync("mods/files", new { fileIds = ids }, token);
-                if (document == null) break;
+                if (Volatile.Read(ref unavailable)) return;
+                using var document = await PostBatchAsync(path, body(ids), batchToken);
+                if (document == null)
+                {
+                    Volatile.Write(ref unavailable, true);
+                    return;
+                }
                 foreach (var item in document.RootElement.GetProperty("data").EnumerateArray())
-                    if (item.ValueKind == JsonValueKind.Object && ReadFile(item) is { Sha1.Length: 40 } file && ids.Contains(file.Id)
-                        && item.TryGetProperty("modId", out var owner) && owner.TryGetInt64(out var projectId) && projectId > 0)
-                        files[file.Id] = (projectId, file);
-            }
-        }
-
-        async Task ReadProjects()
-        {
-            foreach (var ids in references.Select(item => item.ProjectId).Distinct().Chunk(50))
-            {
-                using var document = await PostBatchAsync("mods", new { modIds = ids }, token);
-                if (document == null) break;
-                foreach (var item in document.RootElement.GetProperty("data").EnumerateArray())
-                    if (item.ValueKind == JsonValueKind.Object && item.TryGetProperty("id", out var id) && id.TryGetInt64(out var projectId) && ids.Contains(projectId))
-                        projects[projectId] = ReadMod(item);
-            }
-        }
+                    if (item.ValueKind == JsonValueKind.Object) accept(ids, item);
+            });
     }
 
     private static async Task<JsonDocument?> PostBatchAsync(string path, object body, CancellationToken token)

@@ -9,7 +9,7 @@ namespace FocusMinecraftLauncher.Features.Downloads.ViewModels;
 public sealed class DownloadsViewModel : ObservableObject, IDisposable
 {
     private readonly ResourceCatalog _catalog = new();
-    private readonly Dictionary<DownloadSection, CommunityCatalogViewModel> _categories;
+    private readonly Dictionary<DownloadSection, CommunityCatalogViewModel> _categories = [];
     private readonly Dictionary<string, ResourceEntryViewModel> _entries;
     private readonly Dictionary<string, ResourceDetailViewModel> _details = [];
     private readonly Dictionary<string, VanillaInstallViewModel> _installations = [];
@@ -29,14 +29,17 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
     private PreviewInstance? _selectedTarget;
     private TaskCompletionSource<PreviewInstance?>? _targetSelection;
     public PreviewSession Session { get; }
-    public VanillaCatalogViewModel Vanilla { get; }
-    public TaskHistoryViewModel Tasks { get; }
+    private VanillaCatalogViewModel? _vanilla;
+    private TaskHistoryViewModel? _tasks;
+    private bool _loadingVanilla;
+    public VanillaCatalogViewModel Vanilla => _vanilla ??= new(OpenInstallation);
+    public TaskHistoryViewModel Tasks => _tasks ??= new(Session, () => SetSection(_lastBrowse), ShowNotification);
     public DownloadNotification? Notification { get => _notification; private set => Set(ref _notification, value); }
     public IReadOnlyList<DownloadNavigation> Navigation { get; } =
     [new(DownloadSection.Vanilla,"原版游戏"),new(null,"社区资源"),new(DownloadSection.Mods,"Mod"),new(DownloadSection.Modpacks,"整合包"),new(DownloadSection.Datapacks,"数据包"),new(DownloadSection.Resourcepacks,"资源包"),new(DownloadSection.Shaders,"光影包")];
     public IEnumerable<DownloadNavigation> NavigationChoices => Navigation.Where(item => !item.IsHeading);
     public DownloadNavigation? SelectedNavigation { get => Navigation.FirstOrDefault(item => item.Section == _section); set { if (value?.Section is { } section) SetSection(section); } }
-    public object ActivePage => (object?)_detail ?? (object?)_installation ?? (_section == DownloadSection.Vanilla ? (object)Vanilla : _section == DownloadSection.Tasks ? Tasks : _categories[_section]);
+    public object ActivePage => (object?)_detail ?? (object?)_installation ?? (_section == DownloadSection.Vanilla ? (object)Vanilla : _section == DownloadSection.Tasks ? Tasks : Category(_section));
     public bool IsCompact { get => _compact; set => Set(ref _compact, value); }
     public string DisplayState { get => _state; set { if (Set(ref _state,value)) RefreshRoute(); } }
     public bool CanChangeDisplayState => _detail == null && _installation == null && _section != DownloadSection.Tasks;
@@ -64,8 +67,6 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
     {
         Session = session;
         _entries = [];
-        _categories = Enum.GetValues<DownloadSection>().Where(section => (int)section >= 2).ToDictionary(section => section,section => new CommunityCatalogViewModel(section,_catalog,_entries,OpenResource));
-        Vanilla = new(OpenInstallation); Tasks = new(session,() => SetSection(_lastBrowse),ShowNotification);
         _section = Enum.IsDefined((DownloadSection)session.DownloadTab) ? (DownloadSection)session.DownloadTab : DownloadSection.Vanilla;
         _lastBrowse = _section == DownloadSection.Tasks ? DownloadSection.Vanilla : _section;
         ShowTasks = new(_ => SetSection(DownloadSection.Tasks)); NormalState = new(async _ => await LoadVanillaAsync());
@@ -75,8 +76,24 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
         CancelTarget = new(_ => CompleteTarget(false));
         session.PropertyChanged += SessionChanged;
         session.TaskNotification += ShowNotification;
-        _ = LoadVanillaAsync();
-        if(!OpenPendingResource()&&_categories.TryGetValue(_section,out var currentCategory))_ = EnterCategoryAsync(currentCategory);
+        if (!OpenPendingResource()) LoadSection();
+    }
+
+    private CommunityCatalogViewModel Category(DownloadSection section)
+    {
+        if (!_categories.TryGetValue(section, out var category))
+            _categories[section] = category = new(section, _catalog, _entries, OpenResource);
+        return category;
+    }
+
+    private void LoadSection()
+    {
+        if (_section == DownloadSection.Vanilla)
+        {
+            if (_loadingVanilla) DisplayState = "加载中";
+            else if (Vanilla.Groups.Count == 0) _ = LoadVanillaAsync();
+        }
+        else if (_section != DownloadSection.Tasks) _ = EnterCategoryAsync(Category(_section));
     }
     private void SessionChanged(object? sender,PropertyChangedEventArgs e)
     {
@@ -106,7 +123,7 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
         _section = section; _detail = null; _installation = null; _detailTrail.Clear(); _state = "正常";
         _syncing = true; Session.DownloadTab = (int)section; _syncing = false;
         Changed(nameof(SelectedNavigation)); RefreshRoute();
-        if(_categories.TryGetValue(section,out var category)) _ = EnterCategoryAsync(category);
+        LoadSection();
     }
     /// <summary>添加新 Mod 的入口条件先同步到列表控件，再加载资料；后续用户选择不被旧条件覆盖。</summary>
     private async Task EnterCategoryAsync(CommunityCatalogViewModel category)
@@ -161,14 +178,47 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
             TrimDetailCache();
             vm.BeginLoading();
             vm.ClearNotice();
-            // 项目正文先到先显示；版本列表随后在后台补齐，不把首屏卡在整条详情链上。
-            var project=await entry.LoadProjectAsync(_lifetime.Token);
-            if(_disposed||revision!=_navigationRevision)return;
-            entry.UpdateProject(project);
-            vm.ReportLoading(50);
-            vm.ClearNotice();
-            var full=await entry.LoadVersionsAsync(_lifetime.Token);
-            if(_disposed||revision!=_navigationRevision)return;
+            // 已有搜索摘要的项目不必等待正文和作者就能选择版本。
+            var previewCount = entry.HasFiles ? entry.Project.Files.Count : 0;
+            void ShowAvailable(ResourceProject available)
+            {
+                if (_disposed || revision != _navigationRevision || available.Files.Count <= previewCount) return;
+                if (previewCount == 0 && filter is not null && !available.Files.Any(file =>
+                    (filter.GameVersion is "" or "全部" || file.GameVersions.Contains(filter.GameVersion, StringComparer.OrdinalIgnoreCase))
+                    && (filter.Loader is "" or "全部" || file.Loaders.Contains(filter.Loader, StringComparer.OrdinalIgnoreCase))))
+                    return;
+
+                var firstBatch = previewCount == 0;
+                previewCount = available.Files.Count;
+                entry.UpdateProject(available);
+                if (firstBatch && filter is not null) vm.ApplyFilter(filter);
+                // 后续合并保留用户已在版本页修改的筛选。
+                applyMergedFilter = false;
+            }
+            var introduction = entry.LoadProjectAsync(_lifetime.Token);
+            var versionsTask = entry.LoadVersionsAsync(_lifetime.Token, ShowAvailable);
+            var first = await Task.WhenAny(introduction, versionsTask);
+            if (!_disposed && revision == _navigationRevision && first.IsCompletedSuccessfully)
+            {
+                if (!versionsTask.IsCompleted)
+                {
+                    var intro = await introduction;
+                    entry.UpdateProject(intro.Files.Count < previewCount ? intro with { Files = entry.Project.Files } : intro);
+                }
+                else if (!introduction.IsCompleted) ShowAvailable(await versionsTask);
+                vm.ReportLoading(50);
+            }
+            try { await Task.WhenAll(introduction, versionsTask); }
+            catch
+            {
+                if (versionsTask.IsCompletedSuccessfully) ShowAvailable(await versionsTask);
+                throw;
+            }
+            if (_disposed || revision != _navigationRevision) return;
+            var full = await versionsTask;
+            var info = await introduction;
+            if (full.Body.Length == 0 && info.Body.Length > 0)
+                full = info with { Files = full.Files, GameVersions = full.GameVersions, Environments = full.Environments };
             entry.UpdateProject(full);
             if(full.Files.Count==0)Session.Log("资源文件列表为空 ["+id+"; "+Infrastructure.Runtime.CommunitySource.Current.Name+"; UA="+Infrastructure.Runtime.CommunitySource.UserAgent+"]");
             vm.FinishLoading();
@@ -201,10 +251,13 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
         var revision=_navigationRevision;
         try
         {
-            var target=entry.Project.Category==DownloadSection.Modpacks?null:await ChooseTargetAsync(entry.Project,file);
-            if(entry.Project.Category!=DownloadSection.Modpacks&&target is null)return;
-            if(_disposed||revision!=_navigationRevision)return;
-            await _catalog.EnsureDependenciesAsync(file);
+            PreviewInstance? target = null;
+            if (!file.IsModpack)
+            {
+                target = await ChooseTargetAsync(entry.Project, file);
+                if (target == null || _disposed || revision != _navigationRevision) return;
+                await _catalog.EnsureDependenciesAsync(file);
+            }
             if(_disposed||revision!=_navigationRevision||!ReferenceEquals(entry.SelectedFile,file))return;
             Preview=DownloadPreviewViewModel.Resource(entry.Project,file,target,Session,_catalog,OpenResource,()=>ClosePreviewAndNavigate(entry.Project.Category));
         }
@@ -242,10 +295,13 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
     }
     private async Task LoadVanillaAsync()
     {
+        if (_loadingVanilla) return;
+        _loadingVanilla = true;
         if(_section==DownloadSection.Vanilla)DisplayState="加载中";
         try { await Vanilla.LoadAsync(_lifetime.Token);if(_section==DownloadSection.Vanilla)DisplayState="正常"; }
         catch(OperationCanceledException) when(_lifetime.IsCancellationRequested) { }
         catch(Exception error){_loadError=(await Session.ReportErrorAsync(error,"读取游戏版本","获取 Minecraft 版本列表")).Summary;if(_section==DownloadSection.Vanilla)DisplayState="失败";}
+        finally { _loadingVanilla = false; }
     }
     private void BackFromDetail() { _navigationRevision++; _detail = _detailTrail.TryPop(out var previous) ? previous : null; RefreshRoute(); }
     /// <summary>只保留最近打开的详情，避免长期浏览后把每个项目的文件分组都留在内存里。</summary>
@@ -263,7 +319,19 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
     }
     private void RefreshRoute() { Changed(nameof(ActivePage)); Changed(nameof(CanChangeDisplayState)); Changed(nameof(ShowPage)); Changed(nameof(ShowState)); Changed(nameof(StateTitle)); Changed(nameof(StateDescription)); Changed(nameof(DisplayState)); }
     private void OverlayChanged() { Changed(nameof(IsOverlayOpen)); Changed(nameof(IsPreviewOpen)); Changed(nameof(IsImageOpen)); Changed(nameof(CanInteract)); }
-    public void Dispose() { _disposed=true;_navigationRevision++;CancelTargetSelection();_lifetime.Cancel(); Session.PropertyChanged -= SessionChanged; Session.TaskNotification -= ShowNotification; _catalog.Dispose(); Tasks.Dispose(); foreach(var detail in _details.Values) detail.Dispose(); }
+    public void Dispose()
+    {
+        _disposed = true;
+        _navigationRevision++;
+        CancelTargetSelection();
+        _lifetime.Cancel();
+        Session.PropertyChanged -= SessionChanged;
+        Session.TaskNotification -= ShowNotification;
+        foreach (var category in _categories.Values) category.Dispose();
+        _catalog.Dispose();
+        _tasks?.Dispose();
+        foreach (var detail in _details.Values) detail.Dispose();
+    }
 }
 /// <summary>用户确认目标后才加入资源下载任务，前置资源与所选文件绑定。</summary>
 public sealed class DownloadPreviewViewModel : ObservableObject
@@ -285,7 +353,7 @@ public sealed class DownloadPreviewViewModel : ObservableObject
     public string TargetPath => SelectedInstance?.GameDirectory ?? "";
     private DownloadPreviewViewModel(string title,string summary,string message,PreviewSession session,ResourceFileItem? file,PreviewInstance? target,ResourceCatalog? catalog,Action<string,bool>? open,Action? completed)
     {
-        Title = title; Summary = summary; Message = message; Session = session; SelectInstance = file != null && file.Section != DownloadSection.Modpacks && file.DownloadFile?.Filename.EndsWith(".mrpack",StringComparison.OrdinalIgnoreCase) != true;
+        Title = title; Summary = summary; Message = message; Session = session; SelectInstance = file is { IsModpack: false };
         _instance = target; _completed = completed;
         DependencyStatus = file?.DependencyText ?? "";
         Dependencies = file?.EffectiveDependencies?.Select(dependency => catalog?.Find(dependency.ProjectId) is { } project ? new DependencyViewModel(project,dependency,open!) : null).OfType<DependencyViewModel>().ToArray() ?? [];

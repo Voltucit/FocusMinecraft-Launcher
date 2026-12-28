@@ -9,12 +9,12 @@ namespace FocusMinecraftLauncher.Preview;
 internal sealed record LaunchPhaseTiming(string Name, TimeSpan Elapsed);
 internal sealed record LaunchTimingSample(DateTimeOffset StartedAt, TimeSpan Elapsed, IReadOnlyList<LaunchPhaseTiming> Phases);
 
-internal sealed class LaunchTiming
+internal sealed class LaunchTiming(string initialPhase = "账号验证")
 {
     private readonly DateTimeOffset _startedAt = DateTimeOffset.Now;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly List<LaunchPhaseTiming> _phases = [];
-    private string _phase = "账号验证";
+    private string _phase = initialPhase;
     private TimeSpan _phaseStarted;
 
     public void Enter(string phase)

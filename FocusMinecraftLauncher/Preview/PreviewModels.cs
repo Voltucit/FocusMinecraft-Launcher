@@ -218,6 +218,39 @@ public sealed class PreviewTask(PreviewTaskKind kind, string name, string versio
     internal int PeakActiveFiles { get; set; }
     internal TimeSpan? RemainingTime { get; set; }
     internal string DownloadSourceSetting { get; set; } = "";
+
+    // 一次写完进度快照再通知绑定，任务状态、按钮与会话都不随下载字节数刷新。
+    internal void UpdateProgress(string stage, long bytes, long total, double speed, int completed, int count,
+        int? active = null, int peak = 0, TimeSpan? remaining = null)
+    {
+        var wasIndeterminate = IsIndeterminate;
+        var hadBytes = HasBytes;
+        var percent = Percent;
+        var stageChanged = Stage != stage;
+        var transferChanged = Bytes != bytes || Total != total;
+        var filesChanged = CompletedFiles != completed || TotalFiles != count;
+        var speedChanged = BytesPerSecond != speed;
+
+        Stage = stage;
+        Bytes = bytes;
+        Total = total;
+        BytesPerSecond = speed;
+        CompletedFiles = completed;
+        TotalFiles = count;
+        ActiveFiles = active;
+        PeakActiveFiles = Math.Max(PeakActiveFiles, peak);
+        RemainingTime = remaining;
+
+        if (stageChanged) Changed(nameof(Stage));
+        if (transferChanged || filesChanged && Kind == PreviewTaskKind.Export) Changed(nameof(DownloadLabel));
+        if (speedChanged) Changed(nameof(Speed));
+        if (hadBytes != HasBytes) Changed(nameof(HasBytes));
+        if (wasIndeterminate != IsIndeterminate) Changed(nameof(IsIndeterminate));
+        if (percent != Percent) Changed(nameof(Percent));
+        if (wasIndeterminate != IsIndeterminate || Math.Floor(percent) != Math.Floor(Percent))
+            Changed(nameof(ProgressLabel));
+        if (ShowDownloadDetails) Changed(nameof(DownloadDetails));
+    }
     private readonly HashSet<string> _downloadHosts = new(StringComparer.OrdinalIgnoreCase);
     private string _downloadAttempt = "";
     private string _downloadNote = "";

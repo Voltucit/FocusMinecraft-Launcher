@@ -1,6 +1,6 @@
 using System.Diagnostics;
-using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Net.Http;
 using FMCore.Downloads;
 using FocusMinecraftLauncher.Preview;
@@ -13,13 +13,37 @@ public static partial class ModpackArchive
     private static string[] CurseForgeDownloadUrls(CurseForgeFile file)
         => CurseForgeClient.DownloadUrls(file.Id, file.FileName, file.DownloadUrl);
 
+    // 仅预取隔离实例中不会和游戏安装器争用的文件。归档内容和手动文件仍在安装完成后处理。
+    internal static async Task<IReadOnlySet<PackFile>> DownloadIsolatedFilesAsync(PackManifest manifest,
+        IReadOnlyDictionary<string, ZipArchiveEntry> overrides, PreviewInstance instance, int concurrency,
+        Action<DownloadBatchProgress> progress, Action<DownloadProgress> fileProgress, Func<bool> installingGame, CancellationToken token)
+    {
+        EnsureGameDirectoryWritePath(instance);
+        var files = RequiredFiles(manifest, overrides, instance)
+            .Where(file => file.Urls.Length > 0 && file.SourcePath.Length == 0 && IsIndependent(file.Path))
+            .OrderByDescending(file => file.Size).ToArray();
+        await DownloadPackFilesAsync(files, instance, concurrency, progress, token, fileProgress, installingGame);
+        return files.ToHashSet();
+
+        static bool IsIndependent(string path)
+        {
+            if (path.Split('/') is not [var folder, var name]) return false;
+            return folder.ToLowerInvariant() switch
+            {
+                "mods" => name.EndsWith(".jar", StringComparison.OrdinalIgnoreCase),
+                "resourcepacks" or "shaderpacks" or "datapacks" => name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase),
+                _ => false
+            };
+        }
+    }
+
     /// <summary>仅编排资源来源；传输、重试、SHA-1、大小校验和原子写入仍由核心负责。</summary>
     private static async Task DownloadPackFilesAsync(PackFile[] files, PreviewInstance instance, int concurrency,
-        Action<DownloadBatchProgress> progress, CancellationToken token, Action<DownloadProgress>? fileProgress)
+        Action<DownloadBatchProgress> progress, CancellationToken token, Action<DownloadProgress>? fileProgress,
+        Func<bool>? installingGame = null)
     {
         if (files.Length == 0) return;
-        var received = new long[files.Length];
-        var transferred = new long[files.Length];
+        long processed = 0, moved = 0;
         var failures = new Exception?[files.Length];
         var gate = new object();
         var clock = Stopwatch.StartNew();
@@ -34,8 +58,6 @@ public static partial class ModpackArchive
         {
             if (!force && clock.Elapsed - lastReport < TimeSpan.FromMilliseconds(100)) return;
             lastReport = clock.Elapsed;
-            var processed = received.Sum();
-            var moved = transferred.Sum();
             var speed = clock.Elapsed.TotalSeconds > 0 ? moved / clock.Elapsed.TotalSeconds : 0;
             progress(new DownloadBatchProgress(files.Length, completed, active, peak, processed, totalBytes)
             {
@@ -47,9 +69,30 @@ public static partial class ModpackArchive
         // 正常下载保留用户并发设置。核心重试耗尽后，限制同时恢复的文件数，每个文件只开一个连接。
         using var recoverySlots = new SemaphoreSlim(DownloadRecovery.ReducedConcurrency(concurrency));
         lock (gate) Report(true);
-        await FileDownloader.ForEachDownloadAsync(files.Length, concurrency, async (index, downloadToken) =>
+        // 游戏安装期间只在核心队列中预排一小批，避免大包的数百个 Mod 挡住客户端和依赖下载。
+        // 游戏阶段结束后，剩余文件一次交给核心按实时并发上限调度。
+        for (var offset = 0; offset < files.Length;)
+        {
+            token.ThrowIfCancellationRequested();
+            var prefetch = installingGame?.Invoke() == true;
+            var workers = prefetch ? Math.Clamp(FileDownloader.CurrentNetworkConcurrency / 2, 1, concurrency) : concurrency;
+            var count = prefetch ? Math.Min(files.Length - offset, workers * 2) : files.Length - offset;
+            var start = offset;
+            await FileDownloader.ForEachDownloadAsync(count, workers, (i, ct) => DownloadOneAsync(start + i, ct), token);
+            offset += count;
+        }
+        token.ThrowIfCancellationRequested();
+        Report(true);
+        var missing = files.Where((_, index) => failures[index] != null).ToArray();
+        if (missing.Length > 0)
+            throw new PackDownloadUnavailableException(missing, failures.OfType<Exception>().ToArray());
+
+        async ValueTask DownloadOneAsync(int index, CancellationToken downloadToken)
         {
             var file = files[index];
+            long received = 0;
+            string? host = null;
+            var attemptNumber = 0;
             var destination = SafePath(instance.GameDirectory, file.Path);
             lock (gate) { active++; peak = Math.Max(peak, active); Report(); }
             try
@@ -64,20 +107,28 @@ public static partial class ModpackArchive
                 {
                     Task<DownloadResult> DownloadAsync(bool recovering)
                     {
-                        var previousBytes = transferred[index];
+                        long lastTransferred = 0;
                         return FileDownloader.DownloadAsync(new DownloadRequest
                         {
                             Url = urls[0], FallbackUrls = urls.Skip(1).ToArray(), FilePath = destination,
-                            Size = file.Size, Sha1 = file.Sha1, UseSourcePerformance = file.CurseForgeFileId <= 0 && CommunitySource.Current.AutomaticSelection,
-                            MaximumSegments = recovering ? 1 : 4, MaxRetries = recovering ? 0 : 2,
+                            Size = file.Size, Sha1 = file.Sha1, UseSourcePerformance = CommunitySource.Current.AutomaticSelection,
+                            MaximumSegments = recovering || installingGame?.Invoke() == true ? 1 : 4, MaxRetries = recovering ? 0 : 2,
                             HeadersTimeout = TimeSpan.FromSeconds(30), IdleTimeout = TimeSpan.FromSeconds(45), Timeout = TimeSpan.FromHours(1)
                         }, value =>
                         {
                             lock (gate)
                             {
-                                fileProgress?.Invoke(value);
-                                received[index] = value.DownloadedBytes;
-                                transferred[index] = previousBytes + value.TransferredBytes;
+                                if (host != value.SourceHost || attemptNumber != value.Attempt)
+                                {
+                                    host = value.SourceHost;
+                                    attemptNumber = value.Attempt;
+                                    fileProgress?.Invoke(value);
+                                }
+                                // 按文件增量更新，重新请求只重置本次传输计数，保留此前实际流量。
+                                processed += value.DownloadedBytes - received;
+                                received = value.DownloadedBytes;
+                                moved += value.TransferredBytes - lastTransferred;
+                                lastTransferred = value.TransferredBytes;
                                 Report();
                             }
                         }, downloadToken);
@@ -89,7 +140,7 @@ public static partial class ModpackArchive
                         try { return await DownloadAsync(true); }
                         finally { recoverySlots.Release(); }
                     }, downloadToken, retries: 1);
-                    lock (gate) { received[index] = file.Size; completed++; Report(); }
+                    lock (gate) { processed += file.Size - received; completed++; }
                     return;
                 }
                 catch (Exception error) when (!downloadToken.IsCancellationRequested
@@ -99,18 +150,14 @@ public static partial class ModpackArchive
                     if (File.Exists(destination) && !await MatchesFileAsync(file, destination, downloadToken))
                         throw new IOException("已有文件与指定版本不同，未覆盖：" + file.FileName, error);
                     errors.Add(new IOException($"{file.FileName}：{error.Message}", error));
-                    lock (gate) { received[index] = 0; Report(); }
+                    lock (gate) { processed -= received; }
                 }
                 var failure = new AggregateException("所有候选来源均下载失败：" + file.FileName, errors);
                 if (file.CurseForgeFileId == 0) throw failure;
                 failures[index] = failure;
             }
-            finally { lock (gate) { active--; Report(true); } }
-        }, token);
-        token.ThrowIfCancellationRequested();
-        var missing = files.Where((_, index) => failures[index] != null).ToArray();
-        if (missing.Length > 0)
-            throw new PackDownloadUnavailableException(missing, failures.OfType<Exception>().ToArray());
+            finally { lock (gate) { active--; Report(); } }
+        }
     }
 }
 

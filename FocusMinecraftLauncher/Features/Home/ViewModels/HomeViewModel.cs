@@ -29,7 +29,12 @@ public sealed class HomeViewModel : ObservableObject, IDisposable
     private InstanceWorkspaceViewModel? _workspace;
     private readonly Dictionary<string,InstanceWorkspaceViewModel> _workspaces=[];
     public PreviewSession Session { get; }
-    public InstanceSelectionViewModel InstanceSelection { get; }
+    private InstanceSelectionViewModel? _instanceSelection;
+    public InstanceSelectionViewModel InstanceSelection => _instanceSelection ??= new(Session, () =>
+    {
+        IsSelectingInstance = false;
+        IsManagingInstance = false;
+    });
     public ObservableCollection<AccountMenuEntry> AccountMenu { get; } = [];
     public ObservableCollection<HomeNewsItem> News { get; } = [];
     private readonly CancellationTokenSource _contentLifetime=new();
@@ -90,7 +95,10 @@ public sealed class HomeViewModel : ObservableObject, IDisposable
     public double AvatarSize => IsCompactHeight ? (Session.IsLaunching ? 48 : 64) : 96;
     public bool CanChangeIdentity => !Session.IsEditingBlocked && !Session.IsLoading && !Session.IsAuthenticating;
     public bool HasCurrentAccount => Session.CurrentAccount != null;
-    public bool HasInstance => Session.CurrentInstance != null;
+    public PreviewInstance? DisplayInstance => Session.DisplayInstance;
+    public bool HasInstance => DisplayInstance != null;
+    public bool CanBrowseInstances => !Session.IsEditingBlocked && !Session.IsAuthenticating
+        && (!Session.IsLoading || Session.DisplayInstances.Count != 0);
     public bool NeedsLogin => Session.CurrentAccount is { CanRelogin: true, IsValid: false, IsRestoring: false };
     public string PlayerName => Session.CurrentAccount?.Name ?? (Session.MicrosoftMode ? "添加正版账号" : "创建离线账号");
     public string WelcomeText => Session.CurrentAccount is { } account ? "欢迎回来，" + account.Name : "欢迎使用";
@@ -99,15 +107,15 @@ public sealed class HomeViewModel : ObservableObject, IDisposable
     public string PrimaryText => ShowTask
         ? LaunchStage=="已启动" ? "已启动" : LaunchStage.Contains("检查") ? "正在检查" : LaunchStage.Contains("补全") ? "正在补全" : LaunchStage.Contains("启动") ? "正在启动" : "正在准备"
         : Session.CurrentAccount?.IsRestoring == true ? "正在恢复登录" : !HasInstance ? "安装游戏" : !HasCurrentAccount ? "添加账号" : NeedsLogin ? "重新登录" : "开始游戏";
-    public string TargetVersion => Session.CurrentInstance is not { } instance ? "未选择版本"
+    public string TargetVersion => DisplayInstance is not { } instance ? "未选择版本"
         : string.IsNullOrWhiteSpace(instance.Loader) || instance.Loader == "原版" ? instance.Version : instance.Version + " / " + instance.ComponentsText;
     public string LaunchSubtitle => HasInstance ? InstanceName : TargetVersion;
     public string LaunchButtonHint => HasInstance ? InstanceName + "\n" + TargetVersion : TargetVersion;
     public string LaunchButtonName => PrimaryText + "，" + LaunchSubtitle;
     public bool ShowAddAccountGuide => !HasCurrentAccount && !HasInstance && CanChangeIdentity;
-    public string InstanceName => Session.CurrentInstance?.Name ?? "尚未选择游戏版本";
-    public string InstanceVersion => Session.CurrentInstance?.VersionText ?? "";
-    public string InstanceLoader => Session.CurrentInstance?.Loader ?? "";
+    public string InstanceName => DisplayInstance?.Name ?? "尚未选择游戏版本";
+    public string InstanceVersion => DisplayInstance?.VersionText ?? "";
+    public string InstanceLoader => DisplayInstance?.Loader ?? "";
     public bool ShowTask => Session.IsLaunching;
     public string LaunchHint => ShowTask ? "" : Session.IsLoading ? "正在读取游戏" : Session.InstanceError.Length > 0 ? "游戏暂不可用" : !HasCurrentAccount ? "请先添加账号" : NeedsLogin ? "请重新登录后启动" : Session.IsBusy ? "正在处理任务" : IsClassicHome && HasInstance ? "" : "";
     public string LaunchStage => Session.LaunchTask?.Stage ?? "";
@@ -131,12 +139,11 @@ public sealed class HomeViewModel : ObservableObject, IDisposable
     public HomeViewModel(PreviewSession session, Action<bool>? addAccount = null, Action? renameOffline = null)
     {
         Session = session; _addAccount = addAccount;_renameOffline=renameOffline;
-        InstanceSelection = new(session, () => { IsSelectingInstance = false; IsManagingInstance = false; });
         Accounts = new(_ => session.Navigate(MainPage.Accounts));
         AddAccount = new(_ => OpenAccountEditor(), _ => CanChangeIdentity);
         Relogin = new(async _ => { session.Navigate(MainPage.Accounts); await session.ReloginAsync(session.CurrentAccount); }, _ => CanChangeIdentity && NeedsLogin);
         UseAccount = new(p => { session.CurrentAccount = (PreviewAccount)p!; session.CurrentAccount.Refresh(); Notice = ""; }, p => p is PreviewAccount a && session.Accounts.Contains(a) && CanChangeIdentity);
-        OpenInstances = new(_ => { InstanceSelection.Open(); IsManagingInstance=false; IsSelectingInstance = true; }, _ => CanChangeIdentity);
+        OpenInstances = new(_ => { InstanceSelection.Open(); IsManagingInstance=false; IsSelectingInstance = true; }, _ => CanBrowseInstances);
         ReturnHome = new(_ => { IsSelectingInstance=false;IsManagingInstance=false; });
         OpenInstanceSettings=new(_=>OpenWorkspace(),_=>CanOpenInstanceSettings);
         InstallGame = new(_ => session.OpenVersions(), _ => CanChangeIdentity);
@@ -152,10 +159,10 @@ public sealed class HomeViewModel : ObservableObject, IDisposable
         OpenNewsItem = new(p => { if (p is HomeNewsItem { HasTarget: true } item) OpenExternal(item.Target!.AbsoluteUri); }, p => p is HomeNewsItem { HasTarget: true });
         session.PropertyChanged += SessionChanged;
         session.Accounts.CollectionChanged += AccountsChanged;
+        ObserveLaunch();
         UpdateAccountMenu();
         if (session.HomeLayout == HomeLayout.Custom && session.HomeLayoutReadError is { } error)
             FallbackHome(error);
-        else LoadSelectedUpdates();
         UpdateAccountActions();
     }
 
@@ -190,7 +197,8 @@ public sealed class HomeViewModel : ObservableObject, IDisposable
     {
         _contentLifetime.Cancel();_contentLifetime.Dispose();
         Session.PropertyChanged-=SessionChanged;Session.Accounts.CollectionChanged-=AccountsChanged;
-        InstanceSelection.Dispose();
+        if (_observedLaunch != null) _observedLaunch.PropertyChanged -= LaunchProgressChanged;
+        _instanceSelection?.Dispose();
         foreach(var workspace in _workspaces.Values)workspace.Dispose();_workspaces.Clear();
     }
     private void OpenAccountEditor()
@@ -198,8 +206,26 @@ public sealed class HomeViewModel : ObservableObject, IDisposable
         if (_addAccount != null) _addAccount(Session.MicrosoftMode);
         else { Session.Navigate(MainPage.Accounts); Notice = "请在账号页添加身份。"; }
     }
+    private PreviewTask? _observedLaunch;
+    private void ObserveLaunch()
+    {
+        if (ReferenceEquals(_observedLaunch, Session.LaunchTask)) return;
+        if (_observedLaunch != null) _observedLaunch.PropertyChanged -= LaunchProgressChanged;
+        _observedLaunch = Session.LaunchTask;
+        if (_observedLaunch != null) _observedLaunch.PropertyChanged += LaunchProgressChanged;
+    }
+
+    private void LaunchProgressChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (!string.IsNullOrEmpty(e.PropertyName) && e.PropertyName != nameof(PreviewTask.Stage)) return;
+        Changed(nameof(LaunchStage));
+        Changed(nameof(PrimaryText));
+        Changed(nameof(LaunchButtonName));
+    }
+
     private void SessionChanged(object? sender, PropertyChangedEventArgs e)
     {
+        ObserveLaunch();
         if (e.PropertyName is nameof(PreviewSession.ShowLauncherUpdates) or nameof(PreviewSession.ShowGameUpdates)
             or nameof(PreviewSession.HomeLayout) or nameof(PreviewSession.HomeTiles) or nameof(PreviewSession.AutomaticHomePlan)) LoadSelectedUpdates();
         if (e.PropertyName == nameof(PreviewSession.CurrentAccount)) UpdateAccountActions();
@@ -232,9 +258,18 @@ public sealed class HomeViewModel : ObservableObject, IDisposable
         AccountMenu.Add(new(AddAccountText, AddAccount));
         AccountMenu.Add(new("管理账号", Accounts));
     }
+    private bool _contentReady;
+    internal void StartContentLoading()
+    {
+        _contentReady = true;
+        LoadSelectedUpdates();
+    }
+
     /// <summary>只在对应记录被选中后读取；已读取内容保持原对象，不因切换显示而丢失展开状态。</summary>
     private void LoadSelectedUpdates()
     {
+        if (!_contentReady || _contentLifetime.IsCancellationRequested) return;
+        if (VisibleLayout is HomeLayout.Minimal or HomeLayout.Centered) return;
         var auto = Session.AutomaticHomePlan;
         var standard = auto?.Tiles ?? Session.HomeTiles;
         var small = auto == null ? Session.SmallHome : auto.Small;

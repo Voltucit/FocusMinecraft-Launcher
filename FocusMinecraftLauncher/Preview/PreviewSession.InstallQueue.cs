@@ -1,4 +1,6 @@
 using System.IO;
+using System.IO.Compression;
+using System.Windows.Media.Imaging;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -193,12 +195,29 @@ public sealed partial class PreviewSession
 
     private async Task RunPackInstallationAsync(PendingInstallation plan, PreviewTask task, CancellationToken token)
     {
+        var timing = new LaunchTiming("下载整合包");
+        try
+        {
+            await InstallPackAsync(plan, task, timing, token);
+        }
+        finally
+        {
+            var sample = timing.Finish();
+            var phases = string.Join("，", sample.Phases.Where(p => p.Elapsed.TotalMilliseconds >= 1)
+                .Select(p => $"{p.Name} {p.Elapsed.TotalSeconds:F2}s"));
+            Log($"整合包安装耗时 [{plan.Name}] 共 {sample.Elapsed.TotalSeconds:F2}s（{phases}）");
+        }
+    }
+
+    private async Task InstallPackAsync(PendingInstallation plan, PreviewTask task, LaunchTiming timing, CancellationToken token)
+    {
         var path = plan.Origin == InstallationOrigin.LocalPack ? plan.ArchivePath : OnlineArchivePath(plan);
         if (plan.Origin != InstallationOrigin.LocalPack && (plan.ArchiveSha256.Length == 0 || !File.Exists(path)))
             await DownloadQueuedPackAsync(plan, path, task, token);
 
+        timing.Enter("校验整合包");
         Report(task, "校验整合包文件");
-        await using var archive = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        await using var archive = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.Asynchronous);
         var hash = Convert.ToHexString(await SHA256.HashDataAsync(archive, token));
         if (plan.ArchiveSha256.Length > 0 && !string.Equals(hash, plan.ArchiveSha256, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("整合包文件已变化。请放回原文件，或移除此记录后重新导入。");
@@ -209,8 +228,11 @@ public sealed partial class PreviewSession
             await SaveInstallationQueueAsync();
         }
 
+        timing.Enter("读取清单");
         Report(task, "读取整合包清单");
-        var manifest = await Task.Run(() => ModpackArchive.ReadPreview(path), token);
+        archive.Position = 0;
+        using var zip = new ZipArchive(archive, ZipArchiveMode.Read, leaveOpen: true);
+        var (manifest, overrides) = await Task.Run(() => ModpackArchive.ReadContents(zip), token);
         if (plan.Game.Length > 0 && manifest.Minecraft != plan.Game)
             throw new InvalidDataException("整合包的游戏版本与原安装记录不同。");
         token.ThrowIfCancellationRequested();
@@ -224,19 +246,36 @@ public sealed partial class PreviewSession
             await SaveInstallationQueueAsync();
         }
         var request = new PackImportRequest(manifest, plan.Root, plan.TargetId);
-        string? icon = null;
-        if (plan.Origin == InstallationOrigin.Modrinth && !File.Exists(Path.Combine(plan.Root, "versions", plan.TargetId, "fmlauncher.pack-icon.png")))
+        // 封面不依赖游戏文件，和安装并行。失败或超时不阻塞主要资源。
+        using var artwork = CancellationTokenSource.CreateLinkedTokenSource(token);
+        artwork.CancelAfter(TimeSpan.FromSeconds(12));
+        var icon = LoadPackIconAsync(plan, artwork.Token);
+        try
         {
-            Report(task, "读取整合包封面");
-            try
-            {
-                var project = await CommunitySource.NewClient().GetProjectAsync(plan.ProjectId, token);
-                icon = project.IconUrl;
-            }
-            catch (Exception error) when (error is not OperationCanceledException)
-            { Log("读取整合包图标失败：" + RuntimeSupport.Error(error)); }
+            await InstallModpackAsync(overrides, request, task, token, icon, timing);
         }
-        await InstallModpackAsync(path, request, task, token, plan.ProjectId, plan.VersionId, icon);
+        finally
+        {
+            await artwork.CancelAsync();
+            await icon;
+        }
+    }
+
+    private async Task<BitmapSource?> LoadPackIconAsync(PendingInstallation plan, CancellationToken token)
+    {
+        if (plan.Origin != InstallationOrigin.Modrinth ||
+            File.Exists(Path.Combine(plan.Root, "versions", plan.TargetId, "fmlauncher.pack-icon.png"))) return null;
+        try
+        {
+            var project = await CommunitySource.NewClient().GetProjectAsync(plan.ProjectId, token);
+            return await RemoteArtwork.LoadAsync(project.IconUrl, token) as BitmapSource;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { return null; }
+        catch (Exception error)
+        {
+            Log("读取整合包图标失败：" + RuntimeSupport.Error(error));
+            return null;
+        }
     }
 
     private async Task DownloadQueuedPackAsync(PendingInstallation plan, string path, PreviewTask task, CancellationToken token)

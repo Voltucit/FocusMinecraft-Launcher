@@ -8,9 +8,10 @@ using FocusMinecraftLauncher.Infrastructure.Runtime;
 namespace FocusMinecraftLauncher.Features.Downloads.ViewModels;
 
 /// <summary>五类资源共享远程查询和服务端分页，每个分类保留独立筛选及滚动状态。</summary>
-public sealed class CommunityCatalogViewModel : ObservableObject
+public sealed class CommunityCatalogViewModel : ObservableObject, IDisposable
 {
     private readonly ResourceCatalog _catalog;
+    private CancellationTokenSource? _nameLookups;
     private readonly Action<string,bool> _open;
     private readonly Dictionary<string,ResourceEntryViewModel> _entries;
     private readonly Dictionary<string,string> _tagIds=[];
@@ -81,7 +82,7 @@ public sealed class CommunityCatalogViewModel : ObservableObject
             UpdateTags();_page=1;await QueryAsync();
         });
         // 手动刷新不复用旧结果；旧请求即使随后完成，也不会覆盖本次查询。
-        Reload=new(async _=>{_queryCache.Clear();_page=1;await QueryAsync(true);});
+        Reload=new(async _=>{_page=1;await QueryAsync(true);});
         ToggleFilters=new(_=>IsSearchExpanded=!IsSearchExpanded);
         PreviousPage=new(async _=>{_page--;await QueryAsync();},_=>!_busy&&_page>1);
         NextPage=new(async _=>{_page++;await QueryAsync();},_=>!_busy&&_page<PageCount);
@@ -129,28 +130,37 @@ public sealed class CommunityCatalogViewModel : ObservableObject
         var key=CommunitySource.Current.Name+"|"+section;
         if(_tagCache.TryGetValue(key,out var cached)&&!cached.Load.IsFaulted&&!cached.Load.IsCanceled
             &&(!cached.Load.IsCompleted||DateTime.UtcNow-cached.At<TimeSpan.FromMinutes(30)))return cached.Load;
-        var load=MirrorGate.RunAsync(async ()=>(await client.GetCategoriesAsync(ResourceCatalog.Type(section))).ToArray(),background:true);
+        var load = ResourceMetadataCache.GetAsync("tags:" + section, () => MirrorGate.RunAsync(async () =>
+            (await client.GetCategoriesAsync(ResourceCatalog.Type(section))).ToArray(), background: true));
         _tagCache[key]=(DateTime.UtcNow,load);
         return load;
     }
-    /// <summary>启动即低并发预热，优先 Mod；逐项启动请求，避免尚未浏览的分类挤满查询队列。</summary>
-    public static async Task PrefetchAsync()
+    /// <summary>两个平台各自低并发预热，避免一边的慢请求阻塞另一边。分类标签放到列表之后。</summary>
+    public static async Task PrefetchAsync(CancellationToken token)
     {
-        using var catalog=new ResourceCatalog();
+        using var catalog = new ResourceCatalog();
         _ = Quiet(VersionsAsync());
-        foreach(var section in WarmSections)
+        async Task WarmAsync(string source)
         {
-            foreach(var source in new[]{"Modrinth","CurseForge"})
-                await Quiet(SourcePageAsync(catalog,section,source,"",null,null,[],null,0,PageSize/2,true));
-            await Quiet(TagsAsync(catalog.Client,section));
+            foreach (var section in WarmSections)
+            {
+                token.ThrowIfCancellationRequested();
+                await Quiet(SourcePageAsync(catalog, section, source, "", null, null, [], null, 0, PageSize / 2, true));
+            }
+        }
+        await Task.WhenAll(WarmAsync("Modrinth"), WarmAsync("CurseForge"));
+        foreach (var section in WarmSections)
+        {
+            token.ThrowIfCancellationRequested();
+            await Quiet(TagsAsync(catalog.Client, section));
         }
     }
-    /// <summary>预热里的单个请求失败不影响其他类别，失败原因只写到跟踪日志。</summary>
+    /// <summary>观察并发分支的错误，保留独立完成的结果。</summary>
     private static async Task Quiet(Task task)
     {
         try{await task;}
         catch(Exception error)
-        {System.Diagnostics.Trace.TraceWarning("社区资源预热失败：{0}",error.GetType().Name);}
+        {System.Diagnostics.Trace.TraceWarning("社区资源辅助查询失败：{0}",error.GetType().Name);}
     }
     /// <summary>切源立即查询；分类标签在后台更新，不成为显示列表的前置条件。</summary>
     private async Task SwitchSourceAsync()
@@ -198,6 +208,9 @@ public sealed class CommunityCatalogViewModel : ObservableObject
     private async Task QueryAsync(bool fresh=false)
     {
         var revision=++_revision;
+        CancelNameLookups();
+        _nameLookups = new CancellationTokenSource();
+        var lookupToken = _nameLookups.Token;
         var version=VersionFilter.SelectedVersion;
         var keyword=Query.Trim();
         var tag=Tag;
@@ -215,14 +228,21 @@ public sealed class CommunityCatalogViewModel : ObservableObject
         PageItems.Clear();Scroll.Reset();
         Notice="正在加载资源";
         Refresh();CommandManager.InvalidateRequerySuggested();
-        var pages=new List<SourcePage>();
-        var errors=new List<string>();
-        var finished=new HashSet<string>();
+        var pages = new Dictionary<string, SourcePage>();
+        var errors = new List<string>();
+        var finished = new HashSet<string>();
+        // 两个平台共用一次中文名解析，与原词查询并行。原词有结果时先显示，译名匹配后只替换对应来源。
         var modSearchName = Category == DownloadSection.Mods && WikiNameService.CanResolveModSearch(keyword)
-            ? new Lazy<Task<WikiNameService.ModSearchName?>>(() => WikiNameService.ResolveModSearchNameAsync(keyword))
-            : null;
+            ? ResolveKeywordAsync(keyword, lookupToken) : null;
+        void ShowPage(string source, SourcePage page)
+        {
+            if (revision != _revision || ReferenceEquals(pages.GetValueOrDefault(source), page)) return;
+            pages[source] = page;
+            Present(pages.Values.SelectMany(item => item.Items).ToArray(), lookupToken, modSearchName);
+        }
+
         var pending = sources.Select(source => ReceiveAsync(source,
-            QuerySourceAsync(source, keyword, gameVersion, loader, tag, categoryIds, offset, limit, revision, fresh, modSearchName))).ToList();
+            QuerySourceAsync(source, keyword, gameVersion, loader, tag, categoryIds, offset, limit, revision, fresh, modSearchName, ShowPage))).ToList();
         try
         {
             while(pending.Count>0)
@@ -232,12 +252,10 @@ public sealed class CommunityCatalogViewModel : ObservableObject
                 pending.Remove(completed);
                 if(revision!=_revision)return;
                 finished.Add(result.Source);
-                if(result.Page is {} page)pages.Add(page);
+                if (result.Page is { } page) ShowPage(result.Source, page);
                 else errors.Add(result.Source+" 加载失败："+result.Error);
-                _total=pages.Sum(page=>page.Total);
-                _pageCount=pages.Count==0?1:pages.Max(page=>Pages(page.Total,limit));
-                // 后到的来源并入当前页，保留已展开条目的状态，不把两页内容混在一起。
-                Present(pages.SelectMany(page=>page.Items).ToArray());
+                _total = pages.Values.Sum(page => page.Total);
+                _pageCount = pages.Count == 0 ? 1 : pages.Values.Max(page => Pages(page.Total, limit));
                 _busy=pending.Count>0;
                 _queryFailed=!_busy&&pages.Count==0;
                 _partialFailure=errors.Count>0;
@@ -255,9 +273,20 @@ public sealed class CommunityCatalogViewModel : ObservableObject
             if(revision==_revision){_busy=false;Refresh();CommandManager.InvalidateRequerySuggested();}
         }
     }
+    private static async Task<WikiNameService.ModSearchName?> ResolveKeywordAsync(string keyword, CancellationToken token)
+    {
+        try { return await Task.Run(() => WikiNameService.ResolveModSearchNameAsync(keyword, token), token); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { return null; }
+        catch (Exception error)
+        {
+            System.Diagnostics.Trace.TraceWarning("模组译名查询失败：{0}", error.GetType().Name);
+            return null;
+        }
+    }
+
     private async Task<SourcePage> QuerySourceAsync(string source, string keyword, string? version, string? loader,
         string tag, string[] categories, int offset, int limit, int revision, bool fresh,
-        Lazy<Task<WikiNameService.ModSearchName?>>? modSearchName)
+        Task<WikiNameService.ModSearchName?>? modSearchName, Action<string, SourcePage> showPage)
     {
         int? categoryId = null;
         if (source == "CurseForge")
@@ -272,40 +301,55 @@ public sealed class CommunityCatalogViewModel : ObservableObject
 
         if (modSearchName is null) return await LoadAsync(keyword, offset);
 
-        // 始终用首页决定查询词，防止翻页后在中文结果和英文结果之间切换。
-        var original = await LoadAsync(keyword, 0);
-        Task<SourcePage> OriginalPageAsync() => offset == 0 || revision != _revision
-            ? Task.FromResult(original) : LoadAsync(keyword, offset);
+        // 只用首页选定查询词，后续分页保持一致。译名先就绪时，不再串行等待原词请求。
+        var originalTask = LoadAsync(keyword, 0);
+        bool Literal(SourcePage page) => page.Items.Any(item =>
+            WikiNameService.HasLiteralTitleMatch(item.Project.TitleText, keyword));
 
-        if (revision != _revision) return original;
-        if (original.Items.Any(item =>
-            WikiNameService.HasLiteralTitleMatch(item.Project.TitleText, keyword)))
-            return await OriginalPageAsync();
+        static SourcePage Rank(SourcePage page, WikiNameService.ModSearchName name)
+        {
+            var items = page.Items.OrderByDescending(item => name.MatchesEnglish(item.Project.Name)).ToArray();
+            foreach (var (project, _) in items)
+                if (project.ChineseName is null && name.MatchesEnglish(project.Name)) project.ChineseName = name.Chinese;
+            return new(items, page.Total);
+        }
 
-        var match = await modSearchName.Value;
-        if (revision != _revision) return original;
-        if (match is null) return await OriginalPageAsync();
+        async Task<SourcePage?> TranslateAsync()
+        {
+            var name = await modSearchName;
+            if (name is null || revision != _revision ||
+                (originalTask.IsCompletedSuccessfully && Literal(await originalTask))) return null;
+            var page = Rank(await LoadAsync(name.English, 0), name);
+            if (offset == 0 && revision == _revision && !originalTask.IsCompleted && page.Items.Count > 0
+                && name.MatchesEnglish(page.Items[0].Project.Name)) showPage(source, page);
+            return page;
+        }
+
+        var translation = TranslateAsync();
+        // 原词精确命中优先。提前返回时也要观察已经发出的译名请求。
+        await Quiet(originalTask);
+        var original = originalTask.IsCompletedSuccessfully ? await originalTask : null;
+        if (original is { } first)
+        {
+            if (revision != _revision || Literal(first))
+            {
+                _ = Quiet(translation);
+                return offset == 0 || revision != _revision ? first : await LoadAsync(keyword, offset);
+            }
+            if (offset == 0 && first.Items.Count > 0 && !translation.IsCompleted) showPage(source, first);
+        }
 
         try
         {
-            var firstTranslatedPage = await LoadAsync(match.English, 0);
-            if (revision != _revision) return original;
-            // 已有搜索结果时，只有确认译名指向真实项目才切换关键词。
-            if (original.Total == 0 || firstTranslatedPage.Items.Any(item => match.MatchesEnglish(item.Project.Name)))
-            {
-                var translated = offset == 0 ? firstTranslatedPage : await LoadAsync(match.English, offset);
-                if (revision != _revision) return original;
-                var items = translated.Items.OrderByDescending(item => match.MatchesEnglish(item.Project.Name)).ToArray();
-                foreach (var (project, _) in items)
-                    if (project.ChineseName is null && match.MatchesEnglish(project.Name)) project.ChineseName = match.Chinese;
-                return new(items, translated.Total);
-            }
+            if (await translation is { } page && revision == _revision && await modSearchName is { } name
+                && (original?.Total == 0 || page.Items.Count > 0 && name.MatchesEnglish(page.Items[0].Project.Name)))
+                return offset == 0 ? page : Rank(await LoadAsync(name.English, offset), name);
         }
-        catch (Exception error) when (original.Total > 0)
+        catch (Exception error) when (original?.Total > 0)
         {
             System.Diagnostics.Trace.TraceWarning("模组译名补充搜索失败：{0}", error.GetType().Name);
         }
-        return await OriginalPageAsync();
+        return offset == 0 || revision != _revision || original is null ? await originalTask : await LoadAsync(keyword, offset);
     }
     /// <summary>观察每个来源的异常，保留可用结果；一个来源失败不被解释成所有来源均无结果。</summary>
     private static async Task<SourceResult> ReceiveAsync(string source,Task<SourcePage> request)
@@ -324,7 +368,7 @@ public sealed class CommunityCatalogViewModel : ObservableObject
     {
         var key=string.Join('\x1f',CommunitySource.Current.Name,section,source,keyword,version??"",loader??"",
             string.Join(',',categories.Order(StringComparer.Ordinal)),categoryId?.ToString()??"",offset,limit);
-        if(_queryCache.TryGetValue(key,out var cached)&&!cached.Load.IsFaulted&&!cached.Load.IsCanceled
+        if(!fresh&&_queryCache.TryGetValue(key,out var cached)&&!cached.Load.IsFaulted&&!cached.Load.IsCanceled
             &&(!cached.Load.IsCompleted||DateTime.UtcNow-cached.At<CacheLifetime))return cached.Load;
         // 仅淘汰已完成项，避免刷新缓存时丢掉正在被页面和预热共同等待的请求。
         if(_queryCache.Count>=CacheLimit)
@@ -336,10 +380,20 @@ public sealed class CommunityCatalogViewModel : ObservableObject
 
         async Task<SourcePage> ReadOrQueryAsync()
         {
-            if (!fresh && await Task.Run(() => ReadDisk(key)) is { } disk)
-                return disk;
-            var page = await LoadSourcePageAsync(catalog, section, source, keyword, version, loader,
-                categories, categoryId, offset, limit, background);
+            // CurseForge 的原始分页含 latestFiles，可直接复用，避免重启后再单独拉取项目。
+            if (source == "CurseForge")
+            {
+                var result = await catalog.SearchCurseForgeAsync(section, keyword, version, loader, offset, limit,
+                    CancellationToken.None, categoryId, background, fresh);
+                return new(result.Items.Select(project => (project, project.IconUrl)).ToArray(), result.Total);
+            }
+            if (!fresh && await Task.Run(() => ReadDisk(key)) is { } disk) return disk;
+            var response = await CommunitySource.BrowseAsync((client, token) => client.SearchAsync(new()
+                { Query = keyword, ResourceType = ResourceCatalog.Type(section), GameVersion = version, Loader = loader,
+                    Categories = categories, Offset = offset, Limit = limit }, token), background);
+            if (fresh)
+                foreach (var hit in response.Hits) catalog.Invalidate(hit.ProjectId);
+            var page = new SourcePage(response.Hits.Select(hit => (catalog.FromHit(hit, section), (string?)hit.IconUrl)).ToArray(), response.TotalHits);
             _ = Task.Run(() => CommunityCache.WriteText("page3:" + key, CachedPageList.Serialize(page.Items, page.Total)));
             return page;
         }
@@ -353,21 +407,8 @@ public sealed class CommunityCatalogViewModel : ObservableObject
         var page=CachedPageList.Deserialize(json);
         return page is null?null:new SourcePage(page.Items.Select(item=>(item.ToProject(),item.IconUrl)).ToArray(),page.Total);
     }
-    private static async Task<SourcePage> LoadSourcePageAsync(ResourceCatalog catalog,DownloadSection section,string source,string keyword,
-        string? version,string? loader,string[] categories,int? categoryId,int offset,int limit,bool background)
-    {
-        if(source=="CurseForge")
-        {
-            var page=await catalog.SearchCurseForgeAsync(section,keyword,version,loader,offset,limit,CancellationToken.None,categoryId,background);
-            return new(page.Items.Select(project=>(project,project.IconUrl)).ToArray(),page.Total);
-        }
-        var client=catalog.Client;
-        var result=await MirrorGate.QueryAsync(()=>client.SearchAsync(new()
-            {Query=keyword,ResourceType=ResourceCatalog.Type(section),GameVersion=version,Loader=loader,Categories=categories,Offset=offset,Limit=limit}),background:background);
-        return new(result.Hits.Select(hit=>(catalog.FromHit(hit,section),(string?)hit.IconUrl)).ToArray(),result.TotalHits);
-    }
     /// <summary>全部来源下只合并同一项目，名称相同的独立模组继续单独显示。</summary>
-    private void Present(IReadOnlyList<(ResourceProject Project, string? Icon)> items)
+    private void Present(IReadOnlyList<(ResourceProject Project, string? Icon)> items, CancellationToken token, Task? keywordLookup)
     {
         var pairs = Category == DownloadSection.Mods && Source == AllSources
             ? CrossPlatformMod.Match(items.Select(item => item.Project))
@@ -377,6 +418,7 @@ public sealed class CommunityCatalogViewModel : ObservableObject
         var index = 0;
         foreach (var (result, icon) in items)
         {
+            _catalog.RememberSearchResult(result);
             var pair = pairs.GetValueOrDefault(result.Id);
             var id = pair?.Id ?? result.Id;
             if (!seen.Add(Category == DownloadSection.Mods ? id : result.Name.Trim())) continue;
@@ -399,25 +441,31 @@ public sealed class CommunityCatalogViewModel : ObservableObject
             {
                 PageItems.Insert(index, entry);
                 added.Add(entry);
-                if (entry.Project.LoadedImage is null) _ = LoadImageAsync(entry, project.IconUrl ?? icon);
+                _ = entry.LoadImageAsync(project.IconUrl ?? icon);
             }
             else if (previous != index) PageItems.Move(previous, index);
             index++;
         }
         while (PageItems.Count > index) PageItems.RemoveAt(PageItems.Count - 1);
         _ = TranslateAsync(added);
-        _ = LookupNamesAsync(added.Select(entry => entry.Project).ToArray());
+        _ = LookupNamesAsync(added.Select(entry => entry.Project).ToArray(), token, keywordLookup);
     }
     /// <summary>中文名要按百科的节奏慢慢查，只在后台补齐，取到一条就替换一行。</summary>
-    private async Task LookupNamesAsync(IReadOnlyList<ResourceProject> projects)
+    private async Task LookupNamesAsync(IReadOnlyList<ResourceProject> projects, CancellationToken token, Task? keywordLookup)
     {
+        // 百科限制查询间隔，用户的关键词和简称查询优先于列表自动补名。
+        if (keywordLookup is not null) await keywordLookup;
+        if (token.IsCancellationRequested) return;
         var wanted = projects
             .Where(project => project.ChineseName is null)
             .Select(project => (Key: project.Id, Title: project.Name))
             .DistinctBy(item => item.Key)
             .ToArray();
         if (wanted.Length == 0) return;
-        var names = await WikiNameService.LookupAsync(wanted);
+        Dictionary<string, string> names;
+        try { names = await Task.Run(() => WikiNameService.LookupAsync(wanted, token), token); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+        if (token.IsCancellationRequested) return;
         foreach (var (id, name) in names)
         {
             if (!_entries.TryGetValue(id, out var entry) || entry.Project.ChineseName is not null) continue;
@@ -430,7 +478,8 @@ public sealed class CommunityCatalogViewModel : ObservableObject
     {
         var wanted = entries.Where(entry => entry.Project.TranslatedDescription is null).ToArray();
         if (wanted.Length == 0) return;
-        var translations = await TranslationService.TranslateAsync(wanted.Select(entry => entry.PrimaryProjectId));
+        var ids = wanted.Select(entry => entry.PrimaryProjectId).ToArray();
+        var translations = await Task.Run(() => TranslationService.TranslateAsync(ids));
         foreach (var entry in wanted)
         {
             if (entry.Project.TranslatedDescription is not null
@@ -439,13 +488,19 @@ public sealed class CommunityCatalogViewModel : ObservableObject
             entry.Refresh();
         }
     }
-    private static async Task LoadImageAsync(ResourceEntryViewModel entry,string? url)
+
+    private void CancelNameLookups()
     {
-        var image=await RemoteArtwork.LoadAsync(url,160);
-        if(image is null)return;
-        entry.Project.LoadedImage=image;entry.Refresh();
+        _nameLookups?.Cancel();
+        _nameLookups?.Dispose();
+        _nameLookups = null;
     }
 
+    public void Dispose()
+    {
+        _revision++;
+        CancelNameLookups();
+    }
 }
 
 /// <summary>摘要与详情共用文件选择、前置资源和展开状态，避免两处显示互不一致的依赖。</summary>
@@ -494,10 +549,11 @@ public sealed class ResourceEntryViewModel : ObservableObject
     internal Task<ResourceProject> LoadProjectAsync(CancellationToken token) => _crossPlatform is { } pair
         ? LoadCrossPlatformAsync(pair, false, token) : _catalog.LoadProjectAsync(Project.Id, token);
 
-    internal Task<ResourceProject> LoadVersionsAsync(CancellationToken token = default) => _crossPlatform is { } pair
-        ? LoadCrossPlatformAsync(pair, true, token) : _catalog.LoadAsync(Project.Id, token);
+    internal Task<ResourceProject> LoadVersionsAsync(CancellationToken token = default, Action<ResourceProject>? showAvailable = null) =>
+        _crossPlatform is { } pair ? LoadCrossPlatformAsync(pair, true, token, showAvailable) : _catalog.LoadAsync(Project.Id, token);
 
-    private async Task<ResourceProject> LoadCrossPlatformAsync(CrossPlatformMod pair, bool loadVersions, CancellationToken token)
+    private async Task<ResourceProject> LoadCrossPlatformAsync(CrossPlatformMod pair, bool loadVersions, CancellationToken token,
+        Action<ResourceProject>? showAvailable = null)
     {
         async Task<(ResourceProject Project, Exception? Error)> ReadSourceAsync(ResourceProject source)
         {
@@ -513,16 +569,54 @@ public sealed class ResourceEntryViewModel : ObservableObject
             }
         }
 
-        var sources = await Task.WhenAll(pair.Sources.Select(ReadSourceAsync));
+        token.ThrowIfCancellationRequested();
+        var requests = pair.Sources.Select(ReadSourceAsync).ToArray();
+        if (showAvailable is not null && !HasFiles && !requests.All(task => task.IsCompleted))
+        {
+            // 搜索摘要里的 latestFiles 已包含实际下载信息，先展示，再并入先到的平台记录。
+            void PresentAvailable()
+            {
+                var modrinth = _catalog.Find(pair.Modrinth.Id) ?? pair.Modrinth;
+                var curseForge = _catalog.Find(pair.CurseForge.Id) ?? pair.CurseForge;
+                if (!token.IsCancellationRequested && (modrinth.Files.Count > 0 || curseForge.Files.Count > 0))
+                    showAvailable(pair.Combine(modrinth, curseForge));
+            }
+            PresentAvailable();
+            var first = await Task.WhenAny(requests);
+            if (first.IsCompletedSuccessfully && !requests.All(task => task.IsCompleted)
+                && await first is { Error: null, Project.Files.Count: > 0 }) PresentAvailable();
+        }
+        var sources = await Task.WhenAll(requests);
         var failures = sources.Where(source => source.Error is not null).ToArray();
         if (failures.Length == sources.Length)
             throw new AggregateException("两个平台的模组资料均未能加载。", failures.Select(source => source.Error!));
-        var combined = pair.Combine(sources[0].Project, sources[1].Project);
+        // 等待另一平台时正文可能已经补齐，优先使用最新资料。
+        var combined = pair.Combine(_catalog.Find(pair.Modrinth.Id) ?? sources[0].Project,
+            _catalog.Find(pair.CurseForge.Id) ?? sources[1].Project);
         if (!loadVersions) return combined with { Files = Project.Files };
         SourceLoadNotice = failures.Length == 0 ? "" : $"暂时无法读取 {failures[0].Project.Source} 的版本，已显示可用文件。";
         return combined;
     }
-    public void UpdateProject(ResourceProject project) {var wanted=SelectedFile?.Id;var translated=Project.TranslatedDescription;var chinese=Project.ChineseName;var image=Project.LoadedImage;Project=project;if(Project.TranslatedDescription is null)Project.TranslatedDescription=translated;if(Project.ChineseName is null)Project.ChineseName=chinese;if(Project.LoadedImage is null)Project.LoadedImage=image;SelectedFile=project.Files.FirstOrDefault(file=>file.Id==wanted)??project.Files.FirstOrDefault();Refresh(); }
+    public void UpdateProject(ResourceProject project)
+    {
+        var wanted = SelectedFile?.Id;
+        project.TranslatedDescription ??= Project.TranslatedDescription;
+        project.ChineseName ??= Project.ChineseName;
+        project.LoadedImage ??= Project.LoadedImage;
+        Project = project;
+        SelectedFile = project.Files.FirstOrDefault(file => file.Id == wanted) ?? project.Files.FirstOrDefault();
+        Refresh();
+        _ = LoadImageAsync(project.IconUrl);
+    }
+
+    internal async Task LoadImageAsync(string? url)
+    {
+        if (Project.LoadedImage is not null || string.IsNullOrEmpty(url)) return;
+        var image = await RemoteArtwork.LoadAsync(url, 160);
+        if (image is null || Project.LoadedImage is not null) return;
+        Project.LoadedImage = image;
+        Refresh();
+    }
     private async Task EnsureExpandedAsync()
     {
         if(_loadingDetails)return;

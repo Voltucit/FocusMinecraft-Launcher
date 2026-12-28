@@ -14,12 +14,28 @@ public sealed partial class PreviewSession : ObservableObject, IDisposable
     private bool _microsoftMode;
     private PreviewInstance? _instance;
     private PreviewTask? _active, _launch;
+    internal CancellationToken Lifetime => _lifetime.Token;
     private string _error = "", _theme = Presentation.UiTheme.GlassThemeName;
     private bool _loading, _animations = true;
     private double _glassTransparency = 50;
     private int _tab;
     public ObservableCollection<PreviewAccount> Accounts { get; } = [];
-    public ObservableCollection<PreviewInstance> Instances { get; } = [];
+    private readonly InstanceCollection _instances = [];
+    public ObservableCollection<PreviewInstance> Instances => _instances;
+
+    private sealed class InstanceCollection : ObservableCollection<PreviewInstance>
+    {
+        public void Replace(IReadOnlyList<PreviewInstance> items)
+        {
+            if (Items.SequenceEqual(items)) return;
+            CheckReentrancy();
+            Items.Clear();
+            foreach (var item in items) Items.Add(item);
+            OnPropertyChanged(new(nameof(Count)));
+            OnPropertyChanged(new("Item[]"));
+            OnCollectionChanged(new(System.Collections.Specialized.NotifyCollectionChangedAction.Reset));
+        }
+    }
     public ObservableCollection<PreviewVersion> Versions { get; } = [];
     public ObservableCollection<PreviewTask> Tasks { get; } = [];
     public ObservableCollection<string> Logs => _logs;

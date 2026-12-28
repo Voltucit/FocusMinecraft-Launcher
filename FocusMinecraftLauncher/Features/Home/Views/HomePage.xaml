@@ -4,7 +4,7 @@
  xmlns:ui="clr-namespace:FocusMinecraftLauncher.Presentation.Controls"
  xmlns:home="clr-namespace:FocusMinecraftLauncher.Features.Home.Views"
  xmlns:instances="clr-namespace:FocusMinecraftLauncher.Features.Home.Views.Instances"
- SizeChanged="ResizePage" Unloaded="PageUnloaded" Focusable="False">
+ SizeChanged="ResizePage" Focusable="False">
     <UserControl.Resources>
         <Style x:Key="ModeSegment" TargetType="RadioButton">
             <Setter Property="MinHeight" Value="36"/><Setter Property="Foreground" Value="{DynamicResource MutedText}"/>
@@ -36,9 +36,8 @@
                             </Expander>
                         </Border>
                     </DataTemplate>
-</UserControl.Resources>
-    <Grid ui:UiMotion.Route="{Binding IsHome}">
-        <Grid x:Name="ClassicHome" Margin="32,24" IsVisibleChanged="ClassicVisibilityChanged" Visibility="{Binding IsClassicHome, Converter={StaticResource BoolVisibility}}">
+    <DataTemplate x:Key="ClassicLayout">
+        <Grid Margin="32,24">
             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="32"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
             <Border Width="{Binding PanelWidth}" BorderBrush="{DynamicResource SubtleBorder}" BorderThickness="0,0,1,0" Padding="0,0,24,0">
                 <Grid>
@@ -52,10 +51,10 @@
                     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" VerticalContentAlignment="Center">
                         <ScrollViewer.Style><Style TargetType="ScrollViewer" BasedOn="{StaticResource {x:Type ScrollViewer}}"><Setter Property="Margin" Value="0,16"/><Style.Triggers><DataTrigger Binding="{Binding IsCompactHeight}" Value="True"><Setter Property="Margin" Value="0,8"/></DataTrigger></Style.Triggers></Style></ScrollViewer.Style>
                         <StackPanel VerticalAlignment="Center">
-                            <Button x:Name="ClassicAvatar" Style="{StaticResource AvatarAction}" Click="OpenClassicAccountActions" HorizontalAlignment="Center" ToolTip="{Binding PlayerName}" AutomationProperties.Name="玩家头像与账号操作">
+                            <Button Tag="{Binding ElementName=ClassicActions}" Style="{StaticResource AvatarAction}" Click="OpenClassicAccountActions" HorizontalAlignment="Center" ToolTip="{Binding PlayerName}" AutomationProperties.Name="玩家头像与账号操作">
                                 <ui:PlayerHead Width="{Binding AvatarSize}" Height="{Binding AvatarSize}" Source="{Binding Session.CurrentAccount.HeadImage}"/>
                             </Button>
-                            <home:AccountActionsView x:Name="ClassicActions" Margin="0,4,0,0"/>
+                            <home:AccountActionsView x:Name="ClassicActions" IsVisibleChanged="ClassicVisibilityChanged" Margin="0,4,0,0"/>
                             <TextBlock Text="{Binding PlayerName}" FontSize="24" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding PlayerName}" TextAlignment="Center">
                                 <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Margin" Value="0,16,0,0"/><Style.Triggers><DataTrigger Binding="{Binding IsCompactHeight}" Value="True"><Setter Property="Margin" Value="0,8,0,0"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
                             </TextBlock>
@@ -95,11 +94,19 @@
                 </StackPanel>
             </ScrollViewer>
         </Grid>
-        <home:MinimalHomeView Visibility="{Binding IsMinimalHome, Converter={StaticResource BoolVisibility}}"/>
-        <home:CenteredHomeView Visibility="{Binding IsCenteredHome, Converter={StaticResource BoolVisibility}}"/>
+    </DataTemplate>
+    <DataTemplate x:Key="MinimalLayout"><home:MinimalHomeView/></DataTemplate>
+    <DataTemplate x:Key="CenteredLayout"><home:CenteredHomeView/></DataTemplate>
+    <DataTemplate x:Key="SelectionLayout"><home:InstanceSelectionPage DataContext="{Binding InstanceSelection}"/></DataTemplate>
+    <DataTemplate x:Key="WorkspaceLayout"><instances:InstanceWorkspacePage DataContext="{Binding Workspace}"/></DataTemplate>
+</UserControl.Resources>
+    <Grid ui:UiMotion.Route="{Binding IsHome}">
+        <Border Tag="{StaticResource ClassicLayout}" Visibility="{Binding IsClassicHome, Converter={StaticResource BoolVisibility}}" IsVisibleChanged="LoadPageWhenVisible"/>
+        <Border Tag="{StaticResource MinimalLayout}" Visibility="{Binding IsMinimalHome, Converter={StaticResource BoolVisibility}}" IsVisibleChanged="LoadPageWhenVisible"/>
+        <Border Tag="{StaticResource CenteredLayout}" Visibility="{Binding IsCenteredHome, Converter={StaticResource BoolVisibility}}" IsVisibleChanged="LoadPageWhenVisible"/>
         <ContentControl x:Name="CustomHost" Visibility="{Binding IsCustomHome, Converter={StaticResource BoolVisibility}}" Focusable="False"
                         HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" IsVisibleChanged="CustomVisibilityChanged"/>
-        <home:InstanceSelectionPage DataContext="{Binding InstanceSelection}" Visibility="{Binding DataContext.IsSelectingInstance, RelativeSource={RelativeSource AncestorType=home:HomePage}, Converter={StaticResource BoolVisibility}}"/>
-        <instances:InstanceWorkspacePage DataContext="{Binding Workspace}" Visibility="{Binding DataContext.IsManagingInstance, RelativeSource={RelativeSource AncestorType=home:HomePage}, Converter={StaticResource BoolVisibility}}"/>
+        <Border Tag="{StaticResource SelectionLayout}" Visibility="{Binding IsSelectingInstance, Converter={StaticResource BoolVisibility}}" IsVisibleChanged="LoadPageWhenVisible"/>
+        <Border Tag="{StaticResource WorkspaceLayout}" Visibility="{Binding IsManagingInstance, Converter={StaticResource BoolVisibility}}" IsVisibleChanged="LoadPageWhenVisible"/>
     </Grid>
 </UserControl>

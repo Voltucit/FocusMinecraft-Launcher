@@ -9,9 +9,9 @@ public static class MirrorGate
     public const int MaxConcurrent = 8;
     private const int MaxAttempts = 3;
     private static readonly SemaphoreSlim Slots = new(MaxConcurrent, MaxConcurrent);
-    private static readonly SemaphoreSlim BackgroundSlots = new(1, 1);
+    private static readonly SemaphoreSlim BackgroundSlots = new(2, 2);
 
-    /// <summary>后台预热最多占用一个名额，为用户正在浏览的查询保留并发空间。</summary>
+    /// <summary>后台预热最多占用两个名额，为用户正在浏览的查询保留并发空间。</summary>
     private static async Task EnterAsync(CancellationToken token, bool background)
     {
         if (background) await BackgroundSlots.WaitAsync(token);

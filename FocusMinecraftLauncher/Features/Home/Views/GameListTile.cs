@@ -29,13 +29,13 @@ internal sealed class GameListTile : GameWidget
     {
         _recent = Tile.Kind == HomeTileKind.Recent;
         _mode = _recent ? "列表" : Tile.Get("gameView", "卡片");
-        _icon.SetBinding(Image.SourceProperty, new Binding("Session.CurrentInstance.DisplayIcon") { Source = Home });
+        _icon.SetBinding(Image.SourceProperty, new Binding("DisplayInstance.DisplayIcon") { Source = Home });
         _current = new GameLabel(Tile, Tile.Flag("gameIcons", true) ? _icon : null);
         _list = new GameList(this);
         if (_mode == "列表") return;
         if (!Tile.Flag("showButtons", true)) { Children.Add(_current); return; }
         var button = ButtonFor(_current, _mode == "下拉" ? "展开选择版本" : "选择游戏版本", Open);
-        button.SetBinding(IsEnabledProperty, new Binding(nameof(Home.CanChangeIdentity)) { Source = Home });
+        button.SetBinding(IsEnabledProperty, new Binding(nameof(Home.CanBrowseInstances)) { Source = Home });
         Children.Add(button);
         _popup.SetResourceReference(StyleProperty, "AccountMenu");
         _popup.PlacementTarget = button;
@@ -46,7 +46,8 @@ internal sealed class GameListTile : GameWidget
 
     private void Open()
     {
-        if (!Home.CanChangeIdentity) return;
+        if (!Home.CanBrowseInstances) return;
+        if (Home.Session.IsLoading) { Home.OpenInstances.Execute(null); return; }
         if (_mode != "下拉" && Tile.Get("gameFilter").Length == 0 && !Tile.Flag("favorites") &&
             Tile.Get("gameSort", "默认") == "默认")
         {
@@ -118,12 +119,13 @@ internal sealed class GameListTile : GameWidget
 
     private void SelectionChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(PreviewSession.CurrentInstance)) UpdateSelection();
+        if (e.PropertyName == nameof(PreviewSession.DisplayInstances)) Schedule();
+        else if (e.PropertyName == nameof(PreviewSession.CurrentInstance)) UpdateSelection();
     }
 
     private void UpdateSelection()
     {
-        _selected = Home.Session.CurrentInstance;
+        _selected = Home.DisplayInstance;
         if (_mode == "列表")
         {
             _list.SelectedItem = _options.FirstOrDefault(r => r.Instance == _selected);
@@ -140,7 +142,7 @@ internal sealed class GameListTile : GameWidget
         var query = Tile.Get("gameFilter").Trim();
         IEnumerable<PlayedGame> rows = _recent || sort is "最近启动" or "游玩时长"
             ? Home.Session.GetPlayHistory()
-            : Home.Session.Instances.Select(i => new PlayedGame(i, null, null));
+            : Home.Session.DisplayInstances.Select(i => new PlayedGame(i, null, null));
         if (_recent) rows = rows.Where(r => r.LastStart != null || r.PlayTime != null);
         if (Tile.Flag("favorites")) rows = rows.Where(r => r.Instance.IsFavorite);
         if (query.Length > 0) rows = rows.Where(r =>

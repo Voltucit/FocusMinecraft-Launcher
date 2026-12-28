@@ -1,4 +1,6 @@
 using System.IO;
+using System.IO.Compression;
+using System.Windows.Media.Imaging;
 using System.Windows;
 using FMCore.Downloads;
 using FMCore.ModsResources;
@@ -15,7 +17,7 @@ public sealed partial class PreviewSession
     public void DownloadResource(ResourceFileItem file, PreviewInstance? instance)
     {
         if (file.DownloadFile == null || file.CoreVersion == null) throw new InvalidOperationException("这个文件没有可用下载信息。");
-        var pack = file.DownloadFile.Filename.EndsWith(".mrpack", StringComparison.OrdinalIgnoreCase);
+        var pack = file.IsModpack;
         if (!pack && instance == null) throw new InvalidOperationException("请先选择目标游戏。");
         if (!pack && !file.GameVersions.Contains(instance!.Version)) throw new InvalidOperationException("所选文件不支持目标 Minecraft 版本，请选择其他文件。");
         if (pack)
@@ -147,14 +149,19 @@ public sealed partial class PreviewSession
     public void DownloadCurseForgeResource(ResourceFileItem file, PreviewInstance? instance)
     {
         if(file.Download==null)throw new InvalidOperationException("这个文件没有可用下载信息。");
-        var pack=file.Section==DownloadSection.Modpacks;
-        if(!pack&&instance==null)throw new InvalidOperationException("请先选择目标游戏。");
-        if(!pack&&!file.GameVersions.Contains(instance!.Version))throw new InvalidOperationException("所选文件不支持目标 Minecraft 版本，请选择其他文件。");
-        if(!pack&&file.Section==DownloadSection.Mods&&file.Loaders.Length>0&&!file.Loaders.Contains(instance!.Loader,StringComparer.OrdinalIgnoreCase))throw new InvalidOperationException("所选文件不支持目标加载器，请选择其他文件。");
-        if(instance!=null&&Tasks.Any(t=>t.IsActive&&string.Equals(InstanceStore.Key(t.Root,t.InstanceId),InstanceStore.Key(instance.Root,instance.Id),StringComparison.OrdinalIgnoreCase)))throw new InvalidOperationException("目标游戏正在运行或处理其他任务。");
-        var root=instance?.Root??SelectedRoot;
-        if (pack) { QueueOnlinePack(file, root, file.Id, InstallationOrigin.CurseForge); return; }
-        var targetId=instance?.Id??file.ProjectId;
+        if (file.IsModpack)
+        {
+            // 队列中的版本号会用作目录名，不能包含界面标识的 cf: 前缀。
+            QueueOnlinePack(file, instance?.Root ?? SelectedRoot, file.CurseForgeFileId, InstallationOrigin.CurseForge);
+            return;
+        }
+        if (instance == null) throw new InvalidOperationException("请先选择目标游戏。");
+        if (!file.GameVersions.Contains(instance.Version)) throw new InvalidOperationException("所选文件不支持目标 Minecraft 版本，请选择其他文件。");
+        if (file.Section == DownloadSection.Mods && file.Loaders.Length > 0 && !file.Loaders.Contains(instance.Loader, StringComparer.OrdinalIgnoreCase))
+            throw new InvalidOperationException("所选文件不支持目标加载器，请选择其他文件。");
+        EnsureResourceTargetIdle(instance);
+        var root = instance.Root;
+        var targetId = instance.Id;
         if(Tasks.Any(t=>t.IsActive&&t.Kind==PreviewTaskKind.Resource&&t.Name==file.FileName&&t.Root==root&&t.InstanceId==targetId))throw new InvalidOperationException("这个文件已加入下载列表。");
         Enqueue(PreviewTaskKind.Resource, file.FileName, string.Join(" / ", file.GameVersions), root, targetId, async (task, token) =>
         {
@@ -196,12 +203,12 @@ public sealed partial class PreviewSession
     }
     private static DownloadRequest CurseForgeRequest(ResourceFileItem file, string destination)
     {
-        _ = long.TryParse(file.Id.StartsWith("cf:", StringComparison.Ordinal) ? file.Id[3..] : file.Id, out var fileId);
+        _ = long.TryParse(file.CurseForgeFileId, out var fileId);
         var download = file.Download ?? throw new InvalidDataException("资源没有下载信息。");
         var urls = CurseForgeClient.DownloadUrls(fileId, file.FileName, download.Url);
         if (urls.Length == 0) throw new InvalidDataException("资源没有可用的下载地址。");
         return new DownloadRequest { Url = urls[0], FallbackUrls = urls.Skip(1).ToArray(), FilePath = destination,
-            Size = download.Size, Sha1 = download.Sha1 ?? "", UseSourcePerformance = false,
+            Size = download.Size, Sha1 = download.Sha1 ?? "", UseSourcePerformance = CommunitySource.Current.AutomaticSelection,
             HeadersTimeout = TimeSpan.FromSeconds(30), IdleTimeout = TimeSpan.FromSeconds(45), Timeout = TimeSpan.FromHours(1) };
     }
     private static string CurseForgeFolder(DownloadSection section)=>section switch
@@ -217,7 +224,6 @@ public sealed partial class PreviewSession
     private sealed record PackImportRequest(PackManifest Manifest, string Root, string InstanceName)
     {
         public Dictionary<string, string> ManualSources { get; } = new(StringComparer.OrdinalIgnoreCase);
-        public PackManifest? ResolvedManifest { get; set; }
     }
 
     /// <summary>文件选择和主窗口拖放共用校验及确认；安装失败不登记为可用实例。</summary>
@@ -261,65 +267,105 @@ public sealed partial class PreviewSession
         return name;
     }
     /// <summary>在线下载与本地拖拽共用完整安装步骤；同一在线任务包含安装、取消和重试，不提前报告完成。</summary>
-    private async Task InstallModpackAsync(string path,PackImportRequest request,PreviewTask task,CancellationToken token,string sourceProjectId,string sourceVersionId,string? sourceIcon)
+    private async Task InstallModpackAsync(IReadOnlyDictionary<string, ZipArchiveEntry> overrides, PackImportRequest request,
+        PreviewTask task, CancellationToken token, Task<BitmapSource?> sourceIcon, LaunchTiming timing)
     {
-        var manifest=request.ResolvedManifest??request.Manifest;var root=request.Root;var instanceName=request.InstanceName;
+        var manifest = request.Manifest;
+        var root = request.Root;
+        var instanceName = request.InstanceName;
         if (manifest.PendingCurseForgeFiles.Count > 0)
         {
+            timing.Enter("解析 CurseForge 资源");
             Report(task, "解析整合包资源信息");
-            manifest = await Task.Run(() => ModpackArchive.ReadAsync(path, token, (completed, total) =>
+            manifest = await Task.Run(() => ModpackArchive.ReadCurseForgeAsync(manifest, overrides, token, (completed, total) =>
                 Report(task, $"解析整合包资源信息 {completed}/{total}", new DownloadBatchProgress(total, completed, 0, 0, 0, 0))), token);
-            request.ResolvedManifest = manifest;
         }
         // 等待用户补齐资源期间不占用游戏根目录写锁；任务重试仍复用本次导入的选择。
+        timing.Enter("检查手动资源");
         manifest = await ResolveManualPackFilesAsync(request, manifest, task, token);
+        timing.Enter("等待目录");
         if(!_rootWriters.TryGetValue(root,out var writer))_rootWriters[root]=writer=new(1,1);
         Report(task, "等待游戏目录可用");
+        using var prefetch = CancellationTokenSource.CreateLinkedTokenSource(token);
+        Task<IReadOnlySet<PackFile>>? pending = null;
         await writer.WaitAsync(token);
         var writerHeld = true;
         var baseExisted = File.Exists(Path.Combine(root, "versions", manifest.Minecraft, manifest.Minecraft + ".json"));
         try
         {
+            timing.Enter("准备安装和 Java");
             var plan = task.Installation!;
             ValidateInstallationTarget(plan);
             await SetIncompleteAsync(root,instanceName,true);
             var instance=new PreviewInstance(instanceName,manifest.Name,manifest.Minecraft,manifest.Loader){Root=root,IsolationMode=SavedSettings.VersionIsolation};
             var javaOptions = InstanceStore.Read(instance);
             Report(task, "检查整合包自带的 Java");
-            var bundledJava = await Task.Run(() => ModpackArchive.PrepareBundledJavaAsync(path, manifest, instance, javaOptions,
+            var bundledJava = await Task.Run(() => ModpackArchive.PrepareBundledJavaAsync(overrides, manifest, instance, javaOptions,
                 DownloadConcurrency, p => Report(task, "准备整合包自带的 Java", p), token), token);
             var profile = Path.Combine(instance.Folder, instanceName + ".json");
+            void RecordFile(DownloadProgress progress)
+            {
+                task.RecordDownloadHost(progress.SourceHost);
+                if (progress.Attempt > 1) task.RecordDownloadAttempt(progress.FilePath, progress.Attempt);
+            }
+
+            var showDownloads = false;
+            task.DownloadSourceSetting = CommunitySource.Current.Name;
             if (!plan.ComponentsInstalled || !File.Exists(profile))
             {
-                await InstallComponentsAsync(root,instanceName,manifest.Minecraft,manifest.Loader,manifest.LoaderVersion,"",task,token,javaOptions,bundledJava);
-                await RemoveAutoInstalledBaseAsync(root,manifest.Minecraft,instanceName,baseExisted);
-                if(!baseExisted&&!string.Equals(instanceName,manifest.Minecraft,StringComparison.OrdinalIgnoreCase))MarkDependencyVersion(root,manifest.Minecraft);
+                var includesApi = manifest.Loader == "Fabric" &&
+                    (manifest.Files.Any(f => f.Client == "required" && IsFabricApi(f.Path)) || overrides.Keys.Any(IsFabricApi));
+                // Fabric 未指定 API 时安装器也会写入 mods。共享目录、单并发和同名基础版本按原顺序安装。
+                var overlap = instance.UsesGameIsolation && FileDownloader.CurrentNetworkConcurrency > 1
+                    && !instanceName.Equals(manifest.Minecraft, StringComparison.OrdinalIgnoreCase)
+                    && (manifest.Loader != "Fabric" || includesApi);
+                timing.Enter(overlap ? "游戏和加载器（同时预取资源）" : "游戏和加载器");
+                if (overlap)
+                {
+                    var initialManifest = manifest;
+                    pending = Task.Run(() => ModpackArchive.DownloadIsolatedFilesAsync(initialManifest, overrides, instance,
+                        DownloadConcurrency, p =>
+                        {
+                            if (Volatile.Read(ref showDownloads)) Report(task, "下载整合包资源", p);
+                        }, RecordFile, () => !Volatile.Read(ref showDownloads), prefetch.Token), prefetch.Token);
+                }
+                await InstallComponentsAsync(root, instanceName, manifest.Minecraft, manifest.Loader, manifest.LoaderVersion,
+                    "", task, token, javaOptions, bundledJava, includesApi);
+                await RemoveAutoInstalledBaseAsync(root, manifest.Minecraft, instanceName, baseExisted);
+                if (!baseExisted && !string.Equals(instanceName, manifest.Minecraft, StringComparison.OrdinalIgnoreCase))
+                    MarkDependencyVersion(root, manifest.Minecraft);
                 task.Installation = plan with { ComponentsInstalled = true };
                 await SaveInstallationQueueAsync();
             }
+            timing.Enter("剩余整合包资源");
             var options=InstanceStore.Read(instance);options.Name=manifest.Name;options.Description=manifest.Summary;
-            options.Source=plan.Origin == InstallationOrigin.CurseForge || sourceProjectId.StartsWith("cf-", StringComparison.Ordinal) ? "CurseForge 整合包" : "Modrinth 整合包";
-            options.SourceProjectId=sourceProjectId;options.SourceVersionId=sourceVersionId;
+            options.Source=plan.Origin == InstallationOrigin.CurseForge || plan.ProjectId.StartsWith("cf-", StringComparison.Ordinal) ? "CurseForge 整合包" : "Modrinth 整合包";
+            options.SourceProjectId=plan.ProjectId;options.SourceVersionId=plan.VersionId;
             options.GlobalJava = javaOptions.GlobalJava;
             options.JavaPath = javaOptions.JavaPath;
             while (true)
             {
                 try
                 {
+                    IReadOnlySet<PackFile>? downloaded = null;
+                    if (pending != null)
+                    {
+                        if (!pending.IsCompleted) Report(task, "下载整合包资源");
+                        Volatile.Write(ref showDownloads, true);
+                        try { downloaded = await pending; }
+                        finally { pending = null; }
+                        token.ThrowIfCancellationRequested();
+                        if (downloaded.Count > 0) Log($"整合包并行下载完成，共 {downloaded.Count} 个文件。");
+                    }
                     var stage = "准备整合包资源";
-                    task.DownloadSourceSetting = CommunitySource.Current.Name;
-                    await Task.Run(() => ModpackArchive.InstallContentAsync(path, manifest, instance, options, DownloadConcurrency,
-                        progress => Report(task, stage, progress), token,
-                        fileProgress: progress =>
-                        {
-                            task.RecordDownloadHost(progress.SourceHost);
-                            if (progress.Attempt > 1) task.RecordDownloadAttempt(progress.FilePath, progress.Attempt);
-                        },
+                    await Task.Run(() => ModpackArchive.InstallContentAsync(overrides, manifest, instance, options, DownloadConcurrency,
+                        progress => Report(task, stage, progress), token, fileProgress: RecordFile,
                         phase: value =>
                         {
                             stage = value;
+                            timing.Enter(stage);
                             Report(task, stage);
-                        }), token);
+                        }, downloaded: downloaded), token);
                     break;
                 }
                 catch (PackDownloadUnavailableException error)
@@ -327,17 +373,20 @@ public sealed partial class PreviewSession
                     Log("整合包自动下载来源已耗尽：" + error);
                     task.RecordDownloadNote($"{error.Files.Count} 项资源用尽自动下载来源，需要选择本地文件。");
                     // 自动来源均失败后才询问用户；不占用其他游戏任务的目录写锁。
+                    timing.Enter("等待手动补齐");
                     writer.Release(); writerHeld = false;
                     manifest = await ResolveManualPackFilesAsync(request, manifest, task, token, error.Files);
                     Report(task, "等待游戏目录可用");
                     await writer.WaitAsync(token); writerHeld = true;
                 }
             }
-            if(sourceIcon!=null&&!File.Exists(Path.Combine(instance.Folder,"icon.png")))
+            timing.Enter("保存配置和刷新实例");
+            token.ThrowIfCancellationRequested();
+            if (!File.Exists(Path.Combine(instance.Folder, "icon.png")))
             {
                 try
                 {
-                    if(await Features.Downloads.Models.RemoteArtwork.LoadAsync(sourceIcon,token) is System.Windows.Media.Imaging.BitmapSource bitmap)
+                    if (await sourceIcon.WaitAsync(TimeSpan.FromMilliseconds(500), token) is { } bitmap)
                     {
                         var iconPath=Path.Combine(instance.Folder,"fmlauncher.pack-icon.png");
                         await Task.Run(()=>{var encoder=new System.Windows.Media.Imaging.PngBitmapEncoder();encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));using var output=File.Create(iconPath);encoder.Save(output);},token);
@@ -351,6 +400,32 @@ public sealed partial class PreviewSession
             if(string.Equals(root,SelectedRoot,StringComparison.OrdinalIgnoreCase))await RefreshInstancesAsync();
             NotifyTask(manifest.Name+"导入完成",false);
         }
-        finally{if(writerHeld)writer.Release();NotifyInstanceContentChanged(root,instanceName);if(!baseExisted&&!string.Equals(instanceName,manifest.Minecraft,StringComparison.OrdinalIgnoreCase))MarkDependencyVersion(root,manifest.Minecraft);}
+        finally
+        {
+            // 游戏安装失败时先终止并等候并行写入，保留原始异常，最后才让下一个任务使用目录。
+            try
+            {
+                if (pending != null)
+                {
+                    await prefetch.CancelAsync();
+                    await ((Task)pending).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
+                }
+            }
+            finally
+            {
+                if (writerHeld) writer.Release();
+            }
+            NotifyInstanceContentChanged(root, instanceName);
+            if (!baseExisted && !string.Equals(instanceName, manifest.Minecraft, StringComparison.OrdinalIgnoreCase))
+                MarkDependencyVersion(root, manifest.Minecraft);
+        }
+
+        static bool IsFabricApi(string path)
+        {
+            const string prefix = "mods/fabric-api-";
+            return path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && path.Length > prefix.Length
+                && char.IsAsciiDigit(path[prefix.Length]) && !path.AsSpan(prefix.Length).Contains('/')
+                && path.EndsWith(".jar", StringComparison.OrdinalIgnoreCase);
+        }
     }
 }
