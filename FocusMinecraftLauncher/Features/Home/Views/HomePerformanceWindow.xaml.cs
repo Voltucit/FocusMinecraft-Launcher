@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Input;
 using FocusMinecraftLauncher.Features.Home.Models;
+using FocusMinecraftLauncher.Presentation;
 using FocusMinecraftLauncher.Presentation.Controls;
 
 namespace FocusMinecraftLauncher.Features.Home.Views;
@@ -47,10 +48,13 @@ public partial class HomePerformanceWindow : Window
         Memory.Text = Ratio(SystemSampler.MemoryLoad);
         WorkingSet.Text = Size(Environment.WorkingSet);
         var (images, resources) = TileResources.CacheSize();
-        Images.Text = Size(images);
+        var (used, limit) = DecodedImages.Usage();
+        Images.Text = $"{used / 1048576d:0.#} / {limit / 1048576d:0} MiB";
+        Images.ToolTip = $"缓存用量 / 当前上限，主页占用约 {images / 1048576d:0.#} MiB";
         ResourcesSize.Text = Size(resources);
         Movies.Text = Size(HomeMovieCache.Bytes);
-        EffectiveLimit.Text = (SystemSampler.Playing ? "游戏运行中，上限 " : SystemSampler.Busy ? "高负载，上限 " : "当前上限 ")
+        EffectiveLimit.Text = (SystemSampler.Playing ? "游戏运行中，上限 " : SystemSampler.LowPower ? "低功耗，上限 "
+            : SystemSampler.Busy ? "高负载，上限 " : "当前上限 ")
             + TilePulse.EffectiveFps + " FPS";
         var rows = _measure();
         if (Components.ItemsSource is ComponentMeasurement[] previous && previous.SequenceEqual(rows)) return;

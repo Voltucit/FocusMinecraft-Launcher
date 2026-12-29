@@ -25,7 +25,7 @@ internal sealed class TilePulse(int periodMs, Action update)
 
     internal static void UpdateRate()
     {
-        int fps = SystemSampler.Busy ? Math.Min(15, _limit) : _limit;
+        int fps = SystemSampler.Playing ? 10 : SystemSampler.LowPower ? 12 : SystemSampler.Busy ? 15 : _limit;
         if (fps == _effectiveFps) return;
         _effectiveFps = fps;
         if (RateChanged is not { } listeners) return;
@@ -37,7 +37,7 @@ internal sealed class TilePulse(int periodMs, Action update)
     }
 
     private int Interval => periodMs < 100 ? Math.Max(periodMs, FrameInterval) :
-        SystemSampler.Busy ? Math.Max(800, periodMs) : periodMs;
+        SystemSampler.Busy || SystemSampler.LowPower || SystemSampler.Playing ? Math.Max(800, periodMs) : periodMs;
 
     static TilePulse() => Clock.Tick += Tick;
 

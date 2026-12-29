@@ -13,9 +13,9 @@ public sealed class MoreViewModel : ObservableObject
     public LauncherUpdateViewModel Updates { get; }
     public string Version=>Updates.Version;
     public UiCommand ExportLog {get;}
-    /// <summary>“特别鸣谢”列表，按“名字、头像、介绍、个人主页”展示；为空时整块不显示。</summary>
+    public MonthlySponsorsViewModel Sponsors { get; } = new();
+    /// <summary>保留长期贡献者列表，独立于每月发电者。</summary>
     public ObservableCollection<Acknowledgment> Acknowledgments { get; } = [];
-    public bool HasAcknowledgments => Acknowledgments.Count > 0;
     public UiCommand OpenAcknowledgmentPage { get; }
     public MoreViewModel(PreviewSession session)
     {
@@ -25,7 +25,6 @@ public sealed class MoreViewModel : ObservableObject
             try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(address){UseShellExecute=true});}
             catch(Exception error){Notice=Infrastructure.Runtime.RuntimeSupport.Error(error);}
         });
-        Acknowledgments.CollectionChanged+=(_,_)=>Changed(nameof(HasAcknowledgments));
 
         // 示例：复制下面一行并取消注释即可新增条目（头像可填 https 链接或本地绝对路径；主页留空则不显示按钮）。
         // Acknowledgments.Add(new("名字", "https://example.com/avatar.png", "一句话介绍", "https://example.com"));

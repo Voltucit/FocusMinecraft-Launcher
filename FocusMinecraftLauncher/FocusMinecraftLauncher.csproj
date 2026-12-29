@@ -44,20 +44,21 @@
         <Description>Minecraft 启动器</Description>
         <Copyright>Copyright (c) 2026 Voltucit</Copyright>
         <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
-        <!-- 软件版本号 -->
-        <Version Condition="'$(Version)' == ''">2.1.9</Version>
+        <!-- 正式版用三段号，同版本修订可直接将第四段递增，例如 2.1.9.1。 -->
+        <Version Condition="'$(Version)' == ''">2.1.9.1</Version>
         <ReleaseNumber>$([System.Text.RegularExpressions.Regex]::Match('$(Version)', '^\d+\.\d+\.\d+').Value)</ReleaseNumber>
 
-        <!-- 程序集版本 -->
-        <AssemblyVersion>$(ReleaseNumber).0</AssemblyVersion>
-
-        <!-- Windows 文件版本 -->
+        <!-- 同时兼容项目中的四段号和发布脚本传入的三段号加独立修订号。 -->
+        <_DottedRevision Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(Version)', '^\d+\.\d+\.\d+\.\d+$'))">$([System.Version]::Parse('$(Version)').Revision)</_DottedRevision>
+        <HotfixRevision Condition="'$(HotfixRevision)' == ''">$(_DottedRevision)</HotfixRevision>
         <HotfixRevision Condition="'$(HotfixRevision)' == ''">0</HotfixRevision>
         <FileVersion>$(ReleaseNumber).$(HotfixRevision)</FileVersion>
+        <AssemblyVersion>$(FileVersion)</AssemblyVersion>
 
-        <!-- Windows 产品版本 -->
+        <!-- 维持现有客户端的更新协议，产品版本与签名清单逐字一致。 -->
         <InformationalVersion>$(Version)</InformationalVersion>
-        <InformationalVersion Condition="'$(HotfixRevision)' != '0'">$(Version)+hotfix.$(HotfixRevision)</InformationalVersion>
+        <InformationalVersion Condition="'$(_DottedRevision)' != ''">$(ReleaseNumber)</InformationalVersion>
+        <InformationalVersion Condition="'$(HotfixRevision)' != '0'">$(ReleaseNumber)+hotfix.$(HotfixRevision)</InformationalVersion>
 
         <!-- 避免产品版本自动附带 Git 提交哈希 -->
         <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
@@ -66,6 +67,13 @@
         <ApplicationIcon>Assets\FMLauncher.ico</ApplicationIcon>
     </PropertyGroup>
 
+
+    <Target Name="ValidateLauncherRevision" BeforeTargets="GetAssemblyVersion">
+        <Error Condition="'$(_DottedRevision)' != '' and '$(_DottedRevision)' != '$(HotfixRevision)'"
+               Text="版本号第四段与 HotfixRevision 不一致。" />
+        <Error Condition="$(HotfixRevision) &lt; 0 or $(HotfixRevision) &gt; 65534 or ('$(HotfixRevision)' != '0' and $(Version.Contains('-')))"
+               Text="热修订仅适用于正式版，修订号范围为 1 至 65534。" />
+    </Target>
 
     <!-- Release 单文件发布（包括 Release-Lite）不生成或携带调试符号。 -->
     <PropertyGroup Condition="'$(Configuration)' == 'Release' and '$(PublishSingleFile)' == 'true'">

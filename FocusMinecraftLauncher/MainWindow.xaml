@@ -104,9 +104,10 @@
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
         
         <visual:BlurImageBackground Grid.RowSpan="3" BlurRadius="{Binding Session.BackgroundBlurRadius}"
-                                    IsDynamicBlurEnabled="{Binding Session.DynamicBlurEnabled}" MotionAllowed="{Binding Session.MotionAllowed}"/>
+                                    IsDynamicBlurEnabled="{Binding Session.DynamicBlurActive}" MotionAllowed="{Binding Session.MotionAllowed}"/>
         <visual:WallpaperBackground Grid.RowSpan="3" Kind="{Binding Session.WallpaperKind}"
                                     StaticMode="{Binding Session.WallpaperStaticMode}"
+                                    LowPowerMode="{Binding Session.LowPowerMode}" GameRunning="{Binding Session.GameRunning}"
                                     SourcePath="{Binding Session.WallpaperPath}" PreviewPath="{Binding Session.WallpaperPreviewPath}"
                                     ProjectPath="{Binding Session.WallpaperProject}" PropertiesJson="{Binding Session.WallpaperPropertiesJson}"
                                     RefreshVersion="{Binding Session.WallpaperRefreshVersion}" MotionAllowed="{Binding Session.MotionAllowed}"

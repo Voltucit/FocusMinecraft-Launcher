@@ -274,7 +274,7 @@ internal sealed partial class TileSurface : TileWidget
         TileResources.EndSurface();
         CancelInput();
         UnwatchBackdrop();
-        if (!IsVisible || !IsLoaded || !ThemeVisuals.GetWindowActive(this))
+        if (!IsVisible || !InViewport || !IsLoaded || !ThemeVisuals.GetWindowActive(this))
             foreach (var (image,_) in _images) image.Source = null;
     }
 

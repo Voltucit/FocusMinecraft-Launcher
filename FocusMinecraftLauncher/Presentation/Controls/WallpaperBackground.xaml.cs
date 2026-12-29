@@ -28,6 +28,10 @@ public partial class WallpaperBackground : UserControl
     public static readonly DependencyProperty RefreshVersionProperty = DependencyProperty.Register(nameof(RefreshVersion), typeof(int), typeof(WallpaperBackground), new PropertyMetadata(0, Changed));
     public static readonly DependencyProperty PropertiesJsonProperty = DependencyProperty.Register(nameof(PropertiesJson), typeof(string), typeof(WallpaperBackground), new PropertyMetadata("{}", SettingsChanged));
     public static readonly DependencyProperty MotionAllowedProperty = DependencyProperty.Register(nameof(MotionAllowed), typeof(bool), typeof(WallpaperBackground), new PropertyMetadata(true, SettingsChanged));
+    public static readonly DependencyProperty LowPowerModeProperty = DependencyProperty.Register(nameof(LowPowerMode), typeof(bool), typeof(WallpaperBackground), new PropertyMetadata(false, SettingsChanged));
+    public static readonly DependencyProperty GameRunningProperty = DependencyProperty.Register(nameof(GameRunning), typeof(bool), typeof(WallpaperBackground), new PropertyMetadata(false, SettingsChanged));
+    public bool LowPowerMode { get => (bool)GetValue(LowPowerModeProperty); set => SetValue(LowPowerModeProperty, value); }
+    public bool GameRunning { get => (bool)GetValue(GameRunningProperty); set => SetValue(GameRunningProperty, value); }
     public static readonly DependencyProperty StaticModeProperty = DependencyProperty.Register(nameof(StaticMode), typeof(bool), typeof(WallpaperBackground), new PropertyMetadata(false, StaticModeChanged));
     public static readonly DependencyProperty BlurPercentProperty = DependencyProperty.Register(nameof(BlurPercent), typeof(double), typeof(WallpaperBackground), new PropertyMetadata(0d, SettingsChanged));
     public string Kind { get => (string)GetValue(KindProperty); set => SetValue(KindProperty, value); }
@@ -52,6 +56,7 @@ public partial class WallpaperBackground : UserControl
     private string? _sentProperties;
     private double _sentBlur = double.NaN;
     private bool? _sentPaused;
+    private int _sentFps;
     private static Task<CoreWebView2Environment>? _environment;
 
     public WallpaperBackground()
@@ -96,12 +101,23 @@ public partial class WallpaperBackground : UserControl
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         _owner = Window.GetWindow(this);
-        if (_owner != null) _owner.StateChanged += OwnerStateChanged;
+        if (_owner != null)
+        {
+            _owner.StateChanged += OwnerStateChanged;
+            _owner.Activated += OwnerStateChanged;
+            _owner.Deactivated += OwnerStateChanged;
+        }
+        UpdatePlayback();
         QueueApply();
     }
     private async void OnUnloaded(object sender, RoutedEventArgs e)
     {
-        if (_owner != null) _owner.StateChanged -= OwnerStateChanged;
+        if (_owner != null)
+        {
+            _owner.StateChanged -= OwnerStateChanged;
+            _owner.Activated -= OwnerStateChanged;
+            _owner.Deactivated -= OwnerStateChanged;
+        }
         _owner = null;
         _backgroundReleaseTimer.Stop();
         _releasedForBackground = false;
@@ -172,8 +188,8 @@ public partial class WallpaperBackground : UserControl
                     ApplyBlur(); RenderStateChanged?.Invoke(this, new(version, "")); return;
                 }
             }
-            // 隐藏期间的新选择只准备预览，恢复完整窗口后再创建播放器。
-            if (IsBackgroundHidden)
+            // 休眠期间有可用静态画面时，等恢复后再创建播放器。
+            if (IsBackgroundHidden || (GameRunning && ImageLayer.Source != null))
             { _releasedForBackground = true; return; }
             if (kind == "video")
             {
@@ -220,7 +236,7 @@ public partial class WallpaperBackground : UserControl
         };
         var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         _host = host; _web = web; _ready = ready; _webReady = false;
-        _sentProperties = null; _sentBlur = double.NaN; _sentPaused = null;
+        _sentProperties = null; _sentBlur = double.NaN; _sentPaused = null; _sentFps = 0;
         WebHost.Children.Add(web); WebHost.Visibility = Visibility.Visible;
         await web.EnsureCoreWebView2Async(await EnvironmentAsync().WaitAsync(token)).WaitAsync(token);
         if (!IsCurrent(revision, token)) return;
@@ -311,20 +327,20 @@ public partial class WallpaperBackground : UserControl
     }
     private static async Task<BitmapSource?> DecodeImageAsync(string path, CancellationToken token)
     {
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
+        if (string.IsNullOrWhiteSpace(path)) return null;
         try
         {
-            return await Task.Run(() =>
+            return await DecodedImages.DecodeAsync(() =>
             {
-                token.ThrowIfCancellationRequested();
+                if (!File.Exists(path)) return null;
                 using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                var image = new BitmapImage(); image.BeginInit(); image.CacheOption = BitmapCacheOption.OnLoad;
-                image.DecodePixelWidth = 1920; image.StreamSource = stream; image.EndInit(); image.Freeze();
+                var image = BackgroundImageStore.Decode(stream, 1920);
                 token.ThrowIfCancellationRequested();
-                return (BitmapSource)image;
+                return image;
             }, token);
         }
-        catch (Exception error) when (error is IOException or NotSupportedException or ArgumentException or FormatException or System.Runtime.InteropServices.COMException)
+        catch (Exception error) when (error is IOException or NotSupportedException or ArgumentException or FormatException
+            or UnauthorizedAccessException or InvalidOperationException or System.Runtime.InteropServices.COMException)
         { WallpaperDiagnostics.Write("图片解码：" + error.Message); return null; }
     }
     private void ApplyBlur()
@@ -336,7 +352,7 @@ public partial class WallpaperBackground : UserControl
     private void UpdatePlayback()
     {
         UpdateMemoryManagement();
-        _paused = IsBackgroundHidden || StaticMode || !MotionAllowed;
+        _paused = IsBackgroundHidden || GameRunning || StaticMode || !MotionAllowed;
         if (VideoLayer.Visibility == Visibility.Visible) { if (_paused) VideoLayer.Pause(); else VideoLayer.Play(); }
         if (_webReady && _web is {} web) _ = SyncWebAsync(web);
     }
@@ -345,7 +361,7 @@ public partial class WallpaperBackground : UserControl
         if (!_webReady || !ReferenceEquals(_web, web) || web.CoreWebView2 == null) return;
         try
         {
-            bool hidden = !IsVisible || _owner?.WindowState == WindowState.Minimized;
+            bool hidden = IsBackgroundHidden;
             web.CoreWebView2.Resume();
             if (!hidden) web.Visibility = Visibility.Visible;
             var script = new System.Text.StringBuilder();
@@ -359,17 +375,23 @@ public partial class WallpaperBackground : UserControl
                 script.Append("window.fmlSetBlur?.(").Append(BlurPercent.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append(");");
                 _sentBlur = BlurPercent;
             }
+            int fps = _owner?.IsActive == true ? (LowPowerMode ? 15 : 30) : (LowPowerMode ? 8 : 12);
+            if (_sentFps != fps)
+            {
+                script.Append("window.fmlSetFps?.(").Append(fps).Append(");");
+                _sentFps = fps;
+            }
             if (_sentPaused != _paused)
             {
                 script.Append("window.fmlSetPaused?.(").Append(_paused ? "true" : "false").Append(");");
                 _sentPaused = _paused;
             }
             if (script.Length > 0) await web.ExecuteScriptAsync(script.ToString());
-            if (hidden && ReferenceEquals(_web, web))
+            if (hidden && IsBackgroundHidden && ReferenceEquals(_web, web))
             {
                 web.Visibility = Visibility.Collapsed;
                 await web.CoreWebView2.TrySuspendAsync();
-                if (!_paused && ReferenceEquals(_web, web)) { web.CoreWebView2.Resume(); web.Visibility = Visibility.Visible; }
+                if (!IsBackgroundHidden && ReferenceEquals(_web, web)) { web.CoreWebView2.Resume(); web.Visibility = Visibility.Visible; }
             }
         }
         catch (Exception error) when (error is InvalidOperationException or System.Runtime.InteropServices.COMException or ObjectDisposedException)

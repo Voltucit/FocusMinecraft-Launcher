@@ -70,7 +70,7 @@ internal static class LittleSkinService
     public static async Task<BitmapSource> ThumbnailAsync(int id, CancellationToken token)
     {
         var png = await ReadAsync($"preview/{id}?png=1", true, token).ConfigureAwait(false);
-        return await Task.Run(() =>
+        return await Presentation.DecodedImages.DecodeAsync(() =>
         {
             using var input = new MemoryStream(png, false);
             var decoder = new PngBitmapDecoder(input, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);

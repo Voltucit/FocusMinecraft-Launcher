@@ -200,7 +200,7 @@ internal sealed partial class TileSurface
     {
         // 账号和游戏状态由会话事件驱动，只有按时间显示的组件需要时钟。
         bool conditional = !Context.Preview && Tile.Flag("visible", true) && Tile.Flag("whenClock");
-        if (conditional && IsLoaded && ThemeVisuals.GetWindowActive(this))
+        if (conditional && InViewport && IsLoaded && ThemeVisuals.GetWindowActive(this))
         {
             _conditionClock ??= SystemSampler.Subscribe(1,_ =>
             {

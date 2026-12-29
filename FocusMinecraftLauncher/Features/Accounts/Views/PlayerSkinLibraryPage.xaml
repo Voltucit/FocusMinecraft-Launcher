@@ -263,14 +263,15 @@
                         </ui:AnimatedComboBox.ItemTemplate>
                     </ui:AnimatedComboBox>
                 </DockPanel>
-                <ListBox x:Name="CollectionList" Grid.Row="2" ScrollViewer.ScrollChanged="ScrollChanged" Margin="-4,-4,-4,0" ItemsSource="{Binding Skins}"
+                <ListBox x:Name="CollectionList" Grid.Row="2" Margin="-4,-4,-4,0" ItemsSource="{Binding Skins}"
                          Template="{StaticResource SkinLibraryListTemplate}"
                          SelectedItem="{Binding Selected, Mode=TwoWay}" ItemContainerStyle="{StaticResource SkinCard}"
                          IsSynchronizedWithCurrentItem="False" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                         ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.CanContentScroll="False"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.CanContentScroll="True"
+                         VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel"
                          AutomationProperties.Name="玩家皮肤" KeyboardNavigation.DirectionalNavigation="Contained">
                     <ListBox.ItemsPanel>
-                        <ItemsPanelTemplate><WrapPanel ItemWidth="132" ItemHeight="218" SizeChanged="ResizeGallery"/></ItemsPanelTemplate>
+                        <ItemsPanelTemplate><accounts:SkinGalleryPanel CardWidth="124" RangeChanged="GalleryChanged"/></ItemsPanelTemplate>
                     </ListBox.ItemsPanel>
                     <ListBox.ItemTemplate>
                         <DataTemplate>

@@ -1,7 +1,8 @@
 using System.ComponentModel;
-using System.Collections.Specialized;
+using FocusMinecraftLauncher.Features.Accounts.Controls;
 using System.Windows.Threading;
 using FocusMinecraftLauncher.Infrastructure.Authentication;
+using FocusMinecraftLauncher.Presentation;
 using Entry = FocusMinecraftLauncher.Infrastructure.Authentication.PlayerSkinStore.Entry;
 using System.IO;
 using System.Windows;
@@ -19,8 +20,7 @@ public partial class PlayerSkinLibraryPage : UserControl, IDisposable
     private readonly CancellationTokenSource _lifetime = new();
     private readonly SemaphoreSlim _slots = new(2);
     private HashSet<Entry> _visible = [];
-    private WrapPanel? _panel;
-    private bool _queued, _disposed;
+    private bool _disposed;
     private ScrollViewer? Scroll => CollectionList.Template?.FindName("PART_ScrollViewer", CollectionList) as ScrollViewer;
 
     internal PlayerSkinLibraryPage(PlayerSkinLibraryViewModel library, Action back)
@@ -37,7 +37,7 @@ public partial class PlayerSkinLibraryPage : UserControl, IDisposable
         _library.PropertyChanged += LibraryChanged;
         _library.Application.CurrentChanged += RefreshCurrent;
         BackButton.Focus();
-        ((INotifyCollectionChanged)_library.Skins).CollectionChanged += ItemsChanged;
+
         await _library.LoadAsync();
         if (_disposed) return;
         await Dispatcher.InvokeAsync(() =>
@@ -45,7 +45,6 @@ public partial class PlayerSkinLibraryPage : UserControl, IDisposable
             if (_disposed) return;
             if (_library.RestorePosition) Scroll?.ScrollToVerticalOffset(_library.State.LocalOffset);
             else if (_library.Selected != null) CollectionList.ScrollIntoView(_library.Selected);
-            ScheduleImages();
         }, DispatcherPriority.Loaded);
     }
 
@@ -55,40 +54,18 @@ public partial class PlayerSkinLibraryPage : UserControl, IDisposable
             CollectionList.ScrollIntoView(_library.Selected);
     }
 
-    private void ResizeGallery(object sender, SizeChangedEventArgs e)
+    private void GalleryChanged(object sender, RoutedEventArgs e)
     {
-        if (sender is not WrapPanel panel || !e.WidthChanged || e.NewSize.Width < 1) return;
-        _panel = panel;
-        var columns = Math.Max(1, Math.Floor(e.NewSize.Width / 124));
-        panel.ItemWidth = Math.Max(1, Math.Floor(e.NewSize.Width / columns));
-        ScheduleImages();
-    }
-
-    private void ItemsChanged(object? sender, NotifyCollectionChangedEventArgs e) => ScheduleImages();
-    private void ScrollChanged(object sender, ScrollChangedEventArgs e) => ScheduleImages();
-
-    private void ScheduleImages()
-    {
-        if (_queued || _disposed) return;
-        _queued = true;
-        Dispatcher.InvokeAsync(() =>
-        {
-            _queued = false;
-            if (_disposed || _panel == null || Scroll is not { } scroll || _panel.ItemWidth <= 0) return;
-            // 固定行高，以可见区域的前后各一行为缓冲，离开视口后释放卡片上的位图引用。
-            int columns = Math.Max(1, (int)Math.Floor(_panel.ActualWidth / _panel.ItemWidth));
-            int start = Math.Max(0, (int)(scroll.VerticalOffset / _panel.ItemHeight) - 1) * columns;
-            int end = ((int)Math.Ceiling((scroll.VerticalOffset + scroll.ViewportHeight) / _panel.ItemHeight) + 1) * columns;
-            var next = new HashSet<Entry>();
-            for (int i = start; i < Math.Min(end, CollectionList.Items.Count); i++)
-                next.Add((Entry)CollectionList.Items[i]);
-            foreach (var item in _visible)
-                if (!next.Contains(item)) item.Card.Picture = null;
-            _visible = next;
-            foreach (var item in next)
-                if (item.Card.Picture == null && !item.Card.Loading && !item.Card.Failed)
-                    _ = LoadImageAsync(item, _lifetime.Token);
-        }, DispatcherPriority.Loaded);
+        if (_disposed || sender is not SkinGalleryPanel panel) return;
+        var next = new HashSet<Entry>();
+        for (int i = panel.First; i < Math.Min(panel.End, CollectionList.Items.Count); i++)
+            next.Add((Entry)CollectionList.Items[i]);
+        foreach (var item in _visible)
+            if (!next.Contains(item)) item.Card.Picture = null;
+        _visible = next;
+        foreach (var item in next)
+            if (item.Card.Picture == null && !item.Card.Loading && !item.Card.Failed)
+                _ = LoadImageAsync(item, _lifetime.Token);
     }
 
     private void RefreshCurrent()
@@ -99,9 +76,8 @@ public partial class PlayerSkinLibraryPage : UserControl, IDisposable
 
     private async Task LoadImageAsync(Entry item, CancellationToken token)
     {
-        var key = (item.FilePath, item.Info.Stamp, item.Info.Length);
-        var cache = _library.State.Local;
-        if (cache.Get(key) is { } cached)
+        var key = (item.FilePath, item.Info.Stamp, item.Info.Length, item.Slim);
+        if (DecodedImages.Get<PlayerSkinStore.Thumbnail>(ImageArea.LocalSkin, key) is { } cached)
         {
             item.Card.Picture = cached;
             item.Card.Current = _library.Application.Matches(cached.Texture, item.Slim);
@@ -114,9 +90,9 @@ public partial class PlayerSkinLibraryPage : UserControl, IDisposable
             try
             {
                 if (!_visible.Contains(item)) return;
-                var result = await Task.Run(() => PlayerSkinStore.RenderThumbnail(item), token);
+                var result = await DecodedImages.DecodeAsync(() => PlayerSkinStore.RenderThumbnail(item), token);
                 if (token.IsCancellationRequested) return;
-                cache.Put(key, result);
+                DecodedImages.Put(ImageArea.LocalSkin, key, result.Image, result);
                 if (_visible.Contains(item))
                 {
                     item.Card.Picture = result;
@@ -144,7 +120,8 @@ public partial class PlayerSkinLibraryPage : UserControl, IDisposable
         if (_disposed) return;
         _disposed = true;
         if (Scroll != null) _library.State.LocalOffset = Scroll.VerticalOffset;
-        ((INotifyCollectionChanged)_library.Skins).CollectionChanged -= ItemsChanged;
+        foreach (var item in _visible) item.Card.Picture = null;
+        _visible.Clear();
         _lifetime.Cancel();
         _lifetime.Dispose();
         _library.Application.CurrentChanged -= RefreshCurrent;

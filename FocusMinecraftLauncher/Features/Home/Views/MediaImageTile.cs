@@ -76,7 +76,7 @@ internal sealed class MediaImageTile : TileWidget
     protected override void Pause()
     {
         _motion.Stop();
-        if (!IsLoaded || !IsVisible || !ThemeVisuals.GetWindowActive(this))
+        if (!IsLoaded || !IsVisible || !InViewport || !ThemeVisuals.GetWindowActive(this))
         {
             _image.Present(null);
             _wallpaper = null;

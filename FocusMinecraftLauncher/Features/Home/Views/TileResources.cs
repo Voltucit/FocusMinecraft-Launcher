@@ -21,15 +21,11 @@ internal static class TileResources
     });
     private static readonly Dictionary<string, (byte[] Data, long Expiry)> Cache = new();
     private static readonly SemaphoreSlim Slots = new(6);
-    private static readonly SemaphoreSlim DecodeSlots = new(3);
+    private static readonly SemaphoreSlim ImageReadSlots = new(3);
     private static readonly SemaphoreSlim[] ImageGates = Enumerable.Range(0, 31).Select(_ => new SemaphoreSlim(1)).ToArray();
-    private static readonly Dictionary<(string Source, int Edge), DecodedImage> Images = [];
+
     private const int MB = 1024 * 1024;
     private static int _activeSurfaces;
-    private sealed record DecodedImage(BitmapSource Image, long Size, long Changed, long Length, long Expires)
-    {
-        public long Used { get; set; } = Environment.TickCount64;
-    }
 
     // 不可见时只留少量最近使用的图像，活动控件仍持有的图像不受缓存淘汰影响。
     private static IDisposable? _load;
@@ -38,7 +34,7 @@ internal static class TileResources
     {
         if (++_activeSurfaces != 1) return;
         TilePulse.SetLimit(session.HomeAnimationFps);
-        _load = SystemSampler.WatchLoad(() => session.LaunchTask?.IsRunningGame == true, () => Maintain(session));
+        _load = SystemSampler.WatchLoad(() => Maintain(session));
     }
 
     private static void Maintain(PreviewSession session)
@@ -46,16 +42,17 @@ internal static class TileResources
         TilePulse.UpdateRate();
         long now = Environment.TickCount64;
         bool lowMemory = SystemSampler.MemoryLoad >= 85;
+        bool economy = session.LowPowerMode || session.GameRunning;
         if (now < _nextTrim && !lowMemory) return;
         if (now >= _nextTrim)
         {
             _nextTrim = now + 60000;
             if (session.HomeLayoutReadError == null) HomeMovieCache.Maintain(session.SavedHomePlan);
         }
-        lock (Images) TrimImages((lowMemory ? 12 : 64) * MB);
+        TrimImages((lowMemory ? 12 : economy ? 16 : 64) * MB);
         lock (Cache)
         {
-            if (lowMemory) Cache.Clear();
+            if (lowMemory || economy) Cache.Clear();
             else foreach (var key in Cache.Where(p => p.Value.Expiry <= now).Select(p => p.Key).ToArray())
                 Cache.Remove(key);
         }
@@ -66,14 +63,14 @@ internal static class TileResources
         if (--_activeSurfaces != 0) return;
         _load?.Dispose();
         _load = null;
-        lock (Images) TrimImages(12 * MB);
+        TrimImages(12 * MB);
         lock (Cache) Cache.Clear();
     }
 
     internal static (long Images, long Resources) CacheSize()
     {
         long images, bytes;
-        lock (Images) images = Images.Values.Sum(value => value.Size);
+        images = DecodedImages.Size(ImageArea.Home);
         lock (Cache) bytes = Cache.Values.Sum(value => (long)value.Data.Length);
         return (images, bytes);
     }
@@ -84,19 +81,7 @@ internal static class TileResources
         return $"图片缓存 {images / (double)MB:0.#} MB，资源缓存 {bytes / (double)MB:0.#} MB";
     }
 
-    private static void TrimImages(long maximum)
-    {
-        long now = Environment.TickCount64;
-        foreach (var key in Images.Where(p => p.Value.Expires <= now).Select(p => p.Key).ToArray())
-            Images.Remove(key);
-        long total = Images.Values.Sum(p => p.Size);
-        while (Images.Count > 80 || total > maximum)
-        {
-            var oldest = Images.MinBy(p => p.Value.Used);
-            Images.Remove(oldest.Key);
-            total -= oldest.Value.Size;
-        }
-    }
+    private static void TrimImages(long maximum) => DecodedImages.Trim(ImageArea.Home, maximum);
 
     internal static int EdgeFor(System.Windows.FrameworkElement element)
     {
@@ -262,40 +247,22 @@ internal static class TileResources
                     changed = file.LastWriteTimeUtc.Ticks;
                     length = file.Length;
                 }
-                if (cache)
-                    lock (Images)
-                        if (Images.TryGetValue(key, out var hit) && hit.Expires > Environment.TickCount64 &&
-                            hit.Changed == changed && hit.Length == length)
-                        {
-                            hit.Used = Environment.TickCount64;
-                            return hit.Image;
-                        }
-
-                await DecodeSlots.WaitAsync(token).ConfigureAwait(false);
+                var identity = (source, edge, changed, length);
+                if (cache && DecodedImages.Get<BitmapSource>(ImageArea.Home, identity) is { } hit) return hit;
+                await ImageReadSlots.WaitAsync(token).ConfigureAwait(false);
                 try
                 {
-                    // 解码缓存命中后不再需要另外保留 HTTP 响应副本。
                     var data = await ReadAsync(source, token, false).ConfigureAwait(false);
-                    token.ThrowIfCancellationRequested();
-                    using var stream = new MemoryStream(data, false);
-                    var result = BackgroundImageStore.Decode(stream, edge);
-                    token.ThrowIfCancellationRequested();
-                    if (cache)
+                    var result = await DecodedImages.DecodeAsync(() =>
                     {
-                        long size = (long)result.PixelWidth * result.PixelHeight * Math.Max(4, (result.Format.BitsPerPixel + 7) / 8) + data.Length;
-                        var memory = GC.GetGCMemoryInfo();
-                        bool pressure = memory.HighMemoryLoadThresholdBytes > 0 &&
-                            memory.MemoryLoadBytes > memory.HighMemoryLoadThresholdBytes * .85;
-                        lock (Images)
-                        {
-                            Images[key] = new(result, size, changed, length, Environment.TickCount64 + 300000);
-                            TrimImages((pressure ? 12 : 64) * MB);
-                        }
-                        if (pressure) lock (Cache) Cache.Clear();
-                    }
+                        using var stream = new MemoryStream(data, false);
+                        return BackgroundImageStore.Decode(stream, edge);
+                    }, token).ConfigureAwait(false);
+                    token.ThrowIfCancellationRequested();
+                    if (cache) DecodedImages.Put(ImageArea.Home, identity, result, extraBytes: data.Length, minutes: 5);
                     return result;
                 }
-                finally { DecodeSlots.Release(); }
+                finally { ImageReadSlots.Release(); }
             }
             finally { gate.Release(); }
         }, token);

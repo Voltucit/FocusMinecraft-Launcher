@@ -98,6 +98,20 @@ public sealed partial class PreviewSession : ObservableObject, IDisposable
     public string InstanceError { get => _error; set => Set(ref _error, value); }
     public bool CanLaunch => CurrentInstance != null && CurrentAccount?.IsValid == true && !IsBusy && !IsLoading && string.IsNullOrEmpty(InstanceError);
     public bool AnimationsEnabled { get => _animations; set { if (Set(ref _animations, value)) { Changed(nameof(MotionAllowed)); Changed(nameof(DynamicBlurHint)); SaveAppearance(); } } }
+    private bool _lowPowerMode;
+    public bool LowPowerMode
+    {
+        get => _lowPowerMode;
+        set
+        {
+            if (!Set(ref _lowPowerMode, value)) return;
+            Changed(nameof(DynamicBlurActive));
+            Changed(nameof(DynamicBlurHint));
+            SaveAppearance();
+        }
+    }
+    public bool GameRunning => LaunchTask?.IsRunningGame == true;
+    public bool DynamicBlurActive => DynamicBlurEnabled && !LowPowerMode && !GameRunning;
     private bool _hideBarBackgrounds;
     public bool HideBarBackgrounds
     {
@@ -139,6 +153,9 @@ public sealed partial class PreviewSession : ObservableObject, IDisposable
     public ResourceDetailRequest? PendingResourceDetail
     { get => _pendingResourceDetail; set => Set(ref _pendingResourceDetail, value); }
     public UiCommand Launch { get; }
+    public UiCommand PauseTask { get; }
+    public UiCommand MoveTaskEarlier { get; }
+    public UiCommand MoveTaskLater { get; }
     public UiCommand CancelTask { get; }
     public UiCommand RetryTask { get; }
     public UiCommand OpenTasks { get; }
@@ -146,8 +163,11 @@ public sealed partial class PreviewSession : ObservableObject, IDisposable
     public PreviewSession()
     {
         Launch = new(async _ => await BeginLaunchAsync(), _ => CanLaunch);
-        CancelTask = new(p => Cancel(p as PreviewTask ?? _active), p => (p as PreviewTask ?? _active)?.IsActive == true);
-        RetryTask = new(p => Retry(p as PreviewTask), p => p is PreviewTask { CanRetry: true });
+        PauseTask = new(p => Pause(p as PreviewTask));
+        MoveTaskEarlier = new(p => MoveQueuedTask(p as PreviewTask, -1));
+        MoveTaskLater = new(p => MoveQueuedTask(p as PreviewTask, 1));
+        CancelTask = new(p => Cancel(p as PreviewTask ?? _active), p => (p as PreviewTask ?? _active) is { IsActive: true, PauseRequested: false });
+        RetryTask = new(p => Retry(p as PreviewTask), p => p is PreviewTask task && CanRetry(task));
         ShowTaskError = new(p =>
         {
             if (p is PreviewTask { Failure: { } report } task) ShowError(report, task);

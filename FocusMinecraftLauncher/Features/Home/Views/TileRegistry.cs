@@ -69,6 +69,17 @@ internal static partial class TileRegistry
 // 一个实例只持有一份活动租约。暂停先使旧异步操作失效，然后释放该实例的订阅和播放资源。
 internal abstract class TileWidget : Grid, IDisposable, ISampleFaultTarget
 {
+    private static readonly DependencyProperty ViewportActiveProperty = DependencyProperty.RegisterAttached(
+        "ViewportActive", typeof(bool), typeof(TileWidget),
+        new FrameworkPropertyMetadata(true, FrameworkPropertyMetadataOptions.Inherits));
+
+    internal static void SetViewportActive(DependencyObject frame, bool visible)
+    {
+        if ((bool)frame.GetValue(ViewportActiveProperty) != visible)
+            frame.SetValue(ViewportActiveProperty, visible);
+    }
+
+    protected bool InViewport => (bool)GetValue(ViewportActiveProperty);
     protected TileContext Context { get; private set; }
     protected HomeTile Tile => Context.Tile;
     protected HomeViewModel Home => Context.Home;
@@ -112,7 +123,9 @@ internal abstract class TileWidget : Grid, IDisposable, ISampleFaultTarget
     private void VisibilityChanged(object sender, DependencyPropertyChangedEventArgs args) => Sync();
     private void SessionChanged(object? sender, PropertyChangedEventArgs args)
     {
-        RefreshState(string.IsNullOrEmpty(args.PropertyName) || args.PropertyName == nameof(Home.Session.LaunchTask));
+        if (!InViewport) return;
+        RefreshState(string.IsNullOrEmpty(args.PropertyName) ||
+            args.PropertyName is nameof(Home.Session.LaunchTask) or nameof(Home.Session.LowPowerMode));
     }
 
     private void RefreshState(bool sync)
@@ -129,7 +142,7 @@ internal abstract class TileWidget : Grid, IDisposable, ISampleFaultTarget
     protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
     {
         base.OnPropertyChanged(e);
-        if (!_disposed && IsLoaded && e.Property == ThemeVisuals.WindowActiveProperty)
+        if (!_disposed && IsLoaded && (e.Property == ThemeVisuals.WindowActiveProperty || e.Property == ViewportActiveProperty))
             RefreshState(true);
         if (!_disposed && Active && e.Property == ThemeVisuals.MotionAllowedProperty &&
             this is MediaImageTile && Tile.Kind is HomeTileKind.Gif or HomeTileKind.Pet or HomeTileKind.Picture)
@@ -149,7 +162,7 @@ internal abstract class TileWidget : Grid, IDisposable, ISampleFaultTarget
 
     private void Sync()
     {
-        if (_disposed || !IsLoaded || !IsVisible || !ThemeVisuals.GetWindowActive(this) ||
+        if (_disposed || !IsLoaded || !IsVisible || !InViewport || !ThemeVisuals.GetWindowActive(this) ||
             Home.Session.LaunchTask?.IsRunningGame == true && PauseForGame)
         {
             Stop();

@@ -1,6 +1,6 @@
 using System.IO;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
+using FocusMinecraftLauncher.Presentation;
 using FocusMinecraftLauncher.Common;
 using FocusMinecraftLauncher.Infrastructure.Runtime;
 
@@ -26,7 +26,7 @@ public sealed class WallpaperChoiceViewModel : ObservableObject
     {
         get
         {
-            if (!_previewRequested)
+            if (!_idle && !_previewRequested)
             {
                 _previewRequested = true;
                 _ = LoadPreviewAsync(_previewPath);
@@ -46,22 +46,36 @@ public sealed class WallpaperChoiceViewModel : ObservableObject
         _previewPath = preview;
     }
 
+    private int _generation;
+    private bool _idle;
+
+    internal void SetIdle(bool idle)
+    {
+        if (_idle == idle) return;
+        _idle = idle;
+        _generation++;
+        _preview = null;
+        _previewRequested = false;
+        Changed(nameof(Preview));
+    }
+
     private async Task LoadPreviewAsync(string path)
     {
-        if (path.Length == 0 || !File.Exists(path)) return;
+        if (path.Length == 0) return;
+        var generation = _generation;
         try
         {
-            var image = await Task.Run(() =>
+            var image = await DecodedImages.DecodeAsync(() =>
             {
-                var bitmap = new BitmapImage();
-                bitmap.BeginInit();
-                bitmap.CacheOption = BitmapCacheOption.OnLoad;
-                bitmap.DecodePixelWidth = 192;
-                bitmap.UriSource = new Uri(path);
-                bitmap.EndInit();
-                bitmap.Freeze();
-                return bitmap;
+                var info = new FileInfo(path);
+                var key = (path, info.LastWriteTimeUtc.Ticks, info.Length);
+                if (DecodedImages.Get<System.Windows.Media.Imaging.BitmapSource>(ImageArea.Wallpaper, key) is { } cached) return cached;
+                using var stream = File.OpenRead(path);
+                var result = BackgroundImageStore.Decode(stream, 256);
+                DecodedImages.Put(ImageArea.Wallpaper, key, result);
+                return result;
             });
+            if (generation != _generation) return;
             _preview = image;
             Changed(nameof(Preview));
         }

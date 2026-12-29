@@ -23,8 +23,8 @@ public sealed partial class PreviewSession
         Architecture? targetArchitecture = null)
     {
         task.RecoveryInstance = instance;
-        if (!_rootWriters.TryGetValue(instance.Root, out var writer)) _rootWriters[instance.Root] = writer = new(1, 1);
-        await writer.WaitAsync(token);
+        if (!_rootWriters.TryGetValue(instance.Root, out var writer)) _rootWriters[instance.Root] = writer = new();
+        await writer.WaitAsync(task, token);
         var changed = false;
         try
         {

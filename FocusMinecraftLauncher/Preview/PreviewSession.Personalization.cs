@@ -139,10 +139,12 @@ public sealed partial class PreviewSession
         {
             if (!IsBlurTheme || !Set(ref _dynamicBlurEnabled, value)) return;
             Changed(nameof(DynamicBlurHint)); Changed(nameof(CanAdjustBackgroundBlur)); Changed(nameof(BackgroundBlurHint));
+            Changed(nameof(DynamicBlurActive));
             _configuration.ChangeLauncher(root => ThemeProfile(root, "Glass")["dynamicBlurEnabled"] = value);
         }
     }
     public string DynamicBlurHint => !DynamicBlurEnabled ? "" : SystemParameters.HighContrast ? "高对比度模式下暂停"
+        : LowPowerMode || GameRunning ? "低功耗模式或游戏运行期间使用固定模糊度"
         : !MotionAllowed ? "界面动画已关闭，当前使用固定模糊度"
         : BackgroundBlur == 0 ? "模糊度为 0 时保持清晰" : BackgroundBlur == 100 ? "已达到最大模糊度" : "";
     /// <summary>即时调整当前主题自己的背景模糊度；只影响图片，不模糊前景控件。</summary>

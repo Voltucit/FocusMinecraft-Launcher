@@ -14,10 +14,11 @@ public partial class WallpaperBackground
 
     private void UpdateMemoryManagement()
     {
-        if (!IsLoaded || !IsBackgroundHidden || StaticMode)
+        bool resume = !IsBackgroundHidden && (!GameRunning || (_releasedForBackground && ImageLayer.Source == null));
+        if (!IsLoaded || resume || StaticMode)
         {
             _backgroundReleaseTimer.Stop();
-            if (IsLoaded && !IsBackgroundHidden && !StaticMode && _releasedForBackground)
+            if (IsLoaded && resume && !StaticMode && _releasedForBackground)
             {
                 _releasedForBackground = false;
                 _appliedKey = "";
@@ -30,27 +31,31 @@ public partial class WallpaperBackground
             _backgroundReleaseTimer.Start();
     }
 
-    /// <summary>短暂最小化只挂起；持续隐藏后关闭本控件拥有的播放器，恢复时按当前选择重新加载。</summary>
+    /// <summary>短暂切换只暂停。持续隐藏或游戏运行时先准备静态画面，再释放播放器。</summary>
     private async void ReleaseBackgroundPlayback(object? sender, EventArgs e)
     {
         _backgroundReleaseTimer.Stop();
-        if (!IsLoaded || !IsBackgroundHidden || StaticMode || _releasedForBackground
+        if (!IsLoaded || (!IsBackgroundHidden && !GameRunning) || StaticMode || _releasedForBackground
             || (_web == null && VideoLayer.Source == null && _load == null)) return;
-        _releasedForBackground = true;
-        int revision = ++_revision;
-        _load?.Cancel();
-        _appliedKey = "";
-        string kind = Kind.Trim().ToLowerInvariant(), source = SourcePath, preview = PreviewPath, project = ProjectPath;
+        int revision = _revision;
         try
         {
-            VideoLayer.Close(); VideoLayer.Source = null; VideoLayer.Visibility = Visibility.Collapsed;
-            await ReleaseWebAsync();
-            if (!IsCurrent(revision, CancellationToken.None) || !_releasedForBackground) return;
-            var frame = await ReadStaticFrameAsync(kind, source, preview, project, CancellationToken.None);
-            if (!IsCurrent(revision, CancellationToken.None) || !_releasedForBackground) return;
+            var frame = await ReadStaticFrameAsync(Kind.Trim().ToLowerInvariant(), SourcePath, PreviewPath,
+                ProjectPath, CancellationToken.None);
+            if (!IsCurrent(revision, CancellationToken.None) || _releasedForBackground || StaticMode) return;
+            // 游戏仍在运行且窗口可见时，没有预览图就保留暂停的原画面。
+            if (!IsBackgroundHidden && (!GameRunning || frame == null)) return;
+            if (_web == null && VideoLayer.Source == null && _load == null) return;
+
+            _releasedForBackground = true;
+            ++_revision;
+            _load?.Cancel();
+            _appliedKey = "";
             ImageLayer.Source = frame;
             ImageLayer.Visibility = frame == null ? Visibility.Collapsed : Visibility.Visible;
             ApplyBlur();
+            VideoLayer.Close(); VideoLayer.Source = null; VideoLayer.Visibility = Visibility.Collapsed;
+            await ReleaseWebAsync();
         }
         catch (Exception error)
         { WallpaperDiagnostics.Write("后台释放壁纸：" + error); }

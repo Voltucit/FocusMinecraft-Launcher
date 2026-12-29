@@ -28,9 +28,16 @@ internal static class SystemSampler
     internal static double? MemoryLoad { get; private set; }
     internal static bool Busy { get; private set; }
     internal static bool Playing { get; private set; }
+    internal static bool LowPower { get; private set; }
+
+    internal static void SetPower(bool lowPower, bool playing)
+    {
+        LowPower = lowPower;
+        Playing = playing;
+    }
 
     // 复用系统时钟，只读取两个轻量计数器，避免仅为监测压力而打开 PDH 查询。
-    internal static IDisposable WatchLoad(Func<bool> playing, Action changed)
+    internal static IDisposable WatchLoad(Action changed)
     {
         _loadCpu = default;
         return Subscribe(2, _ =>
@@ -43,7 +50,6 @@ internal static class SystemSampler
             }
             catch (IOException) { MemoryLoad = null; }
             // 回落后再恢复，避免接近阈值时反复切换。
-            Playing = playing();
             Busy = Playing || CpuLoad >= (Busy ? 75 : 85) || MemoryLoad >= (Busy ? 82 : 90);
             changed();
         });
@@ -85,7 +91,8 @@ internal static class SystemSampler
         {
             if (Disposed) return;
             // 墙钟和倒计时保持原精度，只降低硬件查询的频率。
-            Next = second + (_warmup ? 1 : Source.HasValue && Busy ? Math.Max(3, seconds) : seconds);
+            var minimum = Playing ? 5 : LowPower ? 4 : Busy ? 3 : 1;
+            Next = second + (_warmup ? 1 : Source.HasValue ? Math.Max(minimum, seconds) : seconds);
             _warmup = false;
             try { update(reading); }
             catch (Exception e)

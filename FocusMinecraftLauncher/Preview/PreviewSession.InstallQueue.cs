@@ -31,6 +31,7 @@ internal sealed record PendingInstallation
     public string ArchiveSha256 { get; init; } = "";
     public VersionIsolationMode Isolation { get; init; }
     public bool ComponentsInstalled { get; init; }
+    public bool Paused { get; init; }
 }
 
 public sealed partial class PreviewSession
@@ -81,7 +82,10 @@ public sealed partial class PreviewSession
                 var item = new PreviewTask(InstallationKind(plan), plan.Name, plan.Game)
                 {
                     Root = plan.Root, InstanceId = plan.TargetId, Installation = plan,
-                    State = "待继续", Stage = "上次安装未完成"
+                    State = plan.Paused ? "已暂停" : "待继续",
+                    Stage = plan.ComponentsInstalled ? "游戏组件已安装，继续时将核对整合包资源。"
+                        : plan.ArchiveSha256.Length > 0 ? "继续时将校验已保存的整合包。"
+                        : "继续时将重新检查文件，未完成的文件需要重新下载。"
                 };
                 _retryOperations[item] = RunInstallationAsync;
                 Tasks.Add(item);
@@ -105,7 +109,7 @@ public sealed partial class PreviewSession
     {
         var queue = JsonSerializer.SerializeToNode(Tasks
             .Where(task => task.Installation != null && !task.ForgettingInstallation)
-            .Select(task => task.Installation).ToArray());
+            .Select(task => task.Installation! with { Paused = task.State == "已暂停" }).ToArray());
         var incomplete = new JsonArray(_incomplete.Select(key => (JsonNode?)JsonValue.Create(key)).ToArray());
         _configuration.ChangeLauncher(document =>
         {

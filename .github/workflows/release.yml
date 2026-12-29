@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 发布版本号，例如 2.1.7、2.1.7+hotfix.1 或 2.1.8-beta.1（不要带 v 前缀）
+        description: 发布版本号，例如 2.1.9、2.1.9.1（等同 2.1.9+hotfix.1）或 2.1.10-beta.1，不带 v 前缀
         required: true
         type: string
       prerelease:
@@ -47,8 +47,12 @@ jobs:
         run: |
           $isTag = $env:GITHUB_EVENT_NAME -eq 'push'
           $releaseId = if ($isTag) { $env:GITHUB_REF_NAME.Substring(1) } else { $env:INPUT_VERSION.Trim() }
+          # 手动输入的第四段仅作简写，标签、产物和签名清单仍使用 +hotfix.N。
+          if (!$isTag -and $releaseId -cmatch '^([0-9]+\.[0-9]+\.[0-9]+)\.(0|[1-9][0-9]{0,4})\z') {
+            $releaseId = if ($Matches[2] -eq '0') { $Matches[1] } else { $Matches[1] + '+hotfix.' + $Matches[2] }
+          }
           if ($releaseId -cnotmatch '^(?<base>[0-9]+\.[0-9]+\.[0-9]+)(?:-[0-9A-Za-z.-]+|\+hotfix\.(?<revision>[1-9][0-9]{0,4}))?\z') {
-            throw "请使用 1.2.3、1.2.3-beta.1 或 1.2.3+hotfix.1 这样的版本号。"
+            throw "请使用 1.2.3、1.2.3.1、1.2.3+hotfix.1 或 1.2.3-beta.1 这样的版本号。"
           }
           $revision = [int]$Matches['revision']
           $version = if ($revision -gt 0) { $Matches['base'] } else { $releaseId }

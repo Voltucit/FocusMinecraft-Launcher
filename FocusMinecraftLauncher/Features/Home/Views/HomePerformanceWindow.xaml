@@ -32,7 +32,7 @@
                     <DockPanel Margin="0,0,22,0"><TextBlock Text="启动器工作集"/><TextBlock x:Name="WorkingSet" TextAlignment="Right"/></DockPanel>
                 </StackPanel>
                 <StackPanel Grid.Column="1" Margin="16,0,0,0">
-                    <DockPanel Margin="0,0,0,6"><TextBlock Text="图片缓存"/><TextBlock x:Name="Images" TextAlignment="Right"/></DockPanel>
+                    <DockPanel Margin="0,0,0,6"><TextBlock Text="共享图片缓存"/><TextBlock x:Name="Images" TextAlignment="Right"/></DockPanel>
                     <DockPanel Margin="0,0,0,6"><TextBlock Text="资源缓存"/><TextBlock x:Name="ResourcesSize" TextAlignment="Right"/></DockPanel>
                     <DockPanel><TextBlock Text="视频磁盘缓存"/><TextBlock x:Name="Movies" TextAlignment="Right"/></DockPanel>
                 </StackPanel>

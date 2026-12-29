@@ -47,7 +47,7 @@ public static class ResourceFileInstaller
 
     /// <summary>使用核心的下载和 SHA 校验；提交失败时恢复原文件，并保留可供手动恢复的旧版本备份。</summary>
     public static async Task ApplyAsync(PreviewInstance instance,ResourceInstallPlan plan,ModrinthClient client,string configDirectory,
-        Action<string,DownloadBatchProgress?> report,CancellationToken token,int concurrency=4,Action<string>? recordSource=null)
+        Action<string,DownloadBatchProgress?> report,CancellationToken token,int concurrency=4,Action<string>? recordSource=null,PreviewTask? task=null)
     {
         var staging=ModpackArchive.SafePath(configDirectory,"resource-staging/"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(staging);
@@ -63,9 +63,11 @@ public static class ResourceFileInstaller
                 var temporary=Path.Combine(staging,staged.Count+".bin");staged[item.RelativePath]=temporary;
                 downloads.Add(client.CreateDownloadRequest(item.File, temporary));
             }
-            var results = await DownloadRecovery.BatchAsync(concurrency, threads =>
-                FileDownloader.DownloadManyAsync(downloads, threads, progress => report("下载资源与必需前置", progress), token),
-                token, message => report(message, null));
+            Task<IReadOnlyList<DownloadResult>> DownloadAsync(CancellationToken ct) =>
+                DownloadRecovery.BatchAsync(concurrency, threads =>
+                    FileDownloader.DownloadManyAsync(downloads, threads, progress => report("下载资源与必需前置", progress), ct),
+                    ct, message => report(message, null));
+            var results = task == null ? await DownloadAsync(token) : await task.RunResourceBatchAsync(DownloadAsync, token);
             foreach (var result in results) recordSource?.Invoke(result.SourceHost);
             token.ThrowIfCancellationRequested();report("准备应用资源",null);
             foreach(var old in plan.Replacements)

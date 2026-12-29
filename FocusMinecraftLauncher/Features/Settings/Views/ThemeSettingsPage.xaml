@@ -257,6 +257,11 @@
                                                  HorizontalAlignment="Left" Foreground="{DynamicResource AppText}"
                                                  FocusVisualStyle="{StaticResource FocusVisual}" AutomationProperties.Name="柔和主题夜间模式"/>
                         </ui:SettingRow>
+                        <ui:SettingRow Title="低功耗模式" Description="降低壁纸帧率和组件刷新频率，减少图片缓存">
+                            <fluent:ToggleSwitch IsChecked="{Binding Session.LowPowerMode, Mode=TwoWay}" OnContent="已开启" OffContent="已关闭"
+                                                 HorizontalAlignment="Left" Foreground="{DynamicResource AppText}"
+                                                 FocusVisualStyle="{StaticResource FocusVisual}" AutomationProperties.Name="低功耗模式"/>
+                        </ui:SettingRow>
                         <ui:SettingRow Title="界面动画" Description="遵循 Windows 动画偏好">
                             <CheckBox Content="启用动画" IsChecked="{Binding Session.AnimationsEnabled, Mode=TwoWay}" AutomationProperties.Name="启用界面动画"/>
                         </ui:SettingRow>

@@ -152,6 +152,9 @@ public sealed class WallpaperWebHost : IAsyncDisposable
                 target.style.filter = radius > 0 ? `blur(${radius}px)` : "none";
                 target.style.transform = radius > 0 ? "scale(1.08)" : "none";
             };
+            window.fmlSetFps = function(fps) {
+                window.__fmlWallpaper?.setFps(fps);
+            };
             window.fmlSetPaused = function(paused) {
                 pendingPaused = !!paused;
                 const wp = window.__fmlWallpaper;

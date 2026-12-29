@@ -5,6 +5,14 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+if ($Version -cmatch '^([0-9]+\.[0-9]+\.[0-9]+)\.(0|[1-9][0-9]{0,4})\z') {
+    $number = [int]$Matches[2]
+    if ($number -gt 65534 -or ($PSBoundParameters.ContainsKey('Revision') -and $Revision -ne $number)) {
+        throw '版本号第四段超出范围或与 Revision 不一致。'
+    }
+    $Version = $Matches[1]
+    $Revision = $number
+}
 if ($Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw '版本号格式无效。' }
 if ($Revision -gt 0 -and $Version.Contains('-')) { throw '预发布版本不能带热修订号。' }
 $releaseId = if ($Revision -gt 0) { "$Version+hotfix.$Revision" } else { $Version }
@@ -27,9 +35,6 @@ if ($LASTEXITCODE -ne 0) { throw '启动器发布构建失败。' }
 $info = (Get-Item -LiteralPath (Join-Path $publish 'FocusMinecraftLauncher.exe')).VersionInfo
 if ($info.ProductVersion -cne $releaseId) { throw "程序版本 $($info.ProductVersion) 与签名版本 $releaseId 不匹配。" }
 if (-not $SkipPackage) {
-    # 在生成签名清单前加入许可文件，使用专属文件名以保留用户目录中的同名通用文档。
-    Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE') -Destination (Join-Path $publish 'FMLauncher.LICENSE.txt')
-    Copy-Item -LiteralPath (Join-Path $repoRoot 'FMLauncher.NOTICES.txt') -Destination $publish
     dotnet run --project $tools -c Release -- pack --input $publish --output $output --version $releaseId
     if ($LASTEXITCODE -ne 0) { throw '签名更新包生成失败。' }
 }

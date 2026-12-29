@@ -218,6 +218,118 @@ public sealed class PreviewTask(PreviewTaskKind kind, string name, string versio
     internal int PeakActiveFiles { get; set; }
     internal TimeSpan? RemainingTime { get; set; }
     internal string DownloadSourceSetting { get; set; } = "";
+    private int _networkLimit;
+    private int _reportedRetries;
+    private int _fileRetries;
+    private int _queuePosition;
+    private int _queueLength;
+    private bool _waitingForNetwork;
+    internal bool PauseRequested { get; set; }
+    internal int QueuePosition => _queuePosition;
+    public bool CanMoveEarlier => _queuePosition > 1 && !PauseRequested;
+    public bool CanMoveLater => _queuePosition > 0 && _queuePosition < _queueLength && !PauseRequested;
+    private CancellationTokenSource? _resourceBatch;
+    private TaskCompletionSource? _continueBatch;
+    internal bool ResourcePaused => _continueBatch != null;
+    public string PauseText => ResourcePaused ? "继续" : "暂停";
+    public bool CanPause => ShowDownloadDetails && IsActive && !PauseRequested &&
+        (_queuePosition > 0 || _waitingForNetwork || (Kind == PreviewTaskKind.Resource ? _resourceBatch != null : ActiveFiles > 0));
+    public string DisplayState => !IsActive ? State : ResourcePaused ? "已暂停" : PauseRequested ? "正在暂停"
+        : _queuePosition > 0 ? $"排队中 · 第 {_queuePosition} 位，共 {_queueLength} 项"
+        : _waitingForNetwork ? "等待网络恢复，联网后自动继续" : State;
+
+    private int KnownRetries => _reportedRetries + Volatile.Read(ref _fileRetries);
+    public string TransferStatus
+    {
+        get
+        {
+            if (!ShowDownloadDetails || !IsActive || ResourcePaused || PauseRequested || _queuePosition > 0) return "";
+            if (ActiveFiles == null && KnownRetries == 0 && !_waitingForNetwork) return "";
+            var active = _waitingForNetwork || ActiveFiles == null ? "—" : ActiveFiles.Value.ToString();
+            return $"并发上限 {_networkLimit}    活跃文件 {active}    已知重试 {KnownRetries} 次";
+        }
+    }
+
+    // 社区资源的下载和文件替换是两个独立步骤。仅中断下载，保留临时目录和已确认的替换计划。
+    internal async Task<T> RunResourceBatchAsync<T>(Func<CancellationToken, Task<T>> download, CancellationToken token)
+    {
+        try
+        {
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                using var batch = CancellationTokenSource.CreateLinkedTokenSource(token);
+                _resourceBatch = batch;
+                _continueBatch = null;
+                Refresh();
+                try
+                {
+                    var result = await download(batch.Token);
+                    if (_continueBatch != null) await _continueBatch.Task.WaitAsync(token);
+                    token.ThrowIfCancellationRequested();
+                    return result;
+                }
+                catch (OperationCanceledException) when (_continueBatch != null && !token.IsCancellationRequested)
+                {
+                    await _continueBatch.Task.WaitAsync(token);
+                }
+            }
+        }
+        finally
+        {
+            _resourceBatch = null;
+            _continueBatch = null;
+            Refresh();
+        }
+    }
+
+    internal bool ToggleResourcePause()
+    {
+        if (_resourceBatch == null) return false;
+        if (_continueBatch == null)
+        {
+            _continueBatch = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            Stage = "已下载的资源会保留到本次任务结束。";
+            ActiveFiles = 0;
+            RemainingTime = null;
+            BytesPerSecond = 0;
+            _resourceBatch.Cancel();
+        }
+        else
+        {
+            Stage = "正在继续下载";
+            _continueBatch.TrySetResult();
+        }
+        Refresh();
+        return true;
+    }
+
+    internal void SetQueuePosition(int position, int length)
+    {
+        if (position == _queuePosition && length == _queueLength) return;
+        _queuePosition = position;
+        _queueLength = length;
+        Changed(nameof(DisplayState));
+        Changed(nameof(CanPause));
+        Changed(nameof(CanMoveEarlier));
+        Changed(nameof(CanMoveLater));
+        Changed(nameof(TransferStatus));
+    }
+
+    internal void UpdateRecovery(DownloadRecovery.Observation observation)
+    {
+        var waiting = observation.WaitingForNetwork;
+        var retries = observation.Retries;
+        if (_waitingForNetwork == waiting && _reportedRetries == retries) return;
+        _reportedRetries = retries;
+        _waitingForNetwork = waiting;
+        _networkLimit = FMCore.Downloads.FileDownloader.CurrentNetworkConcurrency;
+        Changed(nameof(DisplayState));
+        Changed(nameof(CanPause));
+        Changed(nameof(TransferStatus));
+        Changed(nameof(Speed));
+        Changed(nameof(DownloadDetails));
+    }
 
     // 一次写完进度快照再通知绑定，任务状态、按钮与会话都不随下载字节数刷新。
     internal void UpdateProgress(string stage, long bytes, long total, double speed, int completed, int count,
@@ -230,6 +342,11 @@ public sealed class PreviewTask(PreviewTaskKind kind, string name, string versio
         var transferChanged = Bytes != bytes || Total != total;
         var filesChanged = CompletedFiles != completed || TotalFiles != count;
         var speedChanged = BytesPerSecond != speed;
+        var limit = FMCore.Downloads.FileDownloader.CurrentNetworkConcurrency;
+        var retries = Volatile.Read(ref _fileRetries);
+        var activityChanged = ActiveFiles != active || limit != _networkLimit || _lastFileRetries != retries;
+        _lastFileRetries = retries;
+        _networkLimit = limit;
 
         Stage = stage;
         Bytes = bytes;
@@ -249,9 +366,16 @@ public sealed class PreviewTask(PreviewTaskKind kind, string name, string versio
         if (percent != Percent) Changed(nameof(Percent));
         if (wasIndeterminate != IsIndeterminate || Math.Floor(percent) != Math.Floor(Percent))
             Changed(nameof(ProgressLabel));
+        if (activityChanged && ShowDownloadDetails)
+        {
+            Changed(nameof(TransferStatus));
+            Changed(nameof(CanPause));
+        }
         if (ShowDownloadDetails) Changed(nameof(DownloadDetails));
     }
     private readonly HashSet<string> _downloadHosts = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, int>? _attempts;
+    private int _lastFileRetries;
     private string _downloadAttempt = "";
     private string _downloadNote = "";
 
@@ -262,10 +386,27 @@ public sealed class PreviewTask(PreviewTaskKind kind, string name, string versio
             if (_downloadHosts.Count < 10) _downloadHosts.Add(host);
     }
 
-    internal void RecordDownloadAttempt(string file, int attempt)
+    internal void RecordFileProgress(FMCore.Downloads.DownloadProgress progress)
     {
         lock (_downloadHosts)
+        {
+            if (_downloadHosts.Count < 10 && !string.IsNullOrWhiteSpace(progress.SourceHost))
+                _downloadHosts.Add(progress.SourceHost);
+            var file = progress.FilePath;
+            var attempt = progress.Attempt;
+            if (attempt <= 1)
+            {
+                _attempts?.Remove(file);
+                return;
+            }
+            // 每个分块都可能报告同一 attempt，只累计新观察到的尝试。
+            _attempts ??= new(StringComparer.OrdinalIgnoreCase);
+            var previous = _attempts.GetValueOrDefault(file, 1);
+            if (attempt <= previous) return;
+            _attempts[file] = attempt;
+            _fileRetries += attempt - previous;
             _downloadAttempt = $"{System.IO.Path.GetFileName(file)}（第 {attempt} 次下载尝试）";
+        }
     }
 
     internal void RecordDownloadNote(string note)
@@ -273,8 +414,21 @@ public sealed class PreviewTask(PreviewTaskKind kind, string name, string versio
         lock (_downloadHosts) _downloadNote = note;
     }
 
+    internal void FinishDownload()
+    {
+        lock (_downloadHosts) _attempts = null;
+        PauseRequested = false;
+        ActiveFiles = null;
+        RemainingTime = null;
+        BytesPerSecond = 0;
+    }
+
     internal void ResetDownloadDetails()
     {
+        PauseRequested = false;
+        _waitingForNetwork = false;
+        _lastFileRetries = _fileRetries = _reportedRetries = 0;
+        _networkLimit = FMCore.Downloads.FileDownloader.CurrentNetworkConcurrency;
         ActiveFiles = null;
         PeakActiveFiles = 0;
         RemainingTime = null;
@@ -282,6 +436,7 @@ public sealed class PreviewTask(PreviewTaskKind kind, string name, string versio
         lock (_downloadHosts)
         {
             _downloadHosts.Clear();
+            _attempts = null;
             _downloadAttempt = "";
             _downloadNote = "";
         }
@@ -293,9 +448,9 @@ public sealed class PreviewTask(PreviewTaskKind kind, string name, string versio
         {
             var lines = new List<string>();
             if (TotalFiles > 0) lines.Add($"当前阶段已处理 {CompletedFiles} / {TotalFiles} 项");
-            if (IsActive && ActiveFiles is { } active) lines.Add($"正在处理 {active} 个文件");
+            if (KnownRetries > 0) lines.Add($"本次已知重试 {KnownRetries} 次（含切换下载源）");
             if (PeakActiveFiles > 0) lines.Add($"本次最多并行处理 {PeakActiveFiles} 个文件");
-            if (IsActive && RemainingTime is { TotalSeconds: >= 1 } remaining)
+            if (IsActive && !_waitingForNetwork && RemainingTime is { TotalSeconds: >= 1 } remaining)
                 lines.Add(remaining.TotalMinutes < 1
                     ? $"预计还需 {Math.Ceiling(remaining.TotalSeconds)} 秒"
                     : $"预计还需 {Math.Ceiling(remaining.TotalMinutes)} 分钟");
@@ -325,13 +480,13 @@ public sealed class PreviewTask(PreviewTaskKind kind, string name, string versio
         }
     }
     public bool IsActive => State is "排队中" or "进行中";
-    public bool CanRetry => !ForgettingInstallation && (State is "失败" or "已取消" or "待继续");
-    public string RetryText => State == "待继续" ? "继续安装" : "重试";
+    public bool CanRetry => !ForgettingInstallation && (State is "失败" or "已取消" or "待继续" or "已暂停");
+    public string RetryText => State switch { "待继续" => "继续安装", "已暂停" => "继续", _ => "重试" };
     public bool CanForgetInstallation => Installation != null && !IsActive && !ForgettingInstallation;
     public bool ShowDownloadDetails => Kind is PreviewTaskKind.Install or PreviewTaskKind.Import or PreviewTaskKind.Resource or PreviewTaskKind.Repair;
     public bool HasBytes => Total > 0 || Bytes > 0;
     /// <summary>游戏进程已启动后只保留运行状态和关闭操作，不再显示启动或下载进度。</summary>
-    public bool ShowProgress => IsActive && !IsRunningGame;
+    public bool ShowProgress => IsActive && !IsRunningGame && !ResourcePaused;
     public bool IsIndeterminate => ShowProgress && Total <= 0 && TotalFiles<=0;
     public string CancelText => IsRunningGame ? "关闭游戏" : Kind == PreviewTaskKind.Launch ? "取消启动" : "取消";
     public double Percent => Total > 0 ? Math.Clamp(100d * Bytes / Total, 0, 100) : TotalFiles>0?Math.Clamp(100d*CompletedFiles/TotalFiles,0,100):0;
@@ -350,5 +505,5 @@ public sealed class PreviewTask(PreviewTaskKind kind, string name, string versio
             return Bytes > 0 ? "已下载 " + RuntimeSupport.FormatSize(Bytes) : "";
         }
     }
-    public string Speed => BytesPerSecond > 0 && IsActive ? RuntimeSupport.FormatSize(BytesPerSecond) + "/s" : "";
+    public string Speed => BytesPerSecond > 0 && IsActive && !_waitingForNetwork && !PauseRequested ? RuntimeSupport.FormatSize(BytesPerSecond) + "/s" : "";
 }

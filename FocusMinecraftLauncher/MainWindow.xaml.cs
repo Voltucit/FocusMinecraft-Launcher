@@ -49,6 +49,10 @@ public partial class MainWindow : FluentWindow
         Application.Current.SessionEnding += SystemSessionEnding;
         DataContext = _navigation;
         UpdateBarBackgrounds();
+        IsVisibleChanged += WindowVisibilityChanged;
+        _maintenance.Tick += MaintainPages;
+        _maintenance.Start();
+        UpdateResourcePolicy();
         PresentPage();
     }
 
@@ -316,6 +320,8 @@ public partial class MainWindow : FluentWindow
 
     private void SessionChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName is nameof(Session.LowPowerMode)
+            or nameof(Session.GameRunning) or nameof(Session.LaunchTask)) UpdateResourcePolicy();
         if (e.PropertyName == nameof(Preview.PreviewSession.HideBarBackgrounds)) UpdateBarBackgrounds();
         if (e.PropertyName == nameof(Preview.PreviewSession.AnimationsEnabled) && !_navigation.Session.AnimationsEnabled)
         {
@@ -351,17 +357,19 @@ public partial class MainWindow : FluentWindow
     private void PresentPage()
     {
         if (_navigation.SelectedItem is not { } selected) return;
+        TrackPage(selected.Page);
         if (!_pages.TryGetValue(selected.Page, out var page))
         {
             var session = _navigation.Session;
+            _retainedModels.Remove(selected.Page, out var retained);
             page = selected.Page switch
             {
                 MainPage.Home => new Features.Home.Views.HomePage { DataContext = new Features.Home.ViewModels.HomeViewModel(session, OpenAccountAdder, OpenOfflineAccountRename) },
-                MainPage.Accounts => new Features.Accounts.Views.AccountsPage { DataContext = new Features.Accounts.ViewModels.AccountsViewModel(session) },
-                MainPage.Downloads => new Features.Downloads.Views.DownloadsPage { DataContext = new Features.Downloads.ViewModels.DownloadsViewModel(session) },
-                MainPage.Multiplayer => new Features.Multiplayer.Views.MultiplayerPage { DataContext = new Features.Multiplayer.ViewModels.MultiplayerViewModel(session) },
+                MainPage.Accounts => new Features.Accounts.Views.AccountsPage { DataContext = retained ?? new Features.Accounts.ViewModels.AccountsViewModel(session) },
+                MainPage.Downloads => new Features.Downloads.Views.DownloadsPage { DataContext = retained ?? new Features.Downloads.ViewModels.DownloadsViewModel(session) },
+                MainPage.Multiplayer => new Features.Multiplayer.Views.MultiplayerPage { DataContext = retained ?? new Features.Multiplayer.ViewModels.MultiplayerViewModel(session) },
                 MainPage.Settings => new Features.Settings.Views.SettingsPage { DataContext = Settings },
-                MainPage.More => new Features.More.Views.MorePage { DataContext = new Features.More.ViewModels.MoreViewModel(session) },
+                MainPage.More => new Features.More.Views.MorePage { DataContext = retained ?? new Features.More.ViewModels.MoreViewModel(session) },
                 _ => throw new ArgumentOutOfRangeException(nameof(selected.Page))
             };
             _pages.Add(selected.Page, page);
@@ -479,6 +487,7 @@ public partial class MainWindow : FluentWindow
     protected override void OnStateChanged(EventArgs e)
     {
         base.OnStateChanged(e);
+        UpdateResourcePolicy();
         ThemeVisuals.SetWindowActive(this, WindowState != WindowState.Minimized);
         if (WindowState == WindowState.Minimized && ((App)Application.Current).Configuration.MinimizeToTray) MinimizeToBackground();
     }
@@ -498,7 +507,11 @@ public partial class MainWindow : FluentWindow
         _navigation.PropertyChanged -= NavigationChanged;
         _navigation.Session.NavigateRequested -= NavigateTo;
         _navigation.Session.PropertyChanged -= SessionChanged;
-        foreach(var disposable in _pages.Values.Select(page=>page.DataContext).OfType<IDisposable>())disposable.Dispose();
+        _maintenance.Stop();
+        _maintenance.Tick -= MaintainPages;
+        IsVisibleChanged -= WindowVisibilityChanged;
+        foreach (var disposable in _pages.Values.Select(page => page.DataContext)
+                     .Concat(_retainedModels.Values).OfType<IDisposable>()) disposable.Dispose();
         _navigation.Session.Dispose();
         ClearExitAnimations();
         Sidebar.BeginAnimation(WidthProperty, null);

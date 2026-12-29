@@ -11,7 +11,7 @@ public sealed class BackgroundImageStore(string configurationDirectory)
     private readonly string _directory = Path.GetFullPath(Path.Combine(configurationDirectory, "Backgrounds"));
     public sealed record ImportedImage(BitmapSource Image, string RelativePath, string DisplayName);
 
-    public Task<BitmapSource> LoadAsync(string relativePath, CancellationToken cancellationToken = default) => Task.Run(() =>
+    public Task<BitmapSource> LoadAsync(string relativePath, CancellationToken cancellationToken = default) => DecodedImages.DecodeAsync(() =>
     {
         cancellationToken.ThrowIfCancellationRequested();
         using var stream = File.OpenRead(Resolve(relativePath));
@@ -26,7 +26,7 @@ public sealed class BackgroundImageStore(string configurationDirectory)
         var extension = Path.GetExtension(source).ToLowerInvariant();
         if (extension is not (".png" or ".jpg" or ".jpeg" or ".bmp")) throw new NotSupportedException("不支持的图片格式。");
         await using var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, true);
-        var image = Decode(input);
+        var image = await DecodedImages.DecodeAsync(() => Decode(input), cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         Directory.CreateDirectory(_directory);
         var relativePath = "Backgrounds/" + Guid.NewGuid().ToString("N") + extension;

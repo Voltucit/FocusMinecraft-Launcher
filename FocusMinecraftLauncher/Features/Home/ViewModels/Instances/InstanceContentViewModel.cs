@@ -11,6 +11,7 @@ using FocusMinecraftLauncher.Common;
 using FocusMinecraftLauncher.Features.Downloads.Models;
 using FocusMinecraftLauncher.Infrastructure.Runtime;
 using FocusMinecraftLauncher.Preview;
+using FocusMinecraftLauncher.Presentation;
 namespace FocusMinecraftLauncher.Features.Home.ViewModels.Instances;
 
 /// <summary>实例内的 Mod、资源包与光影包共用的文件列表；只从归档元数据展示版本，不根据文件名声明兼容性。</summary>
@@ -571,15 +572,13 @@ public enum InstanceContentKind{Mod,ResourcePack,Shader}
 /// <summary>按文件路径缓存资源包与光影包的封面，文件改动后自动失效。</summary>
 internal static class PackIconCache
 {
-    private static readonly Dictionary<string,(long Ticks,long Length,ImageSource Image)> Cached=new(StringComparer.OrdinalIgnoreCase);
+
     public static ImageSource? Get(string path)
     {
         try
         {
             var info=new FileInfo(path);
-            if(!Cached.TryGetValue(path,out var entry))return null;
-            if(entry.Ticks!=info.LastWriteTimeUtc.Ticks||entry.Length!=info.Length)return null;
-            return entry.Image;
+            return DecodedImages.Get<BitmapSource>(ImageArea.PackIcon, (path, info.LastWriteTimeUtc.Ticks, info.Length));
         }
         catch(Exception error) when(error is IOException or UnauthorizedAccessException){return null;}
     }
@@ -588,8 +587,8 @@ internal static class PackIconCache
         try
         {
             var info=new FileInfo(path);
-            if(Cached.Count>=200)Cached.Clear();
-            Cached[path]=(info.LastWriteTimeUtc.Ticks,info.Length,image);
+            if (image is BitmapSource bitmap)
+                DecodedImages.Put(ImageArea.PackIcon, (path, info.LastWriteTimeUtc.Ticks, info.Length), bitmap);
         }
         catch(Exception error) when(error is IOException or UnauthorizedAccessException){}
     }

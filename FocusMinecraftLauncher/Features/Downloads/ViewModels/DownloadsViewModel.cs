@@ -304,10 +304,27 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
         finally { _loadingVanilla = false; }
     }
     private void BackFromDetail() { _navigationRevision++; _detail = _detailTrail.TryPop(out var previous) ? previous : null; RefreshRoute(); }
-    /// <summary>只保留最近打开的详情，避免长期浏览后把每个项目的文件分组都留在内存里。</summary>
-    private void TrimDetailCache()
+    internal void TrimIdleResources()
     {
-        const int limit=12;
+        TrimDetailCache(0);
+        // 搜索历史和项目目录可能各自留有图片。保留用户返回后立即可见的项目及其前置。
+        var keep = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var entry in _categories.Values.SelectMany(category => category.PageItems)
+                     .Concat(_details.Values.Select(detail => detail.Entry))
+                     .Concat(_entries.Values.Where(item => item.IsExpanded)))
+        {
+            keep.Add(entry.Project.Id);
+            foreach (var dependency in entry.Dependencies) keep.Add(dependency.Project.Id);
+        }
+
+        foreach (var project in _catalog.Projects.Concat(_entries.Values.Select(entry => entry.Project)))
+            if (!keep.Contains(project.Id) && !string.IsNullOrEmpty(project.IconUrl))
+                project.LoadedImage = null;
+    }
+
+    /// <summary>只保留最近打开的详情，避免长期浏览后把每个项目的文件分组都留在内存里。</summary>
+    private void TrimDetailCache(int limit = 12)
+    {
         if(_details.Count<=limit)return;
         var keep=new HashSet<string>(_detailTrail.Select(item=>item.Project.Id),StringComparer.Ordinal);
         if(_detail!=null)keep.Add(_detail.Project.Id);

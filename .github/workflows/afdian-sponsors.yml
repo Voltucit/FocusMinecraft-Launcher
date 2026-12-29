@@ -1,0 +1,56 @@
+name: 同步爱发电本月发电者
+
+on:
+  schedule:
+    - cron: '7 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: afdian-sponsors
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'Voltucit/FocusMinecraft-Launcher' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 获取本月发电者
+        id: list
+        shell: pwsh
+        env:
+          AFDIAN_USER_ID: ${{ secrets.AFDIAN_USER_ID }}
+          AFDIAN_API_TOKEN: ${{ secrets.AFDIAN_API_TOKEN }}
+        run: |
+          if (!$env:AFDIAN_USER_ID -or !$env:AFDIAN_API_TOKEN) {
+              Write-Warning '请在 Actions Secrets 中配置 AFDIAN_USER_ID 和 AFDIAN_API_TOKEN。'
+              return
+          }
+          ./Build/Sync-AfdianSponsors.ps1 -OutputPath (Join-Path $env:RUNNER_TEMP 'sponsors.json')
+          'ready=true' >> $env:GITHUB_OUTPUT
+
+      - name: 仅发布公开名单到独立分支
+        if: steps.list.outputs.ready == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          branch=afdian-sponsors
+          remote=$(git ls-remote --heads origin "refs/heads/$branch")
+          if [[ -n "$remote" ]]; then
+            git fetch --no-tags --depth=1 origin "refs/heads/$branch"
+            git switch -c "$branch" FETCH_HEAD
+          else
+            git switch --orphan "$branch"
+          fi
+          cp "$RUNNER_TEMP/sponsors.json" sponsors.json
+          git add -- sponsors.json
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m '更新本月发电者名单'
+          git push origin "HEAD:refs/heads/$branch"

@@ -64,7 +64,7 @@ public static class MirrorGate
             {
                 wait = DownloadRecovery.Backoff(attempt);
             }
-            await Task.Delay(wait, token);
+            await DownloadRecovery.WaitForRetryAsync(wait, token);
         }
     }
 

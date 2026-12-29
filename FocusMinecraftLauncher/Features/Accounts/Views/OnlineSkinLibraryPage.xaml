@@ -145,10 +145,11 @@
                 <ListBox x:Name="Gallery" Grid.Row="1" Margin="-4,-4,-4,0" Template="{StaticResource SkinLibraryListTemplate}"
                          ItemsSource="{Binding Items}" SelectedItem="{Binding Selected, Mode=TwoWay}" ItemContainerStyle="{StaticResource SkinCard}"
                          IsSynchronizedWithCurrentItem="False" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                         ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.CanContentScroll="False"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.CanContentScroll="True"
+                         VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel"
                          AutomationProperties.Name="LittleSkin 搜索结果" KeyboardNavigation.DirectionalNavigation="Contained">
                     <ListBox.ItemsPanel>
-                        <ItemsPanelTemplate><WrapPanel ItemWidth="148" SizeChanged="ResizeGallery"/></ItemsPanelTemplate>
+                        <ItemsPanelTemplate><accounts:SkinGalleryPanel CardWidth="146" RangeChanged="GalleryChanged"/></ItemsPanelTemplate>
                     </ListBox.ItemsPanel>
                     <ListBox.ItemTemplate>
                         <DataTemplate>

@@ -20,7 +20,7 @@ public sealed partial class PreviewSession
     private readonly Dictionary<PreviewTask,Task> _executions = [];
     private readonly Dictionary<PreviewTask, Func<PreviewTask, CancellationToken, Task>> _retryOperations = [];
     private readonly System.Collections.Concurrent.ConcurrentDictionary<PreviewTask, string> _taskStages = new();
-    private readonly Dictionary<string, SemaphoreSlim> _rootWriters = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, InstallationWriter> _rootWriters = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _incomplete = new(StringComparer.OrdinalIgnoreCase);
     private int _refreshRevision;
     private bool _instanceRefreshPending;
@@ -382,11 +382,7 @@ public sealed partial class PreviewSession
         // 诊断阶段不受进度节流和 UI 调度延迟影响；批量下载不能把最近进度文件认作失败文件。
         var stageChanged = !_taskStages.TryGetValue(task, out var lastStage) || lastStage != stage;
         _taskStages[task] = stage;
-        if (file != null)
-        {
-            task.RecordDownloadHost(file.SourceHost);
-            if (file.Attempt > 1) task.RecordDownloadAttempt(file.FilePath, file.Attempt);
-        }
+        if (file != null) task.RecordFileProgress(file);
         var now=Environment.TickCount64;
         var batchComplete = batch is { ActiveFiles: 0 } && batch.CompletedFiles == batch.TotalFiles;
         if (!(stageChanged && batch == null && file == null) && !batchComplete
@@ -394,9 +390,10 @@ public sealed partial class PreviewSession
         _progressTimes[task]=now;
         PostUi(() =>
         {
-            if (!task.IsActive || !_taskStages.TryGetValue(task, out var currentStage) || currentStage != stage) return;
+            if (!task.IsActive || task.ResourcePaused || task.PauseRequested || !_taskStages.TryGetValue(task, out var currentStage) || currentStage != stage) return;
             int? active = batch is { PeakActiveFiles: > 0 } ? batch.ActiveFiles
-                : file is { AlreadyPresent: false } ? 1 : null;
+                : file == null ? null
+                : file.AlreadyPresent || file.TotalBytes > 0 && file.DownloadedBytes >= file.TotalBytes ? 0 : 1;
             task.UpdateProgress(stage,
                 batch?.ProcessedBytes ?? file?.DownloadedBytes ?? 0,
                 batch?.TotalBytes ?? file?.TotalBytes ?? 0,
@@ -433,6 +430,11 @@ public sealed partial class PreviewSession
         if (previousFailure is { Reason.Length: > 0 }) task.RecordDownloadNote("上次未能完成：" + previousFailure.Reason);
         task.State = "进行中"; task.Error = ""; task.Failure = null; task.Stage = "正在准备"; _taskStages[task] = task.Stage; task.Bytes = task.Total = 0;task.CompletedFiles=task.TotalFiles=0; task.Refresh(); Signal();
         var retryAfterJavaGuide = false;
+        using var recovery = task.ShowDownloadDetails ? new DownloadRecovery.Observation(update => PostUi(() =>
+        {
+            if (_operations.TryGetValue(task, out var current) && current == cancellation && !current.IsCancellationRequested)
+                task.UpdateRecovery(update);
+        })) : null;
         try
         {
             if (configureJava != null)
@@ -458,11 +460,19 @@ public sealed partial class PreviewSession
                 cancellation.Token.ThrowIfCancellationRequested();
             }
             await run(task, cancellation.Token);
-            cancellation.Token.ThrowIfCancellationRequested();
+            // 如果暂停恰好赶上最后一次提交，正常返回的任务已经完成。
+            if (!task.PauseRequested) cancellation.Token.ThrowIfCancellationRequested();
             task.State = "已完成";
             if (!task.IsRunningGame) task.Stage = "已完成";
         }
-        catch (OperationCanceledException error) when(cancellation.IsCancellationRequested || error is UserCanceledOperationException) { task.State = "已取消"; task.Stage = "已取消"; }
+        catch (OperationCanceledException error) when (cancellation.IsCancellationRequested || error is UserCanceledOperationException)
+        {
+            task.State = task.PauseRequested ? "已暂停" : "已取消";
+            task.Stage = task.PauseRequested
+                ? "继续时会重新检查文件，未完成的文件需要重新下载。"
+                : "已取消";
+            if (task.PauseRequested && task.Installation != null) UpdateInstallationQueue();
+        }
         catch (JavaNotFoundException error)
         {
             await SetTaskFailureAsync(task, error, notify: configureJava != null);
@@ -475,7 +485,12 @@ public sealed partial class PreviewSession
         }
         finally
         {
-            _operations.Remove(task); _progressTimes.TryRemove(task,out _); _taskStages.TryRemove(task, out _); task.IsRunningGame = false; task.BytesPerSecond = 0;
+            if (recovery != null) task.UpdateRecovery(recovery);
+            task.FinishDownload();
+            _operations.Remove(task);
+            _progressTimes.TryRemove(task, out _);
+            _taskStages.TryRemove(task, out _);
+            task.IsRunningGame = false;
             task.Refresh(); Log(task.Name + "：" + task.State); Signal();
             if (task.Kind is PreviewTaskKind.Resource or PreviewTaskKind.Repair or PreviewTaskKind.Import or PreviewTaskKind.Install)
                 NotifyInstanceContentChanged(task.Root, task.InstanceId);
@@ -496,6 +511,23 @@ public sealed partial class PreviewSession
             try { await removal; }
             catch (Exception error) { Log("等待删除游戏结束：" + RuntimeSupport.Error(error)); }
     }
+    private void MoveQueuedTask(PreviewTask? task, int delta)
+    {
+        if (task is { QueuePosition: > 0 } && _rootWriters.TryGetValue(task.Root, out var writer))
+            writer.Move(task, delta);
+    }
+
+    // 核心没有挂起流的接口。仅在可重放的下载和排队期间停止，等原任务清理完才允许继续。
+    private void Pause(PreviewTask? task)
+    {
+        if (task is not { CanPause: true } || !_operations.TryGetValue(task, out var cancellation)
+            || cancellation.IsCancellationRequested) return;
+        if (task.ToggleResourcePause()) return;
+        task.PauseRequested = true;
+        task.Refresh();
+        cancellation.Cancel();
+    }
+
     private void Cancel(PreviewTask? task)
     {
         if (task == null || !_operations.TryGetValue(task, out var cancellation)) return;
@@ -569,9 +601,9 @@ public sealed partial class PreviewSession
         var (root, name, game, loader, loaderVersion, optifine) =
             (plan.Root, plan.TargetId, plan.Game, plan.Loader, plan.LoaderVersion, plan.OptiFine);
         task.DownloadSourceSetting = FileSource.Name;
-        if (!_rootWriters.TryGetValue(root, out var writer)) _rootWriters[root] = writer = new(1, 1);
+        if (!_rootWriters.TryGetValue(root, out var writer)) _rootWriters[root] = writer = new();
         Report(task, "等待游戏目录可用");
-        await writer.WaitAsync(token);
+        await writer.WaitAsync(task, token);
         var baseExisted = File.Exists(Path.Combine(root, "versions", game, game + ".json"));
         try
         {

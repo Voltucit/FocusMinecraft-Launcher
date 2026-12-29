@@ -140,7 +140,7 @@ public sealed partial class PreviewSession
                 {Cancel(task);token.ThrowIfCancellationRequested();}
             }
             await ResourceFileInstaller.ApplyAsync(selected,plan,client,_configuration.ConfigDirectory,
-                (stage,progress)=>Report(task,stage,progress),token,DownloadConcurrency,task.RecordDownloadHost);
+                (stage,progress)=>Report(task,stage,progress),token,DownloadConcurrency,task.RecordDownloadHost,task);
             NotifyTask(choice.File.Filename + "下载完成", false);
         });
     }
@@ -194,9 +194,10 @@ public sealed partial class PreviewSession
                     pending.Enqueue(CurseForgeItem(dependency.ModId,best,item.Section));
                 }
             }
-            var completedDownloads = await DownloadRecovery.BatchAsync(DownloadConcurrency, threads =>
-                FileDownloader.DownloadManyAsync(downloads, threads, p => Report(task, "下载资源与必需前置", p), token),
-                token, message => Report(task, message));
+            var completedDownloads = await task.RunResourceBatchAsync(ct =>
+                DownloadRecovery.BatchAsync(DownloadConcurrency, threads =>
+                    FileDownloader.DownloadManyAsync(downloads, threads, p => Report(task, "下载资源与必需前置", p), ct),
+                    ct, message => Report(task, message)), token);
             foreach (var result in completedDownloads) task.RecordDownloadHost(result.SourceHost);
             NotifyTask(file.FileName+"下载完成",false);
         });
@@ -284,11 +285,11 @@ public sealed partial class PreviewSession
         timing.Enter("检查手动资源");
         manifest = await ResolveManualPackFilesAsync(request, manifest, task, token);
         timing.Enter("等待目录");
-        if(!_rootWriters.TryGetValue(root,out var writer))_rootWriters[root]=writer=new(1,1);
+        if(!_rootWriters.TryGetValue(root,out var writer))_rootWriters[root]=writer=new();
         Report(task, "等待游戏目录可用");
         using var prefetch = CancellationTokenSource.CreateLinkedTokenSource(token);
         Task<IReadOnlySet<PackFile>>? pending = null;
-        await writer.WaitAsync(token);
+        await writer.WaitAsync(task, token);
         var writerHeld = true;
         var baseExisted = File.Exists(Path.Combine(root, "versions", manifest.Minecraft, manifest.Minecraft + ".json"));
         try
@@ -303,11 +304,7 @@ public sealed partial class PreviewSession
             var bundledJava = await Task.Run(() => ModpackArchive.PrepareBundledJavaAsync(overrides, manifest, instance, javaOptions,
                 DownloadConcurrency, p => Report(task, "准备整合包自带的 Java", p), token), token);
             var profile = Path.Combine(instance.Folder, instanceName + ".json");
-            void RecordFile(DownloadProgress progress)
-            {
-                task.RecordDownloadHost(progress.SourceHost);
-                if (progress.Attempt > 1) task.RecordDownloadAttempt(progress.FilePath, progress.Attempt);
-            }
+            void RecordFile(DownloadProgress progress) => task.RecordFileProgress(progress);
 
             var showDownloads = false;
             task.DownloadSourceSetting = CommunitySource.Current.Name;
@@ -377,7 +374,7 @@ public sealed partial class PreviewSession
                     writer.Release(); writerHeld = false;
                     manifest = await ResolveManualPackFilesAsync(request, manifest, task, token, error.Files);
                     Report(task, "等待游戏目录可用");
-                    await writer.WaitAsync(token); writerHeld = true;
+                    await writer.WaitAsync(task, token); writerHeld = true;
                 }
             }
             timing.Enter("保存配置和刷新实例");

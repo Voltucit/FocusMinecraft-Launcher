@@ -24,7 +24,7 @@ public static class UpdateProduct
         return version.Contains("+hotfix.", StringComparison.Ordinal) ? version : version.Split('+')[0];
     }
 
-    public static string DisplayVersion(string version) => version.Replace("+hotfix.", " 修订 ", StringComparison.Ordinal);
+    public static string DisplayVersion(string version) => version.Replace("+hotfix.", ".", StringComparison.Ordinal);
 
     public static string PublicKey(Assembly assembly)
     {

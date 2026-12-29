@@ -55,11 +55,10 @@ public partial class OnlineSkinLibraryPage : UserControl, IDisposable
         menu.IsOpen = true;
     }
 
-    private void ResizeGallery(object sender, SizeChangedEventArgs e)
+    private void GalleryChanged(object sender, RoutedEventArgs e)
     {
-        if (sender is not WrapPanel panel || !e.WidthChanged || e.NewSize.Width < 1) return;
-        var columns = Math.Max(1, Math.Floor(e.NewSize.Width / 146));
-        panel.ItemWidth = Math.Floor(e.NewSize.Width / columns);
+        if (sender is Controls.SkinGalleryPanel panel)
+            _library.ShowThumbnails(panel.First, panel.End);
     }
 
     private void ReturnToAccounts(object sender, RoutedEventArgs e)

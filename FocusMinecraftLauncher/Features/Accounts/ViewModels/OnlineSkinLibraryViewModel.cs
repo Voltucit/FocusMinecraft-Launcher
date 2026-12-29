@@ -65,6 +65,8 @@ internal sealed class OnlineSkinLibraryViewModel : ObservableObject, IDisposable
     private readonly CancellationTokenSource _lifetime = new();
     private CancellationTokenSource? _pageRequest, _previewRequest;
     private static readonly SemaphoreSlim ThumbnailSlots = new(3);
+    private readonly Dictionary<OnlineSkinItem, CancellationTokenSource> _requests = [];
+    private HashSet<OnlineSkinItem> _visible = [];
     private int _page, _model, _order;
     private bool _hasNext, _loading, _saving, _previewFailed;
     private string _query = "", _keyword = "", _listMessage = "", _previewMessage = "", _notice = "";
@@ -218,14 +220,11 @@ internal sealed class OnlineSkinLibraryViewModel : ObservableObject, IDisposable
             if (surprise) Random.Shared.Shuffle(candidates);
             Items = candidates.Select(skin => new OnlineSkinItem(skin)
             {
-                Local = _local.GetValueOrDefault(skin.Id),
-                Thumbnail = State.Online.Get(skin.Id)
+                Local = _local.GetValueOrDefault(skin.Id)
             }).ToArray();
             ListMessage = Items.Count > 0 ? "" : _hasNext || _page > 1 ? "本页没有匹配的皮肤，可以翻页或调整筛选条件。" : "没有找到皮肤，请更换关键词或筛选条件。";
             Selected = (restore ? Items.FirstOrDefault(x => x.Skin.Id == State.OnlineSelection) : null) ?? Items.FirstOrDefault();
             RestoreOffset?.Invoke(restore ? State.OnlineOffset : 0);
-            foreach (var item in Items)
-                if (item.Thumbnail == null) _ = LoadThumbnailAsync(item, token);
         }
         catch (Exception error) when (IsExpected(error))
         {
@@ -241,8 +240,34 @@ internal sealed class OnlineSkinLibraryViewModel : ObservableObject, IDisposable
         }
     }
 
-    private async Task LoadThumbnailAsync(OnlineSkinItem item, CancellationToken token)
+    internal void ShowThumbnails(int first, int end)
     {
+        if (_pageRequest == null || _pageRequest.IsCancellationRequested) return;
+        var next = new HashSet<OnlineSkinItem>();
+        for (int index = first; index < Math.Min(end, Items.Count); index++) next.Add(Items[index]);
+        foreach (var item in _visible)
+        {
+            if (next.Contains(item)) continue;
+            if (_requests.Remove(item, out var old)) old.Cancel();
+            item.Thumbnail = null;
+        }
+        _visible = next;
+        foreach (var item in next)
+        {
+            if (item.Thumbnail != null || item.Placeholder.Length > 0 || _requests.ContainsKey(item)) continue;
+            if (Presentation.DecodedImages.Get<BitmapSource>(Presentation.ImageArea.OnlineSkin, item.Skin.Id) is { } cached) item.Thumbnail = cached;
+            else
+            {
+                var request = CancellationTokenSource.CreateLinkedTokenSource(_pageRequest.Token);
+                _requests.Add(item, request);
+                _ = LoadThumbnailAsync(item, request);
+            }
+        }
+    }
+
+    private async Task LoadThumbnailAsync(OnlineSkinItem item, CancellationTokenSource request)
+    {
+        var token = request.Token;
         try
         {
             await ThumbnailSlots.WaitAsync(token);
@@ -251,13 +276,18 @@ internal sealed class OnlineSkinLibraryViewModel : ObservableObject, IDisposable
                 var thumbnail = await LittleSkinService.ThumbnailAsync(item.Skin.Id, token);
                 if (token.IsCancellationRequested) return;
                 item.Thumbnail = thumbnail;
-                State.Online.Put(item.Skin.Id, thumbnail);
+                Presentation.DecodedImages.Put(Presentation.ImageArea.OnlineSkin, item.Skin.Id, thumbnail);
             }
             finally { ThumbnailSlots.Release(); }
         }
         catch (Exception error) when (IsExpected(error))
         {
             if (!token.IsCancellationRequested) item.Placeholder = "点此试穿";
+        }
+        finally
+        {
+            if (_requests.GetValueOrDefault(item) == request) _requests.Remove(item);
+            request.Dispose();
         }
     }
 

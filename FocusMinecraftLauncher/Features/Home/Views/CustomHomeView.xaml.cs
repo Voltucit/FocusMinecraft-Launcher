@@ -55,11 +55,37 @@ public partial class CustomHomeView : UserControl
         LayoutArea.SizeChanged += (_, _) => Editor.MaxWidth = Math.Max(316, LayoutArea.ActualWidth - 320);
         Editor.IsVisibleChanged += (_, _) => { if (Editor.IsVisible) ClosePanels(); };
         _draftTimer.Tick += SaveDraft;
-        IsVisibleChanged += (_, e) => { if (e.NewValue is false) EndPreview(); };
+        IsVisibleChanged += (_, e) =>
+        {
+            if (e.NewValue is false) EndPreview();
+            else QueueViewportCheck();
+        };
         TileScroll.ScrollChanged += (_, e) =>
         {
+            if (e.OriginalSource != TileScroll) return;
             if (e.ViewportWidthChange != 0 || e.ViewportHeightChange != 0) SizeWorkspace();
+            QueueViewportCheck();
         };
+    }
+
+    // 滚动和缩放可能在同一轮布局中连续触发。布局完成后统一判断，包含编辑器缩放和部分可见的组件。
+    private bool _viewportQueued;
+    private void QueueViewportCheck()
+    {
+        if (_viewportQueued || !IsLoaded) return;
+        _viewportQueued = true;
+        Dispatcher.InvokeAsync(() =>
+        {
+            _viewportQueued = false;
+            if (!IsLoaded || !TileScroll.IsVisible) return;
+            var viewport = new Rect(0, 0, TileScroll.ViewportWidth, TileScroll.ViewportHeight);
+            foreach (var frame in Frames)
+            {
+                if (!frame.IsDescendantOf(TileScroll)) continue;
+                var bounds = frame.TransformToAncestor(TileScroll).TransformBounds(new Rect(frame.RenderSize));
+                TileWidget.SetViewportActive(frame, bounds.IntersectsWith(viewport));
+            }
+        }, System.Windows.Threading.DispatcherPriority.Loaded);
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -67,7 +93,7 @@ public partial class CustomHomeView : UserControl
         if (DataContext is not HomeViewModel vm) return;
         vm.Session.PropertyChanged -= LayoutChanged;
         vm.Session.PropertyChanged += LayoutChanged;
-        try { LoadWorkspace(); }
+        try { LoadWorkspace(); QueueViewportCheck(); }
         catch (Exception error) { vm.FallbackHome(error); }
     }
 
@@ -145,6 +171,7 @@ public partial class CustomHomeView : UserControl
                 ? (_editingFrame == null ? Frames.Count : Frames.IndexOf(_editingFrame))
                 : Frames.IndexOf(item);
             SetFrameLayer(item,index);
+            if (item != Sample) QueueViewportCheck();
         }
         element.IsHitTestVisible = element != Sample && (IsEditing || tile.Flag("visible",true) && tile.Flag("mouse",true));
         if (IsEditing && element is ContentControl frame && frame.IsLoaded) FitHandles(frame);
@@ -226,7 +253,12 @@ public partial class CustomHomeView : UserControl
     private ContentControl AddFrame(HomeTile tile)
     {
         var frame = new ContentControl { Focusable = false, Template = (ControlTemplate)FindResource("TileFrame") };
-        frame.Loaded += (_,_) => { if (IsEditing) FitHandles(frame); };
+        TileWidget.SetViewportActive(frame, false);
+        frame.Loaded += (_,_) =>
+        {
+            if (IsEditing) FitHandles(frame);
+            QueueViewportCheck();
+        };
         Frames.Add(frame);
         UpdateFrame(frame,tile);
         Board.Children.Add(frame);

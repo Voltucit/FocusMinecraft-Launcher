@@ -27,7 +27,8 @@
                 </Expander>
             </StackPanel>
         </ui:SettingRow>
-        <Expander Header="特别鸣谢" Margin="0,12,0,0" Visibility="{Binding HasAcknowledgments, Converter={StaticResource BoolVisibility}}">
+        <Expander x:Name="Thanks" Header="特别鸣谢" Margin="0,12,0,0"
+                  Expanded="ThanksChanged" Collapsed="ThanksChanged">
             <StackPanel Margin="0,8,0,16">
                 <!-- 条目数据在 MoreViewModel.Acknowledgments 里添加，那里留了一行可直接复制的示例。
                      每个条目按“头像 → 名字 → 介绍 → 个人主页”显示；主页为空时不显示右侧按钮。 -->
@@ -57,6 +58,62 @@
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
+                <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource SubtleBorder}" Padding="0,16,0,0" Margin="0,8,0,0">
+                    <StackPanel>
+                        <TextBlock Text="本月发电者（爱发电）" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                        <TextBlock Text="{Binding Sponsors.Status}" Style="{StaticResource Muted}" TextWrapping="Wrap"
+                                   Visibility="{Binding Sponsors.Status, Converter={StaticResource TextVisibility}}"
+                                   AutomationProperties.LiveSetting="Polite"/>
+                        <ItemsControl ItemsSource="{Binding Sponsors.Members}" HorizontalAlignment="Left"
+                                      AutomationProperties.Name="本月发电者">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate><UniformGrid Columns="8"/></ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Viewbox StretchDirection="DownOnly" Margin="0,0,8,8">
+                                        <Border Width="48" Height="48" Padding="2" CornerRadius="24" BorderThickness="2"
+                                                Focusable="True" FocusVisualStyle="{x:Null}" Background="Transparent"
+                                                AutomationProperties.Name="{Binding Label}" ToolTip="{Binding Label}"
+                                                ToolTipService.InitialShowDelay="200" ToolTipService.ShowsToolTipOnKeyboardFocus="True">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="BorderBrush" Value="Transparent"/>
+                                                    <Style.Triggers>
+                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource AccentText}"/>
+                                                        </Trigger>
+                                                        <Trigger Property="IsKeyboardFocused" Value="True">
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource AccentText}"/>
+                                                        </Trigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <Grid>
+                                                <Ellipse Fill="{DynamicResource ControlHover}"/>
+                                                <TextBlock Text="{Binding Initial}" HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="SemiBold">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding Avatar}" Value="{x:Null}">
+                                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                                <Ellipse RenderOptions.BitmapScalingMode="HighQuality">
+                                                    <Ellipse.Fill><ImageBrush ImageSource="{Binding Avatar}" Stretch="UniformToFill"/></Ellipse.Fill>
+                                                </Ellipse>
+                                            </Grid>
+                                        </Border>
+                                    </Viewbox>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
             </StackPanel>
         </Expander>
         <Expander Header="本次日志" Margin="0,8,0,0"><Grid Margin="0,8,0,16"><ListBox ItemsSource="{Binding Session.Logs}" MaxHeight="240" AutomationProperties.Name="启动器事件日志"><ListBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap" Style="{StaticResource Caption}"/></DataTemplate></ListBox.ItemTemplate></ListBox><TextBlock Text="暂无日志" Style="{StaticResource Muted}" Visibility="{Binding Session.Logs.Count, Converter={StaticResource ZeroVisibility}}"/></Grid></Expander>

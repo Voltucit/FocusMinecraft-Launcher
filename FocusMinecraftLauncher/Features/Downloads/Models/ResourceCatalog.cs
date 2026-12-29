@@ -5,6 +5,7 @@ using System.Net.Http;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using FocusMinecraftLauncher.Infrastructure.Runtime;
+using FocusMinecraftLauncher.Presentation;
 using FMCore.ModsResources;
 
 namespace FocusMinecraftLauncher.Features.Downloads.Models;
@@ -346,11 +347,10 @@ public static class RemoteArtwork
 {
     private static readonly HttpClient Client = new() { Timeout = TimeSpan.FromSeconds(20), MaxResponseContentBufferSize = 16 * 1024 * 1024 };
     static RemoteArtwork() => Client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", Infrastructure.Runtime.CommunitySource.UserAgent);
-    private const int CacheLimit = 64;
+
     private static readonly object CacheGate = new();
     private static readonly Dictionary<string, Task<ImageSource?>> Pending = [];
-    private static readonly Dictionary<string, LinkedListNode<(string Key, ImageSource Image)>> Cache = [];
-    private static readonly LinkedList<(string Key, ImageSource Image)> RecentImages = [];
+
     /// <summary>一页列表会同时出现几十张缩略图，单独限流，不跟接口请求抢同一条通道。</summary>
     private static readonly SemaphoreSlim Slots = new(6, 6);
     /// <summary>只接受 HTTPS 图片，后台解码并冻结；按目标宽度缓存，列表用缩略图、详情页才解码大图。</summary>
@@ -363,12 +363,7 @@ public static class RemoteArtwork
         Task<ImageSource?> load;
         lock (CacheGate)
         {
-            if (Cache.TryGetValue(key, out var cached))
-            {
-                RecentImages.Remove(cached);
-                RecentImages.AddFirst(cached);
-                return cached.Value.Image;
-            }
+            if (DecodedImages.Get<BitmapSource>(ImageArea.Community, key) is { } cached) return cached;
             // 带取消令牌的调用保留独立生命周期，列表与详情共用同尺寸的在途请求。
             if (!token.CanBeCanceled && Pending.TryGetValue(key, out var pending)) load = pending;
             else
@@ -391,7 +386,7 @@ public static class RemoteArtwork
         try
         {
             var diskKey = "icon:" + key;
-            var image = await Task.Run(() =>
+            var image = await DecodedImages.DecodeAsync(() =>
             {
                 var bytes = CommunityCache.ReadBytes(diskKey, TimeSpan.FromDays(7));
                 if (bytes is not { Length: > 0 }) return null;
@@ -405,22 +400,13 @@ public static class RemoteArtwork
             if (image == null)
             {
                 var bytes = await FetchAsync(uri, token).ConfigureAwait(false);
-                image = await Task.Run(() => Decode(bytes, width), token).ConfigureAwait(false);
+                image = await DecodedImages.DecodeAsync(() => Decode(bytes, width), token).ConfigureAwait(false);
                 if (bytes.Length <= 512 * 1024)
                     _ = Task.Run(() => CommunityCache.WriteBytes(diskKey, bytes));
             }
 
-            lock (CacheGate)
-            {
-                if (Cache.TryGetValue(key, out var cached))
-                    RecentImages.Remove(cached);
-                Cache[key] = RecentImages.AddFirst((key, image));
-                if (Cache.Count > CacheLimit && RecentImages.Last is { } oldest)
-                {
-                    Cache.Remove(oldest.Value.Key);
-                    RecentImages.RemoveLast();
-                }
-            }
+            token.ThrowIfCancellationRequested();
+            DecodedImages.Put(ImageArea.Community, key, image);
             return image;
         }
         catch (Exception error) when (error is HttpRequestException or OperationCanceledException || IsInvalidImage(error))
@@ -429,17 +415,10 @@ public static class RemoteArtwork
         }
     }
 
-    private static BitmapImage Decode(byte[] bytes, int width)
+    private static BitmapSource Decode(byte[] bytes, int width)
     {
         using var stream = new MemoryStream(bytes, writable: false);
-        var bitmap = new BitmapImage();
-        bitmap.BeginInit();
-        bitmap.CacheOption = BitmapCacheOption.OnLoad;
-        bitmap.DecodePixelWidth = width;
-        bitmap.StreamSource = stream;
-        bitmap.EndInit();
-        bitmap.Freeze();
-        return bitmap;
+        return BackgroundImageStore.Decode(stream, width);
     }
 
     private static bool IsInvalidImage(Exception error) =>

@@ -5,7 +5,7 @@ SPDX-License-Identifier: GPL-3.0-only
 FMLauncher and its updater are free software. You may redistribute and
 modify them under version 3 only of the GNU General Public License as
 published by the Free Software Foundation. They come without any warranty.
-See LICENSE in the repository or FMLauncher.LICENSE.txt in the release ZIP.
+See LICENSE in the repository.
 
 For the corresponding source and build scripts, select the matching
 release and download its Source code (zip) at

@@ -252,6 +252,7 @@ public static class RuntimeSupport
     internal static async Task<(long Before, long After, bool Trimmed)> TrimLauncherMemoryAsync()
     {
         var before = Environment.WorkingSet;
+        Presentation.DecodedImages.Trim();
         var trimmed = await Task.Run(() =>
         {
             ReleaseLauncherMemory();
