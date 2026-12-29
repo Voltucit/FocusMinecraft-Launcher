@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using FocusMinecraftLauncher.Features.More.ViewModels;
 namespace FocusMinecraftLauncher.Features.More.Views;
 /// <summary>仅处理页面自适应布局；数据和交互命令由 ViewModel 提供。</summary>
@@ -29,8 +30,11 @@ public partial class MorePage : UserControl
             model.Sponsors.SetVisible(IsLoaded && IsVisible && Thanks.IsExpanded);
     }
 
-    private void ResizePage(object sender, SizeChangedEventArgs e)
+    private void ResizeSponsors(object sender, SizeChangedEventArgs e)
     {
-        // 内容通过滚动容器及共享设置行适配可用空间。
+        if (!e.WidthChanged || sender is not UniformGrid grid) return;
+        // 每个头像连同焦点环占 48，至少留 8 的间距。按面板实际宽度均分，末行靠左。
+        const double cellWidth = 48 + 8;
+        grid.Columns = Math.Max(1, (int)(e.NewSize.Width / cellWidth));
     }
 }

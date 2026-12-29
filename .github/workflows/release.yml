@@ -47,7 +47,7 @@ jobs:
         run: |
           $isTag = $env:GITHUB_EVENT_NAME -eq 'push'
           $releaseId = if ($isTag) { $env:GITHUB_REF_NAME.Substring(1) } else { $env:INPUT_VERSION.Trim() }
-          # 手动输入的第四段仅作简写，标签、产物和签名清单仍使用 +hotfix.N。
+          # 更新日志和发布标题使用四段修订号，标签、产物和签名清单仍使用 +hotfix.N。
           if (!$isTag -and $releaseId -cmatch '^([0-9]+\.[0-9]+\.[0-9]+)\.(0|[1-9][0-9]{0,4})\z') {
             $releaseId = if ($Matches[2] -eq '0') { $Matches[1] } else { $Matches[1] + '+hotfix.' + $Matches[2] }
           }
@@ -59,11 +59,13 @@ jobs:
           if (($isTag -and $revision -eq 0) -or $revision -gt 65534 -or ($revision -gt 0 -and $env:PRERELEASE -eq 'true')) {
             throw "热修订只适用于正式版，修订号范围为 1 至 65534。"
           }
+          $displayVersion = $releaseId.Replace('+hotfix.', '.')
+          "DISPLAY_VERSION=$displayVersion" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "APP_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "REVISION=$revision" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "RELEASE_ID=$releaseId" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "RELEASE_TAG=v$releaseId" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Write-Host "准备发布 v$releaseId。"
+          Write-Host "准备发布 v$displayVersion（标签 v$releaseId）。"
 
       - name: 核对发布标签和修订顺序
         shell: pwsh
@@ -97,7 +99,8 @@ jobs:
           if (-not (Test-Path $path)) { throw "仓库根目录缺少 CHANGELOG.md，无法生成 Release 内容。" }
 
           $lines = @(Get-Content -Path $path -Encoding utf8)
-          $head = '^##\s+\[?v?' + [regex]::Escape($env:APP_VERSION) + '\]?(?:\s*[-—–].*)?\s*$'
+          # 精确匹配本次修订。无方括号时也要区分正式版与同号预发布版。
+          $head = '^##\s+(?:\[v?{0}\]|v?{0}(?=\s|$))(?:\s*[-—–].*)?\s*$' -f [regex]::Escape($env:DISPLAY_VERSION)
 
           # 代码块里的示例标题不算真正的版本小节。
           $fenced = New-Object 'bool[]' ($lines.Count + 1)
@@ -112,7 +115,7 @@ jobs:
             if (-not $fenced[$i] -and $lines[$i] -match $head) { $start = $i; break }
           }
           if ($start -lt 0) {
-            throw "CHANGELOG.md 中没有找到 $env:APP_VERSION 的小节。请先补上 `"## [$env:APP_VERSION]`" 标题及其内容。"
+            throw "CHANGELOG.md 中没有找到 $env:DISPLAY_VERSION 的小节。请先补上 `"## [$env:DISPLAY_VERSION]`" 标题及其内容。"
           }
 
           $body = New-Object System.Collections.Generic.List[string]
@@ -124,7 +127,7 @@ jobs:
           while ($body.Count -gt 0 -and [string]::IsNullOrWhiteSpace($body[$body.Count - 1])) { $body.RemoveAt($body.Count - 1) }
 
           if ($body.Count -eq 0) {
-            throw "CHANGELOG.md 中 $env:APP_VERSION 的小节是空的，请补充更新内容。"
+            throw "CHANGELOG.md 中 $env:DISPLAY_VERSION 的小节是空的，请补充更新内容。"
           }
 
           if ($env:APP_VERSION -eq '2.1.7' -and [int]$env:REVISION -gt 0) {
@@ -134,7 +137,7 @@ jobs:
           $notes = Join-Path $env:RUNNER_TEMP "release-notes.md"
           Set-Content -Path $notes -Value ($body -join "`n") -Encoding utf8
           "NOTES_FILE=$notes" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Write-Host "已读取 $env:APP_VERSION 的更新内容，共 $($body.Count) 行。"
+          Write-Host "已读取 $env:DISPLAY_VERSION 的更新内容，共 $($body.Count) 行。"
 
       - name: 构建并签名更新包
         shell: pwsh
@@ -152,7 +155,7 @@ jobs:
           PRERELEASE: ${{ inputs.prerelease }}
         run: |
           $flags = @(
-            "--title", $env:RELEASE_TAG,
+            "--title", "v$env:DISPLAY_VERSION",
             "--notes-file", $env:NOTES_FILE,
             "--target", $env:GITHUB_SHA,
             "--draft"

@@ -33,7 +33,7 @@ public sealed class MoreViewModel : ObservableObject
         Acknowledgments.Add(new("Voltucit", "https://i0.hdslb.com/bfs/face/876238092f96097678b9a16af77440846aeaa837.webp@150w_150h.jpg", "FMLauncher作者。", "https://space.bilibili.com/38782485"));
         Acknowledgments.Add(new("bangbang93", "https://i0.hdslb.com/bfs/face/1d297f1fc4725391d1910c10988cdb7945747e69.jpg", "BMCLAPI 下载源提供者", "https://space.bilibili.com/9322"));
         Acknowledgments.Add(new("MCIMirror", "https://www.mcimirror.top/brand/logo-mark-192.png", "Modrinth与CurseForge镜像源提供", "https://www.mcimirror.top/"));
-        Acknowledgments.Add(new("EasyTier", "https://avatars.githubusercontent.com/u/169161851?s=60&v=4", "提供了联机框架", "https://github.com/EasyTier/Easytier"));
+        Acknowledgments.Add(new("EasyTier", "https://avatars.githubusercontent.com/u/169161851?s=60&v=4", "提供EasyTier联机框架", "https://github.com/EasyTier/Easytier"));
         Acknowledgments.Add(new("長瀬有花", "https://i2.hdslb.com/bfs/face/5621ae2fd54ed51f1c44c0de9bfccd347f153af7.jpg@120w_120h_1c.webp", "FMLauncher图标贡献", "https://space.bilibili.com/359409413"));
         Acknowledgments.Add(new("陶瓦联机", "https://avatars.githubusercontent.com/u/88144530?s=60&v=4", "提供了陶瓦联机支持", "https://github.com/burningtnt/Terracotta"));
         Acknowledgments.Add(new("MouseK1ng1", "https://avatars.githubusercontent.com/u/210997783?v=4", "制作了FMLauncher官网", "https://github.com/MouseK1ing1"));                      

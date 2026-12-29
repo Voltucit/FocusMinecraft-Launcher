@@ -1,7 +1,7 @@
 <UserControl x:Class="FocusMinecraftLauncher.Features.More.Views.MorePage"
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:fluent="http://schemas.lepo.co/wpfui/2022/xaml"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
- xmlns:ui="clr-namespace:FocusMinecraftLauncher.Presentation.Controls" SizeChanged="ResizePage" Focusable="False">
+ xmlns:ui="clr-namespace:FocusMinecraftLauncher.Presentation.Controls" Focusable="False">
  
  
 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="32,24,32,24">
@@ -64,14 +64,14 @@
                         <TextBlock Text="{Binding Sponsors.Status}" Style="{StaticResource Muted}" TextWrapping="Wrap"
                                    Visibility="{Binding Sponsors.Status, Converter={StaticResource TextVisibility}}"
                                    AutomationProperties.LiveSetting="Polite"/>
-                        <ItemsControl ItemsSource="{Binding Sponsors.Members}" HorizontalAlignment="Left"
+                        <ItemsControl ItemsSource="{Binding Sponsors.Members}" HorizontalAlignment="Stretch"
                                       AutomationProperties.Name="本月发电者">
                             <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate><UniformGrid Columns="8"/></ItemsPanelTemplate>
+                                <ItemsPanelTemplate><UniformGrid SizeChanged="ResizeSponsors"/></ItemsPanelTemplate>
                             </ItemsControl.ItemsPanel>
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Viewbox StretchDirection="DownOnly" Margin="0,0,8,8">
+                                    <Viewbox HorizontalAlignment="Center" StretchDirection="DownOnly" Margin="0,0,0,8">
                                         <Border Width="48" Height="48" Padding="2" CornerRadius="24" BorderThickness="2"
                                                 Focusable="True" FocusVisualStyle="{x:Null}" Background="Transparent"
                                                 AutomationProperties.Name="{Binding Label}" ToolTip="{Binding Label}"
