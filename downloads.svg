@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="138" height="22" role="img" aria-label="启动器 ZIP 累计下载量 204">
-  <title>启动器 ZIP 累计下载量 204</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="138" height="22" role="img" aria-label="启动器 ZIP 累计下载量 206">
+  <title>启动器 ZIP 累计下载量 206</title>
   <clipPath id="badge"><rect width="138" height="22" rx="4"/></clipPath>
   <g clip-path="url(#badge)">
     <rect width="96" height="22" fill="#343b45"/>
@@ -8,6 +8,6 @@
   <path d="M14 5v8m-3-3 3 3 3-3M8 14v3h12v-3" fill="none" stroke="white" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
   <g fill="white" font-family="Verdana,Microsoft YaHei,sans-serif" font-size="12" text-anchor="middle">
     <text x="57" y="15">累计下载量</text>
-    <text x="117" y="15">204</text>
+    <text x="117" y="15">206</text>
   </g>
 </svg>
