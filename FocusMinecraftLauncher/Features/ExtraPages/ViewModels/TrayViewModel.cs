@@ -3,6 +3,7 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using FocusMinecraftLauncher.Infrastructure.Runtime;
 using FocusMinecraftLauncher.Common;
+using FocusMinecraftLauncher.Features.Downloads.Models;
 using FocusMinecraftLauncher.Navigation;
 using FocusMinecraftLauncher.Preview;
 
@@ -12,6 +13,7 @@ namespace FocusMinecraftLauncher.Features.ExtraPages.ViewModels;
 public sealed class TrayViewModel : ObservableObject, IDisposable
 {
     public PreviewSession Session { get; }
+    internal event Action<DownloadNotification>? Feedback;
     public PreviewInstance? CurrentGame => Session.CurrentInstance;
     public bool HasCurrentGame => CurrentGame != null;
     public ObservableCollection<PreviewInstance> QuickGames { get; } = [];
@@ -103,8 +105,16 @@ public sealed class TrayViewModel : ObservableObject, IDisposable
         Back = new(_ => SetPicker(Picker.None));
         Choose = new(item =>
         {
-            if (item is PreviewAccount account) session.CurrentAccount = account;
-            else if (item is PreviewInstance game) session.CurrentInstance = game;
+            if (item is PreviewAccount account && session.CurrentAccount != account)
+            {
+                session.CurrentAccount = account;
+                if (session.CurrentAccount == account) Feedback?.Invoke(new($"已切换到账号「{account.Name}」。", false));
+            }
+            else if (item is PreviewInstance game && session.CurrentInstance != game)
+            {
+                session.CurrentInstance = game;
+                if (session.CurrentInstance == game) Feedback?.Invoke(DownloadNotification.ForInstanceSwitch(game.Name));
+            }
             SetPicker(Picker.None);
         }, item => CanSwitch && item switch
         {
@@ -117,7 +127,10 @@ public sealed class TrayViewModel : ObservableObject, IDisposable
             if (CurrentGame is not { } game) return;
             try { RuntimeSupport.OpenFolder(game.GameDirectory); _folderError = ""; }
             catch (Exception error) when (error is Win32Exception or InvalidOperationException or System.IO.IOException or UnauthorizedAccessException)
-            { _folderError = "无法打开游戏目录：" + RuntimeSupport.Error(error); }
+            {
+                _folderError = "无法打开游戏目录：" + RuntimeSupport.Error(error);
+                Feedback?.Invoke(new(_folderError, true));
+            }
             Changed(nameof(LaunchHint));
         }, _ => HasCurrentGame);
     }

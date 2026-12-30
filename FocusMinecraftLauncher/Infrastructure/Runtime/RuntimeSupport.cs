@@ -34,7 +34,7 @@ public static class RuntimeSupport
     public static async Task<(FMCore.Launch.MinecraftLauncher Launcher, string JavaPath, IReadOnlyList<string> UnknownPlaceholders)> SelectCheckedLauncherAsync(
         PreviewInstance instance, FMCore.Accounts.IMinecraftAccount account, InstanceOptions settings, PreviewSettings global,
         CancellationToken token, IReadOnlyList<JavaInfo>? javaCandidates = null,
-        Func<JavaInfo, Task>? prepareFiles = null)
+        Func<JavaInfo, Task>? prepareFiles = null, int? modCount = null)
     {
         var ordered=javaCandidates??await ReadLaunchJavaCandidatesAsync(instance,settings,global,token);
         if (ordered.Count == 0)
@@ -45,7 +45,9 @@ public static class RuntimeSupport
         HashSet<string> unknownPlaceholders = new(StringComparer.Ordinal);
         // 外置账号必须带上 authlib-injector；缺少时按设置下载或直接报出路径问题。
         var authlibInjector=account is FMCore.Accounts.YggdrasilAccount?await AuthlibInjectorService.EnsureAsync(global.AuthlibInjectorPath,null,token):null;
-        var memory=MemoryMb(settings.GlobalMemory?global.AutomaticMemory:settings.AutomaticMemory,settings.GlobalMemory?global.MemoryMb:settings.MemoryMb,ModCount(instance));
+        var automatic = settings.GlobalMemory ? global.AutomaticMemory : settings.AutomaticMemory;
+        var memory = MemoryMb(automatic, settings.GlobalMemory ? global.MemoryMb : settings.MemoryMb,
+            automatic ? modCount ?? ModCount(instance) : 0);
         var configuredArguments=settings.GlobalArguments?global.JvmArguments:settings.JvmArguments;
         foreach(var java in ordered)
         {

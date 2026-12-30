@@ -105,7 +105,7 @@ public sealed class InstanceContentViewModel : ObservableObject, IDisposable
         ClearSelection=new(_=>{foreach(var item in Items)item.IsSelected=false;});
         RequestRemove=new(_=>ConfirmRemove=true,_=>CanEdit&&HasSelection);CancelRemove=new(_=>ConfirmRemove=false);
         RemoveSelected=new(async _=>await RemoveAsync(),_=>CanEdit&&HasSelection&&ConfirmRemove);
-        OpenFolder=new(_=>{try {var directory=Path.Combine(instance.GameDirectory,FolderName);Directory.CreateDirectory(directory);RuntimeSupport.OpenFolder(directory);}catch(Exception error){Notice=RuntimeSupport.Error(error);}},_=>SupportsKind);
+        OpenFolder=new(_=>{try {var directory=Path.Combine(instance.GameDirectory,FolderName);Directory.CreateDirectory(directory);RuntimeSupport.OpenFolder(directory);}catch(Exception error){Notice=_session.NotifyResult(RuntimeSupport.Error(error), true);}},_=>SupportsKind);
         InstallFiles=new(async _=>await InstallAsync(),_=>CanEdit&&SupportsKind);
         OpenModDetails=new(async value=>{if(value is PreviewModRow row)await OpenDetailsAsync(row);},
             value=>!_disposed&&!_busy&&!_editing&&!IsOpeningDetails&&value is PreviewModRow row&&Items.Contains(row));
@@ -116,11 +116,11 @@ public sealed class InstanceContentViewModel : ObservableObject, IDisposable
             session.DownloadTab=2;session.Navigate(Navigation.MainPage.Downloads);
         },_=>CanDownload&&SupportsMods);
         Reload=new(async _=>await LoadAsync(forceReload: true),_=>!_busy);
-        CheckUpdates=new(async _=>await CheckUpdatesAsync(),_=>SupportsKind&&IsIdle&&Items.Any(item=>item.CanCheckUpdate));
+        CheckUpdates=new(async _=>await CheckUpdatesAsync(manual: true),_=>SupportsKind&&IsIdle&&Items.Any(item=>item.CanCheckUpdate));
         UpdateSelected=new(async _=>await UpdateAsync(),_=>SupportsKind&&IsIdle&&Items.Any(item=>item.IsSelected&&item.Update?.HasUpdate==true));
         session.InstanceContentChanged += ContentChanged;
     }
-    /// <summary>按已记录来源或文件内容查找项目，在现有下载页打开详情并携带当前游戏版本与加载器。</summary>
+    /// <summary>按已记录来源或文件内容查找项目，在现有下载页打开详情。只有“下载新 Mod”会带入当前实例的筛选条件。</summary>
     private async Task OpenDetailsAsync(PreviewModRow row)
     {
         using var lookup=new CancellationTokenSource();_detailsLookup=lookup;IsOpeningDetails=true;
@@ -131,13 +131,13 @@ public sealed class InstanceContentViewModel : ObservableObject, IDisposable
             if(string.IsNullOrWhiteSpace(projectId))projectId=await ModUpdateService.FindProjectAsync(row.FullPath,lookup.Token);
             lookup.Token.ThrowIfCancellationRequested();
             if(_disposed||!Items.Contains(row))return;
-            if(string.IsNullOrWhiteSpace(projectId)){Notice="未找到这个 "+Label+" 的在线资源记录，无法打开详情。";return;}
+            if(string.IsNullOrWhiteSpace(projectId)){Notice=_session.NotifyResult("未找到这个 "+Label+" 的在线资源记录，无法打开详情。", true);return;}
             row.ProjectId=projectId;Notice="";
-            _session.PendingResourceDetail=new(projectId,new(Instance.Version,LoaderKey(Instance.Loader)),row.Name);
+            _session.PendingResourceDetail=new(projectId,row.Name);
             _session.Navigate(Navigation.MainPage.Downloads);
         }
         catch(OperationCanceledException)when(lookup.IsCancellationRequested){}
-        catch(Exception error){if(!_disposed){Notice="无法打开资源详情："+ResourceError(error);_session.Log("查找资源项目失败 ["+CommunitySource.Current.Name+"; UA="+CommunitySource.UserAgent+"]："+RuntimeSupport.SafeText(error.ToString()));}}
+        catch(Exception error){if(!_disposed){Notice=_session.NotifyResult("无法打开资源详情："+ResourceError(error), true);_session.Log("查找资源项目失败 ["+CommunitySource.Current.Name+"; UA="+CommunitySource.UserAgent+"]："+RuntimeSupport.SafeText(error.ToString()));}}
         finally{if(ReferenceEquals(_detailsLookup,lookup))_detailsLookup=null;IsOpeningDetails=false;}
     }
     /// <summary>离开本页时取消来源查询，防止请求完成后抢回导航。</summary>
@@ -377,7 +377,7 @@ public sealed class InstanceContentViewModel : ObservableObject, IDisposable
     }
     private async Task ChangeAsync(bool enabled)
     {
-        if(!SupportsToggle){Notice="只有 Mod 支持启用/禁用。";return;}
+        if(!SupportsToggle){Notice=_session.NotifyResult("只有 Mod 支持启用/禁用。", true);return;}
         _editing=true;Instance.IsEditingContent=true;CommandManager.InvalidateRequerySuggested();
         try
         {
@@ -391,19 +391,19 @@ public sealed class InstanceContentViewModel : ObservableObject, IDisposable
                 if(options.ResourcesFor(Instance).Remove(old,out var origin))options.ResourcesFor(Instance)["mods/"+Path.GetFileName(target)]=origin;
                 await InstanceStore.SaveAsync(Instance,options);
             }
-            await LoadAsync();Notice=enabled?"已启用所选 Mod。":"已禁用所选 Mod。";
+            await LoadAsync();Notice=_session.NotifyResult(enabled?"已启用所选 Mod。":"已禁用所选 Mod。");
         }
-        catch(Exception error){Notice=RuntimeSupport.Error(error);await LoadAsync();}
+        catch(Exception error){Notice=_session.NotifyResult(RuntimeSupport.Error(error), true);await LoadAsync();}
         finally{_editing=false;Instance.IsEditingContent=false;CommandManager.InvalidateRequerySuggested();}
     }
     /// <summary>拖拽进来的文件：按当前内容类型校验扩展名，其余忽略。</summary>
     public async Task InstallDroppedAsync(IEnumerable<string> paths)
     {
-        if(!SupportsKind){Notice="当前游戏未配置 Mod 加载器。";return;}
-        if(!CanEdit){Notice="当前有正在进行的任务，稍后再安装。";return;}
+        if(!SupportsKind){Notice=_session.NotifyResult("当前游戏未配置 Mod 加载器。", true);return;}
+        if(!CanEdit){Notice=_session.NotifyResult("当前有正在进行的任务，稍后再安装。", true);return;}
         var extension=FileExtension;
         var files=paths.Where(path=>path.EndsWith(extension,StringComparison.OrdinalIgnoreCase)&&File.Exists(path)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        if(files.Length==0){Notice="只支持拖入 "+extension+" 格式的"+Label+"文件。";return;}
+        if(files.Length==0){Notice=_session.NotifyResult("只支持拖入 "+extension+" 格式的"+Label+"文件。", true);return;}
         await InstallAsync(files);
     }
     private async Task InstallAsync(string[]? dropped=null)
@@ -422,9 +422,9 @@ public sealed class InstanceContentViewModel : ObservableObject, IDisposable
             foreach(var file in files)
             {using(var archive=ZipFile.OpenRead(file)){if(archive.Entries.Count==0)throw new InvalidDataException(Label+" 文件为空。");}File.Copy(file,ModpackArchive.SafePath(directory,Path.GetFileName(file)),false);}
             await LoadAsync();
-            Notice=dropped==null?"文件已复制，请根据元数据确认游戏和加载器兼容性。":$"已安装 {files.Length} 个{Label}文件，请确认与当前游戏版本兼容。";
+            Notice=_session.NotifyResult(dropped==null?"文件已复制，请根据元数据确认游戏和加载器兼容性。":$"已安装 {files.Length} 个{Label}文件，请确认与当前游戏版本兼容。");
         }
-        catch(Exception error){Notice=RuntimeSupport.Error(error);await LoadAsync();}
+        catch(Exception error){Notice=_session.NotifyResult(RuntimeSupport.Error(error), true);await LoadAsync();}
         finally{_editing=false;Instance.IsEditingContent=false;CommandManager.InvalidateRequerySuggested();}
     }
     private async Task RemoveAsync()
@@ -436,9 +436,9 @@ public sealed class InstanceContentViewModel : ObservableObject, IDisposable
             var options=InstanceStore.Read(Instance);
             foreach(var row in Items.Where(i=>i.IsSelected).ToArray())
             {Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(row.FullPath,Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);if(SupportsToggle){options.ResourcesFor(Instance).Remove("mods/"+row.FileName);if(options.OptiFineMod?.FileName==row.FileName||options.OptiFineMod?.FileName+".disabled"==row.FileName)options.OptiFineMod=null;}}
-            await InstanceStore.SaveAsync(Instance,options);ConfirmRemove=false;await LoadAsync();Notice="所选文件已移入回收站。";
+            await InstanceStore.SaveAsync(Instance,options);ConfirmRemove=false;await LoadAsync();Notice=_session.NotifyResult("所选文件已移入回收站。");
         }
-        catch(Exception error){Notice=RuntimeSupport.Error(error);await LoadAsync();}
+        catch(Exception error){Notice=_session.NotifyResult(RuntimeSupport.Error(error), true);await LoadAsync();}
         finally{_editing=false;Instance.IsEditingContent=false;CommandManager.InvalidateRequerySuggested();}
     }
     /// <summary>压缩包内没有预览图时（光影包基本都没有），按文件内容去 Modrinth 找项目图标；结果按文件版本缓存。</summary>
@@ -488,7 +488,7 @@ public sealed class InstanceContentViewModel : ObservableObject, IDisposable
             _ = LoadAsync();
     }
     /// <summary>把本地文件映射到 Modrinth 项目，再查同一项目在当前游戏版本下有没有更新。</summary>
-    private async Task CheckUpdatesAsync()
+    private async Task CheckUpdatesAsync(bool manual = false)
     {
         if (_checking || _disposed || !SupportsKind) return;
         var context = GetContentContext();
@@ -537,9 +537,10 @@ public sealed class InstanceContentViewModel : ObservableObject, IDisposable
                     ?"未发现已确认的兼容更新。"
                     :AvailableUpdateSummary(available);
             HasAvailableUpdates = available > 0;
+            if (manual && !_disposed) _session.NotifyTask(UpdateSummary, false);
         }
         catch(OperationCanceledException){UpdateSummary="已取消检查更新。";}
-        catch(Exception error){UpdateSummary="检查更新未完成："+ResourceError(error);_session.Log("检查资源更新失败 ["+CommunitySource.Current.Name+"; UA="+CommunitySource.UserAgent+"]："+RuntimeSupport.SafeText(error.ToString()));}
+        catch(Exception error){UpdateSummary="检查更新未完成："+ResourceError(error);if (manual && !_disposed) _session.NotifyTask(UpdateSummary, true); _session.Log("检查资源更新失败 ["+CommunitySource.Current.Name+"; UA="+CommunitySource.UserAgent+"]："+RuntimeSupport.SafeText(error.ToString()));}
         finally{IsCheckingUpdates=false;CommandManager.InvalidateRequerySuggested();}
     }
     private string AvailableUpdateSummary(int count) => $"{count} 个{Label}有更新：勾选后点「更新所选」直接替换。";
@@ -559,9 +560,9 @@ public sealed class InstanceContentViewModel : ObservableObject, IDisposable
             var progress=new Progress<string>(text=>UpdateSummary=text);
             var applied=await ModUpdateService.ApplyAsync(Instance,FolderName,updates,progress,CancellationToken.None);
             await LoadAsync();
-            UpdateSummary=$"已更新 {applied} 个{Label}。";
+            UpdateSummary=_session.NotifyResult($"已更新 {applied} 个{Label}。");
         }
-        catch(Exception error){UpdateSummary=RuntimeSupport.Error(error);await LoadAsync();}
+        catch(Exception error){UpdateSummary=_session.NotifyResult(RuntimeSupport.Error(error), true);await LoadAsync();}
         finally{_editing=false;Instance.IsEditingContent=false;CommandManager.InvalidateRequerySuggested();}
     }
     public void Dispose(){_disposed=true;CancelOpenDetails();_iconLookup?.Cancel();_session.InstanceContentChanged-=ContentChanged;foreach(var item in Items)item.PropertyChanged-=RowChanged;}

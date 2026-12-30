@@ -40,7 +40,7 @@ public sealed class InstanceOverviewViewModel : ObservableObject
         OpenFolder=new(p=>
         {
             try {Infrastructure.Runtime.RuntimeSupport.OpenFolder(p is string folder&&folder.Length>0?Path.Combine(instance.GameDirectory,folder):instance.GameDirectory);}
-            catch(Exception error){Notice=Infrastructure.Runtime.RuntimeSupport.Error(error);}
+            catch(Exception error){Notice=_session.NotifyResult(Infrastructure.Runtime.RuntimeSupport.Error(error), true);}
         });
         Repair=new(_=>session.StartFileRepair(instance),_=>!session.IsBusy);
         ExportScript=new(async _=>
@@ -52,9 +52,9 @@ public sealed class InstanceOverviewViewModel : ObservableObject
                 string Escape(string value)=>value.Replace("%","%%");
                 var executable=Environment.ProcessPath??Path.Combine(AppContext.BaseDirectory,"FocusMinecraftLauncher.exe");
                 await File.WriteAllTextAsync(dialog.FileName,"@echo off\r\nchcp 65001 >nul\r\nsetlocal DisableDelayedExpansion\r\nstart \"\" \""+Escape(executable)+"\" --launch-root \""+Escape(instance.Root)+"\" --launch-instance \""+Escape(instance.Id)+"\"\r\n",System.Text.Encoding.Default);
-                Notice="启动脚本已保存，将通过 FMLauncher 检查文件并启动游戏。";
+                Notice=_session.NotifyResult("启动脚本已保存，将通过 FMLauncher 检查文件并启动游戏。");
             }
-            catch(Exception error){Notice=Infrastructure.Runtime.RuntimeSupport.Error(error);}
+            catch(Exception error){Notice=_session.NotifyResult(Infrastructure.Runtime.RuntimeSupport.Error(error), true);}
         });
     }
     /// <summary>两个主题按钮给出明确选择；只有确认后才提交回收站操作，取消不改动任何游戏文件。</summary>
@@ -86,7 +86,7 @@ public sealed class InstanceOverviewViewModel : ObservableObject
             image.DecodePixelWidth=128;image.UriSource=new Uri(dialog.FileName);image.EndInit();image.Freeze();Icon=image;_iconPath=dialog.FileName;Notice="";
         }
         catch(Exception e) when(e is IOException or NotSupportedException or FileFormatException or UnauthorizedAccessException)
-        { Notice="无法读取这个图像，请选择其他文件。"; }
+        { Notice=_session.NotifyResult("无法读取这个图像，请选择其他文件。", true); }
     }
     /// <summary>保存显示名称和来源旁的个性化字段，不改名已有实例目录。</summary>
     private async Task SaveDraftAsync()
@@ -108,8 +108,8 @@ public sealed class InstanceOverviewViewModel : ObservableObject
             });
             Instance.Name=options.Name;Instance.Description=options.Description;Instance.Category=options.Category;Instance.IsFavorite=options.Favorite;
             Infrastructure.Runtime.InstanceStore.RefreshIcons(Instance,options);Icon=Instance.IconImage;
-            Instance.Options=options;_session.Signal();Notice="已保存个性化设置。";
+            Instance.Options=options;_session.Signal();Notice=_session.NotifyResult("已保存个性化设置。");
         }
-        catch(Exception error){Notice=Infrastructure.Runtime.RuntimeSupport.Error(error);}
+        catch(Exception error){Notice=_session.NotifyResult(Infrastructure.Runtime.RuntimeSupport.Error(error), true);}
     }
 }

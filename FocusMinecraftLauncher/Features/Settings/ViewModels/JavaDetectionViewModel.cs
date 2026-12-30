@@ -74,13 +74,15 @@ public sealed class JavaDetectionViewModel : ObservableObject
     private readonly Action<string> _selectPath;
     private readonly Func<bool> _mirror;
     private readonly Action<IReadOnlyList<FMCore.Java.JavaInfo>>? _saveCache;
+    private readonly Action<string, bool> _notify;
 
-    public JavaDetectionViewModel(Action<string> selectPath, Func<bool>? mirror = null, Action<IReadOnlyList<FMCore.Java.JavaInfo>>? saveCache = null)
+    public JavaDetectionViewModel(Action<string, bool> notify, Action<string> selectPath, Func<bool>? mirror = null, Action<IReadOnlyList<FMCore.Java.JavaInfo>>? saveCache = null)
     {
         _selectPath = selectPath;
+        _notify = notify;
         _mirror = mirror ?? (() => false);
         _saveCache = saveCache;
-        Detect = new(async _ => { IsExpanded = true; await RunAsync(false); }, _ => !IsBusy);
+        Detect = new(async _ => { IsExpanded = true; await RunAsync(false, manual: true); }, _ => !IsBusy);
         ToggleFilter = new(_ => IsFilterExpanded = !IsFilterExpanded);
         DeepDetect = new(async _ =>
         {
@@ -88,7 +90,7 @@ public sealed class JavaDetectionViewModel : ObservableObject
             if (!Presentation.Dialogs.MessageDialog.Confirm("全盘扫描 Java？",
                     "会遍历所有固定磁盘，可能需要几十秒到几分钟，也可能遇到无权限目录。扫描过程中可以取消。",
                     "开始全盘扫描", "取消")) return;
-            await RunAsync(true);
+            await RunAsync(true, manual: true);
         }, _ => !IsBusy);
         CancelDetect = new(_ => _detection?.Cancel(), _ => IsBusy);
         Select = new(value => { if (value is JavaRuntimeOption result) { selectPath(result.Path); IsExpanded = false; } },
@@ -115,6 +117,7 @@ public sealed class JavaDetectionViewModel : ObservableObject
         if (!Infrastructure.Runtime.JavaBootstrap.CanInstall(major))
         {
             InstallStatus = $"启动器不能自动安装 Java {major}，请手动安装后在列表中选择。";
+            _notify(InstallStatus, true);
             return;
         }
         IsInstalling = true; InstallProgress = 0; InstallStatus = $"正在下载 Java {major}…";
@@ -127,12 +130,14 @@ public sealed class JavaDetectionViewModel : ObservableObject
                     InstallProgress = Math.Clamp(download.ProcessedBytes * 100d / download.TotalBytes, 0, 100);
             }), CancellationToken.None);
             OnUi(() => InstallStatus = $"Java {java.Version} 已安装完成。");
+            _notify(InstallStatus, false);
             _selectPath(java.Executable);
             await RunAsync(false);
         }
         catch (Exception error)
         {
             OnUi(() => InstallStatus = "下载失败：" + Infrastructure.Runtime.RuntimeSupport.Error(error));
+            _notify(InstallStatus, true);
         }
         finally { OnUi(() => IsInstalling = false); }
     }
@@ -144,7 +149,7 @@ public sealed class JavaDetectionViewModel : ObservableObject
     }
     /// <summary>启动器打开时预热一次检测，结果保留在选择列表中；已有检测进行时不重复执行。</summary>
     public Task DetectOnceAsync() => IsBusy ? Task.CompletedTask : RunAsync(false);
-    private async Task RunAsync(bool deep)
+    private async Task RunAsync(bool deep, bool manual = false)
     {
         if (IsBusy) return;
         _detection?.Dispose();
@@ -158,13 +163,14 @@ public sealed class JavaDetectionViewModel : ObservableObject
             Results.Clear(); foreach (var java in javas) Results.Add(new(java.MajorVersion, java.Version, java.Executable, java.Architecture ?? "架构未提供"));
             _saveCache?.Invoke(javas);
             State = Results.Count > 0 ? JavaDetectionState.Succeeded : JavaDetectionState.Empty;
+            if (manual) _notify(Results.Count == 0 ? "未检测到可用的 Java。" : $"检测完成，找到 {Results.Count} 个 Java。", false);
         }
         catch (OperationCanceledException)
         {
             State = JavaDetectionState.Empty;
             Error = "已取消检测。";
         }
-        catch (Exception error) { Error = Infrastructure.Runtime.RuntimeSupport.Error(error); State = JavaDetectionState.Failed; }
+        catch (Exception error) { Error = Infrastructure.Runtime.RuntimeSupport.Error(error); State = JavaDetectionState.Failed; if (manual) _notify(Error, true); }
         finally
         {
             _scanProgress = ""; _detection?.Dispose(); _detection = null;

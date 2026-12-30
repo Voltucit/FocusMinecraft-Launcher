@@ -108,8 +108,11 @@ public sealed class MemoryAllocationViewModel : ObservableObject
     public string ReleaseStatus { get => _releaseStatus; private set => Set(ref _releaseStatus, value); }
     public UiCommand ReleaseMemory { get; }
 
-    public MemoryAllocationViewModel()
+    private readonly Action<string, bool> _notify;
+
+    public MemoryAllocationViewModel(Action<string, bool> notify)
     {
+        _notify = notify;
         ReleaseMemory = new(async _ => await ReleaseMemoryAsync(), _ => !_releaseInProgress);
         RefreshSystemMemory();
     }
@@ -127,10 +130,12 @@ public sealed class MemoryAllocationViewModel : ObservableObject
                 : $"增加 {RuntimeSupport.FormatSize(after - before)}";
             ReleaseStatus = $"启动器占用 {RuntimeSupport.FormatSize(before)} → {RuntimeSupport.FormatSize(after)}，{change}";
             if (!trimmed) ReleaseStatus += "。已完成垃圾回收，Windows 未能进一步缩减占用。";
+            _notify(ReleaseStatus, false);
         }
         catch (Exception error)
         {
             ReleaseStatus = "释放启动器内存失败。" + RuntimeSupport.Error(error);
+            _notify(ReleaseStatus, true);
         }
         finally
         {

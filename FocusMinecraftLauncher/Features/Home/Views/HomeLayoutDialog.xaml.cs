@@ -145,6 +145,7 @@ public partial class HomeLayoutDialog : Window
                 IOException => "文件被占用、已存在或无法写入，请检查后重试。",
                 _ => (_export ? "导出失败。" : "无法处理方案。") + RuntimeSupport.Error(ex)
             };
+            ResultNotice.ShowResult(Status.Text, true);
         }
         finally { Body.IsEnabled = Actions.IsEnabled = true; }
     }
@@ -187,7 +188,7 @@ public partial class HomeLayoutDialog : Window
             await Task.Run(() => HomeLayoutFiles.Save(name, _current, false));
             FileName.Clear();
             await Reload(name);
-            Status.Text = $"已保存本机方案“{name}”";
+            Status.Text = ResultNotice.ShowResult($"已保存本机方案“{name}”");
         });
     }
 
@@ -250,7 +251,7 @@ public partial class HomeLayoutDialog : Window
                 else HomeLayoutFiles.Save(name, _current, true);
             });
             await Reload(_delete ? null : name);
-            Status.Text = _delete ? $"已删除“{name}”" : $"已更新“{name}”";
+            Status.Text = ResultNotice.ShowResult(_delete ? $"已删除“{name}”" : $"已更新“{name}”");
         });
     }
 

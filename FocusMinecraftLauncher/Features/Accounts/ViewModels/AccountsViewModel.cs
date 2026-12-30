@@ -11,7 +11,7 @@ namespace FocusMinecraftLauncher.Features.Accounts.ViewModels;
 public sealed class AccountsViewModel : ObservableObject, IDisposable
 {
     private PreviewAccount? _selected;
-    private string _notice = "", _renameName = "", _renameError = "";
+    private string _notice = "", _renameName = "", _renameUuid = "", _renameError = "";
     private bool _renaming, _savingRename;
     private PreviewAccount? _renameTarget;
     private bool _remove, _compact;
@@ -26,7 +26,7 @@ public sealed class AccountsViewModel : ObservableObject, IDisposable
                 CancelRenameEditor();
                 AccountActions = value == null ? null : new(Session, value,
                     () => CanManage && ReferenceEquals(Selected, value),
-                    () => BeginRename(value), (message, _) => { if (ReferenceEquals(Selected, value)) Notice = message; });
+                    () => BeginRename(value), (message, failed) => { if (ReferenceEquals(Selected, value)) Notice = Session.NotifyResult(message, failed); });
                 Changed(nameof(AccountActions));
                 if (value is { IsOnline: false }) _ = Session.RefreshLocalSkinAsync(value);
             }
@@ -40,7 +40,15 @@ public sealed class AccountsViewModel : ObservableObject, IDisposable
     public string Notice { get => _notice; private set => Set(ref _notice, value); }
     public bool IsRenaming { get => _renaming; private set => Set(ref _renaming,value); }
     public bool CanEditRename => !_savingRename;
-    public string RenameName { get => _renameName; set {if(Set(ref _renameName,value)){RenameError="";System.Windows.Input.CommandManager.InvalidateRequerySuggested();}} }
+    public string RenameName { get => _renameName; set => SetProfileField(ref _renameName, value, nameof(RenameName)); }
+    public string RenameUuid { get => _renameUuid; set => SetProfileField(ref _renameUuid, value, nameof(RenameUuid)); }
+
+    private void SetProfileField(ref string field, string value, string property)
+    {
+        if (!Set(ref field, value, property)) return;
+        RenameError = "";
+        System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+    }
     public string RenameError { get => _renameError; private set => Set(ref _renameError,value); }
     private bool CanManage => !_savingRename && !Session.IsEditingBlocked && !Session.IsLoading && !Session.IsAuthenticating;
     public UiCommand ShowAdd { get; }
@@ -60,34 +68,52 @@ public sealed class AccountsViewModel : ObservableObject, IDisposable
     public UiCommand SaveRename { get; }
     public UiCommand CancelRename { get; }
 
-    /// <summary>主页和账号页打开同一份离线昵称草稿。</summary>
+    /// <summary>主页和账号页共用离线账号资料编辑器。</summary>
     public void BeginRename(PreviewAccount? account = null)
     {
         if(!CanManage)return;
         var target=account??Selected;
         if(target==null||target.IsMicrosoft||target.IsYggdrasil||!Session.Accounts.Contains(target))return;
-        Selected=target;_renameTarget=target;RenameName=target.Name;RenameError="";
+        Selected = target;
+        _renameTarget = target;
+        RenameName = target.Name;
+        RenameUuid = target.UuidText;
+        RenameError = "";
         ConfirmRemove=false;Notice="";IsRenaming=true;
     }
     private void CancelRenameEditor()
     { IsRenaming=false;_renameTarget=null;RenameError=""; }
     private async Task SaveRenameAsync()
     {
-        if(_renameTarget is not { } target)return;
-        var name=RenameName.Trim();RenameError=PreviewSession.ValidateOfflineName(name);
-        if(RenameError.Length>0)return;
-        _savingRename=true;Changed(nameof(CanEditRename));System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+        if (_renameTarget is not { } target || !CanManage) return;
+        var name = RenameName.Trim();
+        RenameError = Session.ValidateOfflineProfile(name, RenameUuid, out var uuid, target);
+        if (RenameError.Length > 0) return;
+        var nameChanged = target.Name != name;
+        if (!nameChanged && uuid == target.Uuid) return;
+        if (uuid != target.Uuid && !Presentation.Dialogs.MessageDialog.Confirm("修改离线账号 UUID",
+            $"原 UUID\n{target.UuidText}\n\n新 UUID\n{uuid:D}\n\n存档和服务器可能将你视为新玩家，背包和进度不会自动迁移。请先记下原 UUID，以便切回。",
+            "确认修改", "取消")) return;
+
+        _savingRename = true;
+        Changed(nameof(CanEditRename));
+        System.Windows.Input.CommandManager.InvalidateRequerySuggested();
         try
         {
-            var saved=await Session.RenameOfflineAccountAsync(target,name);
-            await Session.RefreshLocalSkinAsync(target);
-            if(ReferenceEquals(Selected,target))
+            if (!await Session.UpdateOfflineAccountAsync(target, name, uuid))
+            {
+                if (ReferenceEquals(Selected, target))
+                    RenameError = Session.NotifyResult("账号资料保存失败，请检查程序目录的写入权限后重试。", true);
+                return;
+            }
+            if (nameChanged) await Session.RefreshLocalSkinAsync(target);
+            if (ReferenceEquals(Selected, target))
             {
                 CancelRenameEditor();
-                Notice=saved?"已修改昵称。":"昵称已更改，但配置未完整保存，请检查程序目录的写入权限后重试。";
+                Notice = Session.NotifyResult("已更新离线账号资料。");
             }
         }
-        catch(Exception error){if(ReferenceEquals(Selected,target))RenameError=Infrastructure.Runtime.RuntimeSupport.Error(error);}
+        catch(Exception error){if(ReferenceEquals(Selected,target))RenameError=Session.NotifyResult(Infrastructure.Runtime.RuntimeSupport.Error(error), true);}
         finally{_savingRename=false;Changed(nameof(CanEditRename));System.Windows.Input.CommandManager.InvalidateRequerySuggested();}
     }
 
@@ -104,36 +130,37 @@ public sealed class AccountsViewModel : ObservableObject, IDisposable
         Session = session; Selected = session.CurrentAccount;
         ShowAdd = new(_ => ChooseAccountType(), _ => CanManage);
         AddMicrosoft = new(async _ => { CancelRenameEditor(); Notice = ""; await session.LoginMicrosoftAsync(); Selected = session.CurrentAccount; }, _ => CanManage);
-        SaveRename = new(async _=>await SaveRenameAsync(),_=>IsRenaming&&CanManage&&_renameTarget!=null&&RenameName.Trim()!=_renameTarget.Name);
+        SaveRename = new(async _ => await SaveRenameAsync(), _ => IsRenaming && CanManage && _renameTarget is { } target
+            && (RenameName.Trim() != target.Name || !Guid.TryParse(RenameUuid.Trim(), out var uuid) || uuid != target.Uuid));
         CancelRename = new(_=>CancelRenameEditor(),_=>!_savingRename);
-        SetDefault = new(_ => { if (Selected is { } account) { session.SetDefaultAccount(account); Notice = "已设为默认账号。"; } },
+        SetDefault = new(_ => { if (Selected is { } account) { session.SetDefaultAccount(account); Notice = Session.NotifyResult("已设为默认账号。"); } },
             _ => Selected is { IsDefault: false } && CanManage);
         UseAccount = new(_ =>
         {
             if (Selected is not { } account || ReferenceEquals(session.CurrentAccount, account)) return;
             session.CurrentAccount = account;
-            Notice = "已切换到 " + account.Name + "。";
+            Notice = Session.NotifyResult("已切换到 " + account.Name + "。");
         }, _ => Selected is { IsCurrent: false } && CanManage);
         CopyUuid = new(_ =>
         {
             if (Selected is not { } account || account.UuidText.Length == 0) return;
-            try { Clipboard.SetText(account.UuidText); Notice = "UUID 已复制。"; }
-            catch (ExternalException) { Notice = "无法写入剪贴板，请手动复制。"; }
-            catch (InvalidOperationException) { Notice = "无法写入剪贴板，请手动复制。"; }
+            try { Clipboard.SetText(account.UuidText); Notice = Session.NotifyResult("UUID 已复制。"); }
+            catch (ExternalException) { Notice = Session.NotifyResult("无法写入剪贴板，请手动复制。", true); }
+            catch (InvalidOperationException) { Notice = Session.NotifyResult("无法写入剪贴板，请手动复制。", true); }
         }, _ => Selected is { IsMicrosoft: false } && Selected.Uuid != Guid.Empty);
         Relogin = new(async _ => { Notice = ""; await session.ReloginAsync(Selected); }, _ => Selected is { CanRelogin: true, IsRestoring: false } && CanManage);
         OpenLogin = new(_ =>
         {
             try { Process.Start(new ProcessStartInfo(session.LoginUri!.AbsoluteUri) { UseShellExecute = true }); }
-            catch (Win32Exception) { Notice = "无法打开浏览器，请手动打开授权网址。"; }
+            catch (Win32Exception) { Notice = Session.NotifyResult("无法打开浏览器，请手动打开授权网址。", true); }
         }, _ => session.LoginUri is { Scheme: "https" });
         CancelLogin = new(_ => session.CancelLogin(), _ => session.IsAuthenticating);
         CopyLoginCode = new(_ =>
         {
             if (session.LoginCode.Length == 0) return;
-            try { Clipboard.SetText(session.LoginCode); Notice = "授权代码已复制。"; }
-            catch (ExternalException) { Notice = "无法写入剪贴板，请手动选择代码复制。"; }
-            catch (InvalidOperationException) { Notice = "无法写入剪贴板，请手动选择代码复制。"; }
+            try { Clipboard.SetText(session.LoginCode); Notice = Session.NotifyResult("授权代码已复制。"); }
+            catch (ExternalException) { Notice = Session.NotifyResult("无法写入剪贴板，请手动选择代码复制。", true); }
+            catch (InvalidOperationException) { Notice = Session.NotifyResult("无法写入剪贴板，请手动选择代码复制。", true); }
         }, _ => session.LoginCode.Length > 0);
         RequestRemove = new(_ => {CancelRenameEditor();ConfirmRemove = true;}, _ => Selected != null && CanManage);
         CancelRemove = new(_ => ConfirmRemove = false);
@@ -142,7 +169,7 @@ public sealed class AccountsViewModel : ObservableObject, IDisposable
             if (Selected is not { } account) return;
             session.Accounts.Remove(account);
             Selected = session.CurrentAccount ?? session.Accounts.FirstOrDefault(); ConfirmRemove = false;
-            Notice = "已移除本机账户记录及授权缓存，游戏文件不受影响。";
+            Notice = Session.NotifyResult("已移除本机账户记录及授权缓存，游戏文件不受影响。");
         }, _ => Selected != null && CanManage);
         session.PropertyChanged += SessionChanged;
         _ = session.ValidateAccountsAsync();
@@ -152,7 +179,7 @@ public sealed class AccountsViewModel : ObservableObject, IDisposable
     {
         CancelRenameEditor();
         Notice = "";
-        if (Presentation.Dialogs.AccountTypeDialog.Ask() is not { } request) return;
+        if (Presentation.Dialogs.AccountTypeDialog.Ask(Session) is not { } request) return;
         switch (request.Kind)
         {
             case Presentation.Dialogs.AccountTypeDialog.Choice.Microsoft:
@@ -166,28 +193,16 @@ public sealed class AccountsViewModel : ObservableObject, IDisposable
                 }
                 break;
             case Presentation.Dialogs.AccountTypeDialog.Choice.Offline:
-                AddOfflineAccount(request.Name);
+                if (CanManage)
+                {
+                    Selected = Session.AddOfflineAccount(request.Name, request.OfflineUuid);
+                    Notice = Session.NotifyResult("已添加账号。");
+                }
                 break;
             case Presentation.Dialogs.AccountTypeDialog.Choice.Yggdrasil:
                 await LoginYggdrasilAsync(request.Server, request.Login, request.Password);
                 break;
         }
-    }
-
-    private void AddOfflineAccount(string rawName)
-    {
-        var name = rawName.Trim();
-        var error = PreviewSession.ValidateOfflineName(name);
-        if (error.Length > 0) { Notice = error; return; }
-        if (Session.Accounts.Any(account => account is { IsMicrosoft: false, IsYggdrasil: false }
-            && account.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
-        {
-            Notice = "这个离线账号已存在。";
-            return;
-        }
-
-        Selected = Session.AddOfflineAccount(name);
-        Notice = "已添加账号。";
     }
 
     private async Task LoginYggdrasilAsync(string server, string login, string password)
@@ -198,7 +213,7 @@ public sealed class AccountsViewModel : ObservableObject, IDisposable
             CancelRenameEditor();
             var account = await Session.LoginYggdrasilAsync(server, login, password);
             Selected = account;
-            Notice = "外置账号已登录。";
+            Notice = Session.NotifyResult("外置账号已登录。");
         }
         catch (OperationCanceledException) { Notice = "已取消登录。"; }
         catch (Exception error) { Notice = (await Session.ReportErrorAsync(error, "外置账号登录", "验证账号与选择角色")).Summary; }

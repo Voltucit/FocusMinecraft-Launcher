@@ -195,13 +195,16 @@
                 </ToggleButton>
                 <ContentPresenter Margin="12,8,36,8" IsHitTestVisible="False" VerticalAlignment="Center" Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}"/>
                 <Border x:Name="Focus" BorderBrush="Transparent" BorderThickness="2" CornerRadius="{DynamicResource ControlCornerRadius}" IsHitTestVisible="False"/>
-                <Popup x:Name="PART_Popup" Placement="Bottom" HorizontalOffset="{DynamicResource DropdownHorizontalOffset}" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True" Focusable="False" PopupAnimation="None">
+                <Popup x:Name="PART_Popup" Placement="Bottom" HorizontalOffset="{DynamicResource DropdownHorizontalOffset}" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True" Focusable="False">
                     <Border Style="{StaticResource ThemePopupSurface}" Margin="{DynamicResource DropdownPopupMargin}" Padding="4" Background="{DynamicResource PopupSurface}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="{DynamicResource OutlineThickness}" CornerRadius="{DynamicResource DropdownCornerRadius}" MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}" MaxHeight="320">
                         <ScrollViewer CanContentScroll="True"><ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/></ScrollViewer>
                     </Border>
                 </Popup>
             </Grid>
             <ControlTemplate.Triggers>
+                <Trigger Property="visual:ThemeVisuals.MotionAllowed" Value="True">
+                    <Setter TargetName="PART_Popup" Property="PopupAnimation" Value="Fade"/>
+                </Trigger>
                 <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Focus" Property="BorderBrush" Value="{DynamicResource FocusRing}"/></Trigger>
                 <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="{DynamicResource DisabledOpacity}"/></Trigger>
             </ControlTemplate.Triggers>

@@ -14,7 +14,7 @@
       <AssemblyMetadata Include="LittleSkinClientId" Value="$(FMLAUNCHER_LITTLESKIN_CLIENT_ID)"
                         Condition="'$(FMLAUNCHER_LITTLESKIN_CLIENT_ID)' != ''" />
       <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" />
-      <PackageReference Include="FocusMinecraftCore" Version="2.1.5" />
+      <PackageReference Include="FocusMinecraftCore" Version="2.1.6"/>
       <PackageReference Include="WPF-UI" Version="4.3.0" />
       <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4443.33" />
       <ProjectReference Include="..\FMLauncher.UpdateShared\FMLauncher.UpdateShared.csproj">
@@ -26,6 +26,7 @@
       <Resource Include="Presentation\Assets\DefaultPlayerHead.png" />
       <Resource Include="Assets\FMLauncher.png" />
       <Resource Include="Assets\Skins\Steve.png" />
+      <Resource Include="Assets\Skins\Alex.png" />
       <Resource Include="Assets\GamesIcon\*.png" />
       <Resource Include="Assets\DownloadAssets\*.png" />
       <EmbeddedResource Include="Assets\WallpaperEngine\webwallgl.LICENSE.txt" LogicalName="FMLauncher.WallpaperEngine.LICENSE.txt" />
@@ -45,7 +46,7 @@
         <Copyright>Copyright (c) 2026 Voltucit</Copyright>
         <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
         <!-- 正式版用三段号，同版本修订可直接将第四段递增，例如 2.1.9.1。 -->
-        <Version Condition="'$(Version)' == ''">2.1.9.1</Version>
+        <Version Condition="'$(Version)' == ''">2.1.9.2</Version>
         <ReleaseNumber>$([System.Text.RegularExpressions.Regex]::Match('$(Version)', '^\d+\.\d+\.\d+').Value)</ReleaseNumber>
 
         <!-- 同时兼容项目中的四段号和发布脚本传入的三段号加独立修订号。 -->

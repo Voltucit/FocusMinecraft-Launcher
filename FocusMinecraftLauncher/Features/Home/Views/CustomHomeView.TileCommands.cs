@@ -99,7 +99,7 @@ public partial class CustomHomeView
         bool locked = chosen.All(t=>t.Flag("lockPosition") && t.Flag("lockSize"));
         Option(menu,"编辑属性",() => Inspect(frame));
         if (tile.Kind == HomeTileKind.Text) Option(menu,"编辑文本",() => BeginInlineText(frame));
-        Option(menu,"复制    Ctrl+C",() => { _clipboard = chosen; EditHint.Text = $"已复制 {chosen.Length} 个组件"; });
+        Option(menu,"复制    Ctrl+C",() => CopyTiles(chosen));
         Option(menu,"创建副本    Ctrl+D",() => PasteTiles(chosen));
         Option(menu,locked ? "解锁" : "锁定位置和大小",() =>
         {

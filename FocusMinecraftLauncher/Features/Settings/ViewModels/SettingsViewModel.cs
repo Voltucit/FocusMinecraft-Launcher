@@ -83,7 +83,7 @@ public sealed class SettingsViewModel : ObservableObject
     public UiCommand ClearAssets { get; }
     public UiCommand BrowseLibraries { get; }
     public UiCommand ClearLibraries { get; }
-    public MemoryAllocationViewModel MemoryAllocation { get; } = new();
+    public MemoryAllocationViewModel MemoryAllocation { get; }
     public JavaDetectionViewModel JavaDetection { get; }
     public string JvmArguments { get => _jvm; set { if (Set(ref _jvm, value)) QueueSave(); } }
     public UiCommand RefreshWallpaper { get; }
@@ -167,6 +167,7 @@ public sealed class SettingsViewModel : ObservableObject
         EditHomeLayout = new(_ => editHomeLayout(), _ => session.HomeLayout == HomeLayout.Custom);
         JavaDetection = javaDetection;
         Session = session;
+        MemoryAllocation = new(session.NotifyTask);
         Other = new(session);
         _assetsDirectory = session.ResourceAssetsDirectory;
         _librariesDirectory = session.ResourceLibrariesDirectory;
@@ -200,6 +201,7 @@ public sealed class SettingsViewModel : ObservableObject
         {
             Session.BackgroundImageMode = "Auto";
             Session.BackgroundImageZoom = 100;
+            Session.NotifyTask("已恢复默认背景尺寸。", false);
         });
         RefreshWallpaper = new(async _ => await Session.RefreshWallpaperAsync());
         RefreshWallpaperList = new(async _ => await LoadWallpapersAsync(true));
@@ -211,6 +213,7 @@ public sealed class SettingsViewModel : ObservableObject
         ResetWallpaperProperties = new(_ =>
         {
             foreach (WallpaperPropertyEditorViewModel editor in WallpaperProperties) editor.Reset();
+            Session.NotifyTask("已重置壁纸参数。", false);
         });
         Session.PropertyChanged += OnSessionPropertyChanged;
         _initializing = false;
@@ -287,6 +290,7 @@ public sealed class SettingsViewModel : ObservableObject
             ApplyWallpaperFilter(false);
             LoadWallpaperProperties();
             UpdateWallpaperStatus();
+            if (force) Session.NotifyTask($"已刷新壁纸列表，共 {wallpapers.Count} 张。", false);
         }
         catch (Exception error)
         {
@@ -297,6 +301,7 @@ public sealed class SettingsViewModel : ObservableObject
             SelectedWallpaper = null;
             Changed(nameof(HasMoreWallpapers));
             WallpaperListStatus = "读取本地壁纸失败：" + Infrastructure.Runtime.RuntimeSupport.Error(error);
+            if (force) Session.NotifyTask(WallpaperListStatus, true);
         }
         finally
         {
@@ -370,8 +375,13 @@ public sealed class SettingsViewModel : ObservableObject
         System.Windows.Input.CommandManager.InvalidateRequerySuggested();
         try
         {
-            if (path == null) await Session.ResetBackgroundAsync();
-            else await Session.SetCustomBackgroundAsync(path);
+            if (path != null) await Session.SetCustomBackgroundAsync(path, notify: true);
+            else
+            {
+                await Session.ResetBackgroundAsync();
+                if (Session.BackgroundError.Length > 0) Session.NotifyTask(Session.BackgroundError, true);
+                else Session.NotifyTask("已恢复默认背景。", false);
+            }
         }
         finally
         {
@@ -417,8 +427,9 @@ public sealed class SettingsViewModel : ObservableObject
             }
             var saved = await Session.SaveGlobalSettingsAsync(edited);
             Notice = !saved ? "设置未能自动保存，请检查程序目录的写入权限。" : "已自动保存。";
+            if (!saved) Session.NotifyTask(Notice, true);
         }
-        catch(Exception error){Notice=Infrastructure.Runtime.RuntimeSupport.Error(error);}
+        catch(Exception error){Notice=Session.NotifyResult(Infrastructure.Runtime.RuntimeSupport.Error(error), true);}
     }
 }
 

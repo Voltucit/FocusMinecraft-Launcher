@@ -193,18 +193,25 @@ public partial class CustomHomeView
         bool any = chosen.Length > 0;
         Option(menu,"编辑属性",() => Inspect(Frames.First(f => ((HomeTile)f.Tag).Id == chosen[0].Id)),chosen.Length == 1);
         Option(menu,"全选    Ctrl+A",SelectAll);
-        Option(menu,"复制    Ctrl+C",() => _clipboard = chosen,any);
+        Option(menu,"复制    Ctrl+C",() => CopyTiles(chosen),any);
         Option(menu,"粘贴    Ctrl+V",() => PasteTiles(_clipboard),_clipboard.Length > 0);
         Option(menu,"创建副本    Ctrl+D",() => PasteTiles(chosen),any);
         SelectionOptions(menu,(FrameworkElement)sender,chosen);
         Option(menu,"拖动时自动避让",() => _avoidOccupied = !_avoidOccupied,selected:_avoidOccupied);
-        Option(menu,"复制外观",() => _copiedStyle = chosen[0],chosen.Length == 1);
+        Option(menu,"复制外观",() => { _copiedStyle = chosen[0]; Home.Session.NotifyTask("已复制组件外观。", false); },chosen.Length == 1);
         Option(menu,"粘贴外观到所选",() => PaintSelection(false),any && _copiedStyle != null);
         Option(menu,"将外观应用到全部",() => PaintSelection(true),_copiedStyle != null && Frames.Count != 0);
         AddEditorOptions(menu);
         Option(menu,"删除所选    Delete",DeleteSelection,any);
         Option(menu,"恢复默认布局",() => ApplyLayout(HomeTileLayout.Default(Home.Session.ShowGameUpdates,Home.Session.ShowLauncherUpdates).ToArray(),1));
         ShowMenu((FrameworkElement)sender,menu);
+    }
+
+    private void CopyTiles(HomeTile[] tiles)
+    {
+        if (tiles.Length == 0) return;
+        _clipboard = tiles;
+        EditHint.Text = Home.Session.NotifyResult($"已复制 {tiles.Length} 个组件");
     }
 
     private void PaintSelection(bool all)
@@ -344,7 +351,7 @@ public partial class CustomHomeView
             if (!FinishEditor()) return;
             switch (e.Key)
             {
-                case Key.C: _clipboard=Selected; EditHint.Text=$"已复制 {_clipboard.Length} 个组件"; break;
+                case Key.C: CopyTiles(Selected); break;
                 case Key.D: PasteTiles(Selected); break;
                 case Key.V: PasteTiles(_clipboard); break;
                 case Key.G:

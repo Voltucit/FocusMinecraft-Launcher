@@ -40,7 +40,7 @@ public sealed class InstanceLaunchSettingsViewModel : ObservableObject, IDisposa
             if (Set(ref _java, path)) { JavaError = ""; JavaDetection.UpdateSelection(path); RefreshJavaDisplay(); QueueSave(); }
         }
     }
-    public MemoryAllocationViewModel MemoryAllocation { get; } = new();
+    public MemoryAllocationViewModel MemoryAllocation { get; }
     public Features.Settings.ViewModels.JavaDetectionViewModel JavaDetection { get; }
     public string MinecraftVersion => Instance.Version;
     public string SelectedJavaPath => UseGlobalJava
@@ -74,7 +74,8 @@ public sealed class InstanceLaunchSettingsViewModel : ObservableObject, IDisposa
     public InstanceLaunchSettingsViewModel(PreviewSession session,PreviewInstance instance)
     {
         _session=session;Instance=instance;
-        JavaDetection = new(path => JavaPath = path, () => session.FileSource == FMCore.Downloads.DownloadSource.BmclApi, javas => _ = session.SaveJavaScanCacheAsync(javas));
+        MemoryAllocation = new(session.NotifyTask);
+        JavaDetection = new(session.NotifyTask, path => JavaPath = path, () => session.FileSource == FMCore.Downloads.DownloadSource.BmclApi, javas => _ = session.SaveJavaScanCacheAsync(javas));
         JavaDetection.RecommendedMajor = instance.RequiredJava;
         BrowseJava=new(_=>{var d=new OpenFileDialog{Filter="Java|java.exe;javaw.exe"};if(d.ShowDialog()==true)JavaPath=d.FileName;}, _=>!UseGlobalJava);
         ClearJava=new(_=>JavaPath="", _=>!UseGlobalJava && !string.IsNullOrWhiteSpace(JavaPath));
@@ -177,7 +178,7 @@ public sealed class InstanceLaunchSettingsViewModel : ObservableObject, IDisposa
             Instance.Options=options;
             Notice="已自动保存。";
         }
-        catch(Exception error){Notice=Infrastructure.Runtime.RuntimeSupport.Error(error);}
+        catch(Exception error){Notice=_session.NotifyResult(Infrastructure.Runtime.RuntimeSupport.Error(error), true);}
     }
     private void LoadStored()
     {

@@ -51,8 +51,33 @@
                     <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right"><fluent:Button Content="确认下载" Command="{Binding Preview.Confirm}" Style="{StaticResource PrimaryButton}" Margin="0,16,12,0"/><fluent:Button x:Name="ClosePreviewButton" Content="关闭" Command="{Binding CloseOverlay}" HorizontalAlignment="Right" Margin="0,16,0,0"/></StackPanel>
                 </Grid>
             </Border>
-            <Border Background="{DynamicResource PopupSurface}" CornerRadius="{DynamicResource CardCornerRadius}" Margin="16" Padding="20" MaxWidth="960" MaxHeight="680" Visibility="{Binding IsImageOpen, Converter={StaticResource BoolVisibility}}" IsVisibleChanged="OverlayVisibilityChanged" KeyboardNavigation.TabNavigation="Cycle">
-                <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions><TextBlock Text="图片预览" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,16"/><Image Grid.Row="1" Source="{Binding LargeImage}" Stretch="Uniform"/><fluent:Button x:Name="CloseImageButton" Grid.Row="2" Content="关闭图片" Command="{Binding CloseOverlay}" HorizontalAlignment="Right" Margin="0,16,0,0"/></Grid>
+            <Border Background="{DynamicResource PopupSurface}" CornerRadius="{DynamicResource CardCornerRadius}"
+                    BorderBrush="{DynamicResource BorderBrush}" BorderThickness="{DynamicResource OutlineThickness}"
+                    Margin="16" Padding="16" MaxWidth="1280" MaxHeight="900"
+                    Visibility="{Binding IsImageOpen, Converter={StaticResource BoolVisibility}}"
+                    IsVisibleChanged="OverlayVisibilityChanged"
+                    KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Contained">
+                <Grid>
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                    <Grid Margin="4,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="{Binding ImagePreview.Title}" Style="{StaticResource ResourceTitle}" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="1" Text="{Binding ImagePreview.Position}" Style="{StaticResource ResourceBody}"
+                                   Typography.NumeralAlignment="Tabular" Margin="16,0" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+                        <fluent:Button x:Name="CloseImageButton" Grid.Column="2" Command="{Binding CloseOverlay}"
+                                       Style="{StaticResource QuietButton}" Width="36" MinWidth="0" MinHeight="36" Padding="0"
+                                       ToolTip="关闭大图 (Esc)" AutomationProperties.Name="关闭大图">
+                            <fluent:Button.InputBindings>
+                                <KeyBinding Key="Left" Command="{Binding ImagePreview.Previous}"/>
+                                <KeyBinding Key="Right" Command="{Binding ImagePreview.Next}"/>
+                            </fluent:Button.InputBindings>
+                            <fluent:SymbolIcon Symbol="Dismiss24" FontSize="20"/>
+                        </fluent:Button>
+                    </Grid>
+                    <local:GalleryCarousel Grid.Row="1" DataContext="{Binding ImagePreview}"/>
+                </Grid>
             </Border>
             <Border x:Name="TargetPickerBorder" Background="{DynamicResource PopupSurface}" CornerRadius="{DynamicResource CardCornerRadius}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="{DynamicResource OutlineThickness}" Margin="16" Padding="24" MaxWidth="520" MaxHeight="620" Visibility="{Binding IsTargetPickerOpen, Converter={StaticResource BoolVisibility}}" IsVisibleChanged="TargetPickerVisibilityChanged" KeyboardNavigation.TabNavigation="Cycle">
                 <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>

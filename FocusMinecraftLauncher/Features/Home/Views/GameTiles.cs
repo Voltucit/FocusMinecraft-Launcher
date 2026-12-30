@@ -92,7 +92,10 @@ internal static partial class TileRegistry
         {
             var target = session.Instances.FirstOrDefault(i => i.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
             if (target == null) return false;
+            var changed = session.CurrentInstance != target;
             session.CurrentInstance = target;
+            if (session.CurrentInstance != target) return false;
+            if (!launch && changed) session.NotifyInstanceSwitched(target);
         }
         if (!launch) return session.CurrentInstance != null;
         if (!home.Primary.CanExecute(null)) return false;
@@ -353,8 +356,7 @@ internal sealed class GameLaunchTile : GameWidget
         _icon.Source = _customIcon ?? game?.DisplayIcon;
         bool starting = Home.ShowTask && ReferenceEquals(game, Home.Session.CurrentInstance);
         var title = Tile.Get("launchLabel", "开始游戏");
-        if (starting || !Home.HasCurrentAccount || Home.NeedsLogin || game == null || title.Length == 0 ||
-            Home.Session.CurrentAccount?.IsRestoring == true) title = Home.PrimaryText;
+        if (starting || !Home.HasCurrentAccount || Home.NeedsLogin || game == null || title.Length == 0) title = Home.PrimaryText;
         var info = Tile.Flag("showGameName", true) ? game?.Name ?? Home.LaunchSubtitle : "";
         if (!_play && game != null)
         {

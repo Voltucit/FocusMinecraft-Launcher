@@ -21,6 +21,7 @@ public sealed class MultiplayerViewModel : ObservableObject, IDisposable
     private string _roomName, _invitation = "";
     private string _playerLimit;
     private bool _isRoomPage, _roomNameEdited, _requestHosting, _wasEasyTier;
+    private bool _watchRoom, _reportedReady;
     private int _selectedTab;
     private PreviewAccount? _observedAccount;
     private PreviewAccount? _roomAccount;
@@ -133,10 +134,18 @@ public sealed class MultiplayerViewModel : ObservableObject, IDisposable
     private async Task StartAsync(bool hosting)
     {
         _requestHosting = hosting; _clipboardNotice = "";
+        _watchRoom = true; _reportedReady = false;
         ObserveRoomAccount(Session.CurrentAccount);
         var task = _network.StartAsync(PlayerName, RoomName, Invitation, hosting, IsEasyTier ? MemberAvatarCodec.Encode(_roomAccount?.HeadImage) : "", ParsedPlayerLimit);
         IsRoomPage = true; Publish();
-        if (!await task) { IsRoomPage = false; ObserveRoomAccount(null); _memberAvatars.Clear(); }
+        if (!await task)
+        {
+            IsRoomPage = false; ObserveRoomAccount(null); _memberAvatars.Clear();
+            if (_watchRoom && _network.Snapshot.Error.Length > 0)
+                Session.NotifyTask("联机连接失败，请在联机页查看原因。", true);
+            _watchRoom = false;
+        }
+        else ReportRoomState();
         Publish();
     }
 
@@ -147,9 +156,45 @@ public sealed class MultiplayerViewModel : ObservableObject, IDisposable
             var effect = IsHosting ? "房间将解散，成员会退出这次联机。" : "退出不会解散房间，其他成员不受影响。";
             if (!MessageDialog.Confirm(EndRoomLabel + "？", "“" + RoomTitle + "”\n\n" + effect, EndRoomLabel, "取消")) return;
         }
-        try { await _network.StopAsync(); IsRoomPage = false; }
-        catch (Exception error) { _clipboardNotice = error.GetBaseException().Message; }
+        var hosting = IsHosting;
+        _watchRoom = false;
+        try
+        {
+            await _network.StopAsync();
+            if (_network.HasSession)
+            {
+                _watchRoom = true;
+                Session.NotifyTask("联机尚未退出，请稍后重试。", true);
+            }
+            else
+            {
+                IsRoomPage = false;
+                Session.NotifyTask(!confirm ? "已取消联机。" : hosting ? "房间已解散。" : "已退出房间。", false);
+            }
+        }
+        catch (Exception error)
+        {
+            _watchRoom = _network.HasSession;
+            _clipboardNotice = error.GetBaseException().Message;
+            Session.NotifyTask("退出联机失败，请在联机页查看原因。", true);
+        }
         Publish();
+    }
+
+    // 启动通信成功不等于进房。只在首次就绪、失败或会话结束时通知，不随成员心跳重复发送。
+    private void ReportRoomState()
+    {
+        if (!_watchRoom) return;
+        if (IsConnected && !_reportedReady)
+        {
+            _reportedReady = true;
+            Session.NotifyTask(IsHosting ? "房间已创建，可以邀请好友了。" : "已加入联机房间。", false);
+        }
+        else if (IsFailed || (_reportedReady && !_network.HasActivity))
+        {
+            _watchRoom = false;
+            Session.NotifyTask(IsFailed ? "联机连接已中断，请在联机页查看原因。" : "本次联机已结束。", IsFailed);
+        }
     }
 
     private void NetworkChanged(object? sender, PropertyChangedEventArgs e)
@@ -161,6 +206,7 @@ public sealed class MultiplayerViewModel : ObservableObject, IDisposable
             _playerLimit = _network.PreferredMaxPlayers.ToString(CultureInfo.InvariantCulture);
             Changed(nameof(Invitation)); Changed(nameof(PlayerLimit));
         }
+        ReportRoomState();
         if (!_network.HasSession) _clipboardNotice = "";
         if (!_network.HasActivity)
         {
@@ -213,8 +259,8 @@ public sealed class MultiplayerViewModel : ObservableObject, IDisposable
     }
     private void Copy(string value, string message)
     {
-        try { Clipboard.SetText(value); _clipboardNotice = message; }
-        catch (ExternalException) { _clipboardNotice = "剪贴板正被占用，请稍后重试。"; }
+        try { Clipboard.SetText(value); _clipboardNotice = Session.NotifyResult(message); }
+        catch (ExternalException) { _clipboardNotice = Session.NotifyResult("剪贴板正被占用，请稍后重试。", true); }
         Publish();
     }
     private void Paste()
@@ -222,10 +268,10 @@ public sealed class MultiplayerViewModel : ObservableObject, IDisposable
         try
         {
             var text = Clipboard.ContainsText() ? Clipboard.GetText().Trim() : "";
-            if (text.Length > Models.RoomInvitation.MaximumLength) { _clipboardNotice = "邀请信息过长，请检查粘贴内容。"; Publish(); return; }
+            if (text.Length > Models.RoomInvitation.MaximumLength) { _clipboardNotice = Session.NotifyResult("邀请信息过长，请检查粘贴内容。", true); Publish(); return; }
             Invitation = text; _clipboardNotice = ""; Publish();
         }
-        catch (ExternalException) { _clipboardNotice = "暂时无法读取剪贴板，请手动粘贴。"; Publish(); }
+        catch (ExternalException) { _clipboardNotice = Session.NotifyResult("暂时无法读取剪贴板，请手动粘贴。", true); Publish(); }
     }
     private void SessionChanged(object? sender, PropertyChangedEventArgs e)
     { if (e.PropertyName is null or nameof(PreviewSession.CurrentAccount)) { ObserveAccount(); UpdateDefaultRoomName(); Changed(nameof(PlayerName)); } }

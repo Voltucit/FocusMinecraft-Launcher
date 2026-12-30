@@ -1,0 +1,75 @@
+name: 更新启动器累计下载量
+
+on:
+  push:
+    branches: [v2.0]
+    paths: ['.github/workflows/downloads.yml']
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: launcher-downloads
+  cancel-in-progress: false
+
+jobs:
+  badge:
+    if: github.repository == 'Voltucit/FocusMinecraft-Launcher' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 统计所有公开版本的启动器 ZIP
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # 与 release.yml 的打包规则一致，热修订标签中的 + 在文件名中写作 -。
+          count=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -er '[.[][] | select(.draft == false)
+              | (.tag_name | sub("^[vV]"; "") | gsub("[+]"; "-")) as $version
+              | .assets[]
+              | select(.name == ("FMLauncher-" + $version + "-win-x64.zip"))
+              | .download_count] | add')
+          [[ "$count" =~ ^[0-9]+$ ]]
+          width=$((18 + 8 * ${#count}))
+          total=$((96 + width))
+          cat > "$RUNNER_TEMP/downloads.svg" <<SVG
+          <svg xmlns="http://www.w3.org/2000/svg" width="$total" height="22" role="img" aria-label="启动器 ZIP 累计下载量 $count">
+            <title>启动器 ZIP 累计下载量 $count</title>
+            <clipPath id="badge"><rect width="$total" height="22" rx="4"/></clipPath>
+            <g clip-path="url(#badge)">
+              <rect width="96" height="22" fill="#343b45"/>
+              <rect x="96" width="$width" height="22" fill="#137960"/>
+            </g>
+            <path d="M14 5v8m-3-3 3 3 3-3M8 14v3h12v-3" fill="none" stroke="white" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            <g fill="white" font-family="Verdana,Microsoft YaHei,sans-serif" font-size="12" text-anchor="middle">
+              <text x="57" y="15">累计下载量</text>
+              <text x="$((96 + width / 2))" y="15">$count</text>
+            </g>
+          </svg>
+          SVG
+
+      - uses: actions/checkout@v4
+      - name: 仅在数字变化时更新独立徽章分支
+        shell: bash
+        run: |
+          set -euo pipefail
+          branch=download-stats
+          remote=$(git ls-remote --heads origin "refs/heads/$branch")
+          if [[ -n "$remote" ]]; then
+            git fetch --no-tags --depth=1 origin "refs/heads/$branch"
+            git switch -c "$branch" FETCH_HEAD
+          else
+            git switch --orphan "$branch"
+          fi
+          cp "$RUNNER_TEMP/downloads.svg" downloads.svg
+          git add -- downloads.svg
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m '更新启动器 ZIP 累计下载量'
+          git push origin "HEAD:refs/heads/$branch"

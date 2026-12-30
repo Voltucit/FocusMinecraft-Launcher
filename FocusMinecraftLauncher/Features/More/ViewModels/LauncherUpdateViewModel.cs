@@ -77,7 +77,7 @@ public sealed class LauncherUpdateViewModel : ObservableObject, IDisposable
         OpenRelease = new(_ =>
         {
             try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo((_release?.Page ?? LauncherUpdateService.ReleasePage).AbsoluteUri) { UseShellExecute = true }); }
-            catch (Exception error) { _error = error.Message; Publish(); }
+            catch (Exception error) { _error = error.Message; _session?.NotifyTask("无法打开更新页面，请检查默认浏览器。", true); Publish(); }
         });
     }
     public void Attach(PreviewSession session)
@@ -137,9 +137,10 @@ public sealed class LauncherUpdateViewModel : ObservableObject, IDisposable
                     ? "发现新版本 " + release.DisplayVersion + "，可从发布页面下载" : "发现新版本 " + release.DisplayVersion;
             }
             _configuration.ChangeLauncher(root => LauncherConfiguration.Object(root, "updates")["lastCheckUtc"] = DateTimeOffset.UtcNow.ToString("O"));
+            if (!automatic) _session?.NotifyTask(_status, false);
         }
-        catch (OperationCanceledException) { _status = "检查更新已取消或超时"; }
-        catch (Exception error) { _status = "检查更新失败"; _error = error.Message; _session?.Log("检查更新：" + error.Message); }
+        catch (OperationCanceledException) { _status = "检查更新已取消或超时"; if (!automatic) _session?.NotifyTask(_status, true); }
+        catch (Exception error) { _status = "检查更新失败"; _error = error.Message; if (!automatic) _session?.NotifyTask("检查启动器更新失败，请查看“更多”中的更新信息。", true); _session?.Log("检查更新：" + error.Message); }
         finally { FinishOperation(); }
         if (automatic && AutoDownload && CanDownload) await DownloadAsync();
         if (automatic) PromptIfNeeded();
@@ -174,8 +175,8 @@ public sealed class LauncherUpdateViewModel : ObservableObject, IDisposable
             _status = "更新已下载，重启后安装 " + _release!.DisplayVersion;
             _session.NotifyTask("启动器更新已下载，可在“更多”中重启安装。", false);
         }
-        catch (OperationCanceledException) { _status = "更新下载已取消或超时"; }
-        catch (Exception error) { _status = _ready ? "更新已下载，暂时无法保存更新状态" : "更新下载失败"; _error = error.Message; }
+        catch (OperationCanceledException) { _status = "更新下载已取消或超时"; _session?.NotifyTask(_status, _operation?.IsCancellationRequested != true); }
+        catch (Exception error) { _status = _ready ? "更新已下载，暂时无法保存更新状态" : "更新下载失败"; _error = error.Message; _session?.NotifyTask(_status, true); }
         finally { FinishOperation(); }
     }
     private async Task InstallAsync()
@@ -191,7 +192,7 @@ public sealed class LauncherUpdateViewModel : ObservableObject, IDisposable
             if (Application.Current.MainWindow is MainWindow mainWindow) mainWindow.CloseLauncher();
             else Application.Current.MainWindow.Close();
         }
-        catch (Exception error) { _status = "无法开始更新"; _error = error.Message; }
+        catch (Exception error) { _status = "无法开始更新"; _error = error.Message; _session.NotifyTask(_status, true); }
         finally { if (!handedOff) { _session.EndLauncherUpdate(); _applying = false; FinishOperation(); } }
     }
     public void Dispose()

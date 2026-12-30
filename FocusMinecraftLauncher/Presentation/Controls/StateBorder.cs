@@ -31,7 +31,7 @@ public sealed class StateBorder : Border
     private void ChangeFill()
     {
         if (!IsLoaded || !IsVisible || !IsEnabled || !UiMotion.Allowed(this) || SystemParameters.HighContrast ||
-            ThemeVisuals.GetIsFlat(this) || Background is not SolidColorBrush { Opacity: 1 } current ||
+            Background is not SolidColorBrush { Opacity: 1 } current ||
             Fill is not SolidColorBrush { Opacity: 1 } next || current.Color == next.Color)
         {
             Background = Fill;
@@ -73,7 +73,18 @@ public sealed class FadeBorder : Border
 
     private void Transition()
     {
-        var animate = IsLoaded && IsVisible && UiMotion.Allowed(this) && !SystemParameters.HighContrast;
+        var animate = IsLoaded && IsVisible && UiMotion.Allowed(this);
+        if (TemplatedParent is TabItem)
+        {
+            if (RenderTransform == Transform.Identity)
+            {
+                RenderTransformOrigin = new Point(.5, .5);
+                RenderTransform = new ScaleTransform();
+            }
+            if (RenderTransform is ScaleTransform { IsFrozen: false } line)
+                UiMotion.Move(line, ScaleTransform.ScaleXProperty, TargetOpacity > 0 ? 1 : .35,
+                    animate ? UiMotion.Release : 0);
+        }
         UiMotion.Move(this, OpacityProperty, TargetOpacity, !animate ? 0 :
             TargetOpacity > Opacity ? UiMotion.Hover : UiMotion.Release);
     }

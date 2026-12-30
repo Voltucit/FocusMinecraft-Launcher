@@ -32,6 +32,15 @@ internal sealed record PendingInstallation
     public VersionIsolationMode Isolation { get; init; }
     public bool ComponentsInstalled { get; init; }
     public bool Paused { get; init; }
+
+    public (long ProjectId, long FileId) GetCurseForgeIds()
+    {
+        var projectId = ProjectId.StartsWith("cf-", StringComparison.Ordinal) ? ProjectId[3..] : ProjectId;
+        var versionId = VersionId.StartsWith("cf:", StringComparison.Ordinal) ? VersionId[3..] : VersionId;
+        if (!long.TryParse(projectId, out var project) || project <= 0 || !long.TryParse(versionId, out var version) || version <= 0)
+            throw new InvalidDataException("CurseForge 整合包编号无效。");
+        return (project, version);
+    }
 }
 
 public sealed partial class PreviewSession
@@ -55,6 +64,7 @@ public sealed partial class PreviewSession
                 _retryOperations.Remove(task);
                 _executions.Remove(task);
                 if (ReferenceEquals(_active, task)) _active = null;
+                NotifyTask($"已移除「{task.Name}」的安装记录。", false);
             }
             catch (IOException error)
             {
@@ -299,10 +309,7 @@ public sealed partial class PreviewSession
         }
         else
         {
-            var projectId = plan.ProjectId.StartsWith("cf-", StringComparison.Ordinal) ? plan.ProjectId[3..] : plan.ProjectId;
-            var versionId = plan.VersionId.StartsWith("cf:", StringComparison.Ordinal) ? plan.VersionId[3..] : plan.VersionId;
-            if (!long.TryParse(projectId, out var project) || project <= 0 || !long.TryParse(versionId, out var version) || version <= 0)
-                throw new InvalidDataException("CurseForge 整合包编号无效。");
+            var (project, version) = plan.GetCurseForgeIds();
             var file = await new CurseForgeClient().GetFileAsync(project, version, token);
             if (file.Id != version || file.FileName != plan.FileName)
                 throw new InvalidDataException("CurseForge 未返回原任务中的整合包文件。");

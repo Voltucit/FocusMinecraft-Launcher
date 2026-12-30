@@ -96,7 +96,9 @@ public sealed partial class PreviewSession : ObservableObject, IDisposable
     public bool HasAccounts => Accounts.Count > 0;
     public bool IsLoading { get => _loading; private set => Set(ref _loading, value); }
     public string InstanceError { get => _error; set => Set(ref _error, value); }
-    public bool CanLaunch => CurrentInstance != null && CurrentAccount?.IsValid == true && !IsBusy && !IsLoading && string.IsNullOrEmpty(InstanceError);
+    // 恢复登录时可以先做本地检查。账号通过验证后才允许补全文件或创建游戏进程。
+    public bool CanLaunch => CurrentInstance != null && !IsAuthenticating && !IsBusy && !IsLoading && string.IsNullOrEmpty(InstanceError)
+        && CurrentAccount is ({ IsValid: true } or { IsOnline: true, IsRestoring: true, RuntimeAccount: null });
     public bool AnimationsEnabled { get => _animations; set { if (Set(ref _animations, value)) { Changed(nameof(MotionAllowed)); Changed(nameof(DynamicBlurHint)); SaveAppearance(); } } }
     private bool _lowPowerMode;
     public bool LowPowerMode
@@ -118,7 +120,7 @@ public sealed partial class PreviewSession : ObservableObject, IDisposable
         get => _hideBarBackgrounds;
         set { if (Set(ref _hideBarBackgrounds, value)) SaveAppearance(); }
     }
-    public bool MotionAllowed => AnimationsEnabled && System.Windows.SystemParameters.ClientAreaAnimation;
+    public bool MotionAllowed => AnimationsEnabled && System.Windows.SystemParameters.ClientAreaAnimation && !System.Windows.SystemParameters.HighContrast;
     public string Theme
     {
         get => _theme;

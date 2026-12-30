@@ -85,7 +85,7 @@ internal sealed partial class PlayerSkinLibraryViewModel
         if (Selected?.Info.SourceId is not > 0) return;
         try { Process.Start(new ProcessStartInfo($"https://littleskin.cn/skinlib/show/{Selected.Info.SourceId}") { UseShellExecute = true }); }
         catch (Exception error) when (error is Win32Exception or InvalidOperationException)
-        { Notice = "无法打开 LittleSkin，请检查默认浏览器设置。"; }
+        { Notice = _session.NotifyResult("无法打开 LittleSkin，请检查默认浏览器设置。", true); }
     }
 
     public bool Managing => _managing;
@@ -219,5 +219,6 @@ internal sealed partial class PlayerSkinLibraryViewModel
         SelectionChanged();
         Notice = $"已{action} {changed.Count} 张皮肤。" +
             (firstFailure == null ? "" : $"{snapshot.Length - changed.Count} 张失败。{firstFailure}");
+        _session.NotifyTask(Notice, firstFailure != null);
     }
 }

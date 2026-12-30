@@ -49,6 +49,7 @@ public partial class TrayWindow : Window
                 _viewModel.SetVisible(true);
                 DataContext = _viewModel;
                 _viewModel.PropertyChanged += PickerChanged;
+                _viewModel.Feedback += ResultNotice.ShowResult;
                 Opacity = 0;
                 OverviewScroll.ScrollToTop();
                 // 首帧用内容的自然高度，切到目标屏后再按窗口实际 DPI 校正。
@@ -178,6 +179,8 @@ public partial class TrayWindow : Window
         _autoHide.Stop();
         _resize?.Abort();
         _resize = null;
+        _viewModel.Feedback -= ResultNotice.ShowResult;
+        ResultNotice.Clear();
         _viewModel.PropertyChanged -= PickerChanged;
         DataContext = null;
         _viewModel.SetVisible(false);

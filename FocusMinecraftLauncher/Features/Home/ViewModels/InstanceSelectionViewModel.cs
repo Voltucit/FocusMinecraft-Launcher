@@ -56,8 +56,14 @@ public sealed class InstanceSelectionViewModel : ObservableObject, IDisposable
         Groups = CreateGroups();
         ReturnHome = new(_ => returnHome());
         InstallGame = new(_ => session.OpenVersions(), _ => CanChangeSelection);
-        ChooseInstance = new(item => { session.CurrentInstance = (PreviewInstance)item!; returnHome(); },
-            item => item is PreviewInstance instance && CanChangeSelection && Matches(instance) && session.Instances.Contains(instance));
+        ChooseInstance = new(item =>
+        {
+            var instance = (PreviewInstance)item!;
+            var changed = session.CurrentInstance != instance;
+            session.CurrentInstance = instance;
+            returnHome();
+            if (changed) session.NotifyInstanceSwitched(instance);
+        }, item => item is PreviewInstance instance && CanChangeSelection && Matches(instance) && session.Instances.Contains(instance));
         AddFolder = new(_ => SelectFolder(), _ => CanChangeSelection);
         ImportModpack = new(async _ => await ImportAsync(), _ => CanChangeSelection);
         RemoveFolder = new(item =>
@@ -66,7 +72,7 @@ public sealed class InstanceSelectionViewModel : ObservableObject, IDisposable
             if (ReferenceEquals(SelectedFolder, folder)) SelectedFolder = _currentFolder;
             Session.ForgetFolder(folder.FullPath);
             Folders.Remove(folder);
-            Notice = "已从列表移除该文件夹，磁盘上的文件没有删除";
+            Notice = Session.NotifyResult("已从列表移除该文件夹，磁盘上的文件没有删除");
         }, item => item is InstanceFolderOption { CanRemove: true } && CanChangeSelection);
         session.Instances.CollectionChanged += InstancesChanged;
         session.PropertyChanged += SessionChanged;
@@ -125,13 +131,14 @@ public sealed class InstanceSelectionViewModel : ObservableObject, IDisposable
         {
             if (ReferenceEquals(SelectedFolder, existing)) _ = SelectRootAsync();
             else SelectedFolder = existing;
-            Notice = "已选择列表中的文件夹"; return;
+            Notice = Session.NotifyResult("已选择列表中的文件夹"); return;
         }
         var name = Path.GetFileName(path);
         Session.RememberFolder(path);
         var added = new InstanceFolderOption(name.Length > 0 ? name : path, path, true);
         Folders.Add(added);
         SelectedFolder = added;
+        Session.NotifyTask($"已添加游戏文件夹 {added.Name}。", false);
     }
 
     private async Task SelectRootAsync()

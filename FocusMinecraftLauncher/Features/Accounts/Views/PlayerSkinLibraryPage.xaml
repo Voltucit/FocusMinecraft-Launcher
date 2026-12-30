@@ -68,7 +68,7 @@
                 <ColumnDefinition Width="24"/>
                 <ColumnDefinition Width="3*"/>
             </Grid.ColumnDefinitions>
-            <Grid Visibility="{Binding Managing, Converter={StaticResource NotVisibility}}">
+            <Grid ui:UiMotion.Reveal="True" Visibility="{Binding Managing, Converter={StaticResource NotVisibility}}">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
@@ -87,7 +87,7 @@
                         Visibility="{Binding ShowPreviewHint, Converter={StaticResource BoolVisibility}}">
                     <TextBlock Text="选择右侧的皮肤试穿" Style="{StaticResource Muted}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                 </Border>
-                <StackPanel Grid.Row="2" Margin="0,10,0,0" Visibility="{Binding ShowDetails, Converter={StaticResource BoolVisibility}}">
+                <StackPanel ui:UiMotion.Reveal="True" Grid.Row="2" Margin="0,10,0,0" Visibility="{Binding ShowDetails, Converter={StaticResource BoolVisibility}}">
                     <DockPanel>
                         <fluent:Button DockPanel.Dock="Right" Content="取消试穿" Style="{StaticResource QuietButton}" Command="{Binding ShowCurrent}"
                                        Padding="8,4" Visibility="{Binding HasSelection, Converter={StaticResource BoolVisibility}}"/>
@@ -125,7 +125,7 @@
                                    VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
                     </DockPanel>
                 </StackPanel>
-                <DockPanel Grid.Row="2" Margin="0,12,0,0" Visibility="{Binding Editing, Converter={StaticResource BoolVisibility}}"
+                <DockPanel ui:UiMotion.Reveal="True" Grid.Row="2" Margin="0,12,0,0" Visibility="{Binding Editing, Converter={StaticResource BoolVisibility}}"
                            IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBoolean}}">
                     <fluent:TextBox DockPanel.Dock="Bottom" Text="{Binding EditCategory, UpdateSourceTrigger=PropertyChanged}"
                                     MaxLength="30" Margin="0,8,0,0" Tag="分类名称，留空为未分类" ClearButtonEnabled="True"
@@ -141,12 +141,12 @@
                     <Grid Visibility="{Binding ShowActions, Converter={StaticResource BoolVisibility}}">
                         <fluent:Button Content="{Binding ApplyLabel}" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Stretch"
                                        Command="{Binding Apply}" Visibility="{Binding Editing, Converter={StaticResource NotVisibility}}"/>
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Visibility="{Binding Editing, Converter={StaticResource BoolVisibility}}">
+                        <StackPanel ui:UiMotion.Reveal="True" Orientation="Horizontal" HorizontalAlignment="Right" Visibility="{Binding Editing, Converter={StaticResource BoolVisibility}}">
                             <fluent:Button Content="取消" Command="{Binding Cancel}" Style="{StaticResource QuietButton}" Margin="0,0,8,0"/>
                             <fluent:Button Content="保存" Command="{Binding Save}" Style="{StaticResource PrimaryButton}"/>
                         </StackPanel>
                     </Grid>
-                    <StackPanel Visibility="{Binding Confirming, Converter={StaticResource BoolVisibility}}">
+                    <StackPanel ui:UiMotion.Reveal="True" Visibility="{Binding Confirming, Converter={StaticResource BoolVisibility}}">
                         <TextBlock Text="{Binding Confirmation}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
                             <fluent:Button Content="取消" Command="{Binding Cancel}" Style="{StaticResource QuietButton}" Margin="0,0,8,0"/>
@@ -159,7 +159,7 @@
                 </Grid>
             </Grid>
 
-            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+            <ScrollViewer ui:UiMotion.Reveal="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                           Visibility="{Binding Managing, Converter={StaticResource BoolVisibility}}">
                 <StackPanel Margin="0,0,8,0">
                     <DockPanel Margin="0,0,0,16">
@@ -167,7 +167,7 @@
                                        Style="{StaticResource QuietButton}"/>
                         <TextBlock Text="{Binding SelectionLabel}" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
                     </DockPanel>
-                    <StackPanel Visibility="{Binding BatchConfirming, Converter={StaticResource NotVisibility}}">
+                    <StackPanel ui:UiMotion.Reveal="True" Visibility="{Binding BatchConfirming, Converter={StaticResource NotVisibility}}">
                         <UniformGrid Columns="2" Margin="0,0,0,20">
                             <fluent:Button Content="收藏" Command="{Binding SetBatchFavorite}" CommandParameter="add" Margin="0,0,4,0"/>
                             <fluent:Button Content="取消收藏" Command="{Binding SetBatchFavorite}" CommandParameter="remove" Margin="4,0,0,0"/>
@@ -182,7 +182,7 @@
                                        ToolTip="同名文件会自动编号" Margin="0,24,0,8"/>
                         <fluent:Button Content="从库中删除" Command="{Binding AskDeleteBatch}" Style="{StaticResource DangerOutlineButton}"/>
                     </StackPanel>
-                    <StackPanel Visibility="{Binding BatchConfirming, Converter={StaticResource BoolVisibility}}">
+                    <StackPanel ui:UiMotion.Reveal="True" Visibility="{Binding BatchConfirming, Converter={StaticResource BoolVisibility}}">
                         <TextBlock Text="{Binding DeleteSummary}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
                         <UniformGrid Columns="2" Margin="0,16,0,0">
                             <fluent:Button Content="取消" Command="{Binding CancelDeleteBatch}" Margin="0,0,4,0"/>
@@ -196,7 +196,7 @@
             <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                           IsEnabled="{Binding CanFilter}" Visibility="{Binding WardrobeOpen, Converter={StaticResource BoolVisibility}}">
                 <StackPanel Margin="0,0,10,0">
-                    <StackPanel Visibility="{Binding ShowDraft, Converter={StaticResource BoolVisibility}}">
+                    <StackPanel ui:UiMotion.Reveal="True" Visibility="{Binding ShowDraft, Converter={StaticResource BoolVisibility}}">
                         <DockPanel Margin="0,0,0,8">
                             <TextBlock Text="保存搭配" Style="{StaticResource SectionTitle}" DockPanel.Dock="Left"/>
                             <TextBlock Text="{Binding DraftTitle}" ToolTip="{Binding DraftTitle}" Style="{StaticResource Muted}" Margin="12,0,0,0"

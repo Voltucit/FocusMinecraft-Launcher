@@ -38,7 +38,7 @@
         <StackPanel>
             <TextBlock Text="{Binding SelectionText}" TextWrapping="Wrap"/>
             <WrapPanel Margin="0,12,0,0"><fluent:Button Content="删除" Command="{Binding RequestRemove}" Style="{StaticResource DangerButton}" Margin="0,0,8,8"/><fluent:Button Content="取消选择" Command="{Binding ClearSelection}" Style="{StaticResource QuietButton}" Margin="0,0,0,8"/></WrapPanel>
-            <StackPanel Visibility="{Binding ConfirmRemove, Converter={StaticResource BoolVisibility}}" Margin="0,8,0,8"><TextBlock Text="所选存档会移入回收站，世界数据随之删除。" TextWrapping="Wrap"/><WrapPanel Margin="0,8,0,0"><fluent:Button Content="确认删除" Command="{Binding RemoveSelected}" Foreground="{DynamicResource ErrorText}" Margin="0,0,8,8"/><fluent:Button Content="保留" Command="{Binding CancelRemove}" Style="{StaticResource QuietButton}" Margin="0,0,0,8"/></WrapPanel></StackPanel>
+            <StackPanel ui:UiMotion.Reveal="True" Visibility="{Binding ConfirmRemove, Converter={StaticResource BoolVisibility}}" Margin="0,8,0,8"><TextBlock Text="所选存档会移入回收站，世界数据随之删除。" TextWrapping="Wrap"/><WrapPanel Margin="0,8,0,0"><fluent:Button Content="确认删除" Command="{Binding RemoveSelected}" Foreground="{DynamicResource ErrorText}" Margin="0,0,8,8"/><fluent:Button Content="保留" Command="{Binding CancelRemove}" Style="{StaticResource QuietButton}" Margin="0,0,0,8"/></WrapPanel></StackPanel>
         </StackPanel>
     </Border>
 </Grid>

@@ -115,23 +115,25 @@
                 <StackPanel x:Name="OfflineForm">
                     <TextBlock Text="玩家名称" Style="{StaticResource FieldLabel}"/>
                     <fluent:TextBox x:Name="NameBox" MaxLength="16" AutomationProperties.Name="离线玩家名称"/>
-                    <TextBlock Text="同一台电脑上，离线名称不能和已有账号重复。" Style="{StaticResource Caption}" Margin="0,8,0,0" TextWrapping="Wrap"/>
+                    <TextBlock Text="UUID（选填）" Style="{StaticResource FieldLabel}" Margin="0,12,0,6"/>
+                    <fluent:TextBox x:Name="OfflineUuidBox" AutomationProperties.Name="离线账号 UUID（选填）"
+                                    FontFamily="Consolas" FontSize="14" SpellCheck.IsEnabled="False"/>
                 </StackPanel>
                 <StackPanel x:Name="YggdrasilForm" Visibility="Collapsed">
                     <TextBlock Text="验证服务" Style="{StaticResource FieldLabel}"/>
                     <ui:AnimatedComboBox x:Name="ServerPreset" AutomationProperties.Name="验证服务预设"/>
-                    <StackPanel x:Name="CustomServer" Visibility="Collapsed" Margin="0,16,0,0">
+                    <StackPanel visual:UiMotion.Reveal="True" x:Name="CustomServer" Visibility="Collapsed" Margin="0,16,0,0">
                         <TextBlock Text="验证服务地址（HTTPS）" Style="{StaticResource FieldLabel}"/>
                         <fluent:TextBox x:Name="ServerBox" AutomationProperties.Name="验证服务地址"/>
                     </StackPanel>
-                    <WrapPanel x:Name="LittleSkinMethods" Margin="0,12,0,0">
+                    <WrapPanel visual:UiMotion.Reveal="True" x:Name="LittleSkinMethods" Margin="0,12,0,0">
                         <RadioButton x:Name="BrowserLogin" Content="浏览器授权" GroupName="LittleSkinLogin" MinHeight="32"
                                      Margin="0,0,24,0" FocusVisualStyle="{StaticResource FocusVisual}"/>
                         <RadioButton x:Name="PasswordLogin" Content="账号密码" GroupName="LittleSkinLogin" MinHeight="32"
                                      FocusVisualStyle="{StaticResource FocusVisual}"/>
                     </WrapPanel>
                     <TextBlock x:Name="BrowserHint" Style="{StaticResource Caption}" Margin="0,8,0,0" TextWrapping="Wrap"/>
-                    <StackPanel x:Name="Credentials">
+                    <StackPanel visual:UiMotion.Reveal="True" x:Name="Credentials">
                         <TextBlock Text="账号" Style="{StaticResource FieldLabel}" Margin="0,16,0,0"/>
                         <fluent:TextBox x:Name="AccountBox" AutomationProperties.Name="外置账号邮箱或用户名"/>
                         <TextBlock Text="密码" Style="{StaticResource FieldLabel}" Margin="0,16,0,0"/>

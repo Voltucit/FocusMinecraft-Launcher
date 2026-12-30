@@ -75,7 +75,7 @@ public sealed class ResourceCatalog : IDisposable
             _projects.TryGetValue(key,out var previous);
             if(key.StartsWith("cf-",StringComparison.Ordinal))
             {
-                var mod = await ResourceMetadataCache.GetAsync("project:" + key,
+                var mod = await ResourceMetadataCache.GetAsync("cf-project-v2:" + key,
                     () => CurseForge.GetModAsync(long.Parse(key[3..], CultureInfo.InvariantCulture), CancellationToken.None),
                     _refreshMetadata.Contains(key));
                 var project=FromCurseForge(mod,previous?.Category??DownloadSection.Mods);
@@ -90,7 +90,10 @@ public sealed class ResourceCatalog : IDisposable
             var detail = snapshot.Project with { TeamMembers = snapshot.Members };
             var result=new ResourceProject(detail.Id, detail.Loaders.Contains("datapack")?DownloadSection.Datapacks:Section(detail.ProjectType), detail.Title, [], detail.Description, detail.Tags.Select(t => t.DisplayName).ToArray(), detail.GameVersions.ToArray(), detail.Loaders.ToArray(),
                 string.Join(" / ", detail.Authors.Select(a => a.DisplayName)), "Modrinth", detail.Downloads, DateOnly.FromDateTime(detail.UpdatedAt.Date), null)
-            { Body = detail.Body, Gallery = detail.Gallery.Select(g => g.Url).ToArray(), IconUrl = detail.IconUrl, Slug = detail.Slug };
+            {
+                Body = detail.Body, IconUrl = detail.IconUrl, Slug = detail.Slug,
+                Gallery = detail.Gallery.Select(g => new ResourceGalleryImage(g.Url, g.OriginalImageUrl)).ToArray()
+            };
             // 详情和版本可能并发加载；后完成的详情请求不能把已经补好的文件列表覆盖成空。
             var existing=_projects.GetValueOrDefault(key);
             result.Files=existing?.Files is {Count:>0} files?files:previous?.Files??[];
@@ -162,7 +165,17 @@ public sealed class ResourceCatalog : IDisposable
             foreach(var file in SelectInstallable(version.Files))
                 files.Add(new(version.Id+":"+file.Filename,version.VersionNumber,file.Filename,version.GameVersions.ToArray(),version.Loaders.Count>0?string.Join(" / ",version.Loaders):null,
                     DateOnly.FromDateTime(version.PublishedAt.Date),file.Size,null,dependencies)
-                    {DownloadFile=file,CoreVersion=version,ProjectId=project.Id,Section=project.Category,Loaders=version.Loaders.ToArray()});
+                {
+                    DownloadFile = file, CoreVersion = version, ProjectId = project.Id, Section = project.Category,
+                    Loaders = version.Loaders.ToArray(), PublishedAt = version.PublishedAt,
+                    ReleaseType = version.VersionType?.ToLowerInvariant() switch
+                    {
+                        "release" => ResourceReleaseType.Release,
+                        "beta" => ResourceReleaseType.Beta,
+                        "alpha" => ResourceReleaseType.Alpha,
+                        _ => ResourceReleaseType.Unknown
+                    }
+                });
         }
         project.Files=files;
     }
@@ -172,7 +185,7 @@ public sealed class ResourceCatalog : IDisposable
         string? version, string? loader, int offset, int limit, CancellationToken token, int? categoryId = null,
         bool background = false, bool fresh = false)
     {
-        var key = string.Join('\x1f', "cf-search", section, query, version, loader, categoryId, offset, limit);
+        var key = string.Join('\x1f', "cf-search-v2", section, query, version, loader, categoryId, offset, limit);
         var page = await ResourceMetadataCache.GetAsync(key,
             () => CurseForge.SearchAsync(section, query, version, loader, offset, limit, token, categoryId, background), fresh);
         if (fresh)
@@ -196,7 +209,7 @@ public sealed class ResourceCatalog : IDisposable
         return project;
     }
 
-    /// <summary>打开合并版本时补齐 CurseForge 的所有分页，单平台按现有方式读取首批。</summary>
+    /// <summary>打开版本详情时补齐 CurseForge 的所有分页，搜索卡片仍只读取首批。</summary>
     internal Task<ResourceProject> LoadAllVersionsAsync(string id, CancellationToken token)
     {
         if (!id.StartsWith("cf-", StringComparison.Ordinal)) return LoadAsync(id, token);
@@ -210,7 +223,7 @@ public sealed class ResourceCatalog : IDisposable
         try
         {
             var projectTask = LoadProjectAsync(id);
-            var filesTask = ResourceMetadataCache.GetAsync("all-versions:" + id,
+            var filesTask = ResourceMetadataCache.GetAsync("cf-all-versions-v2:" + id,
                 () => CurseForge.GetFilesAsync(long.Parse(id[3..], CultureInfo.InvariantCulture), null, null,
                     CancellationToken.None, allPages: true), _refreshMetadata.Contains(id), list => list.Count > 0);
             await Task.WhenAll(projectTask, filesTask);
@@ -232,7 +245,7 @@ public sealed class ResourceCatalog : IDisposable
     {
         var id = long.Parse(key[3..], CultureInfo.InvariantCulture);
         var projectTask = LoadProjectAsync(key);
-        var filesTask = ResourceMetadataCache.GetAsync("versions:" + key,
+        var filesTask = ResourceMetadataCache.GetAsync("cf-versions-v2:" + key,
             () => CurseForge.GetFilesAsync(id, null, null, CancellationToken.None),
             _refreshMetadata.Contains(key), list => list.Count > 0);
         await Task.WhenAll(projectTask, filesTask);
@@ -240,7 +253,7 @@ public sealed class ResourceCatalog : IDisposable
         if (_completeCurseForgeFiles.Contains(key) && Find(key) is { } complete) return complete;
         var project = await projectTask;
         var files = await filesTask;
-        project.Files = project.Files.Concat(files.Where(Installable).Select(file => FileItem(key, file, project.Category)))
+        project.Files = files.Where(Installable).Select(file => FileItem(key, file, project.Category)).Concat(project.Files)
             .DistinctBy(file => file.Id).OrderByDescending(file => file.Date).ToArray();
         _projects[key] = project;
         _loaded.Add(key);
@@ -259,6 +272,14 @@ public sealed class ResourceCatalog : IDisposable
             ProjectId = projectId,
             Loaders = file.Loaders,
             Section = section,
+            PublishedAt = file.PublishedAt,
+            ReleaseType = file.ReleaseType switch
+            {
+                1 => ResourceReleaseType.Release,
+                2 => ResourceReleaseType.Beta,
+                3 => ResourceReleaseType.Alpha,
+                _ => ResourceReleaseType.Unknown
+            },
             Download = new ResourceDownload(file.FileName, CurseForgeClient.Rewrite(file.DownloadUrl), file.FileLength, file.Sha1),
             CurseForgeDependencies = file.Dependencies
         };
@@ -345,6 +366,7 @@ public sealed class ResourceCatalog : IDisposable
 
 public static class RemoteArtwork
 {
+    private const int DefaultEdge = 480;
     private static readonly HttpClient Client = new() { Timeout = TimeSpan.FromSeconds(20), MaxResponseContentBufferSize = 16 * 1024 * 1024 };
     static RemoteArtwork() => Client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", Infrastructure.Runtime.CommunitySource.UserAgent);
 
@@ -355,7 +377,7 @@ public static class RemoteArtwork
     private static readonly SemaphoreSlim Slots = new(6, 6);
     /// <summary>只接受 HTTPS 图片，后台解码并冻结；按目标宽度缓存，列表用缩略图、详情页才解码大图。</summary>
     public static async Task<ImageSource?> LoadAsync(string? address, CancellationToken token = default) =>
-        await LoadAsync(address, 480, token);
+        await LoadAsync(address, DefaultEdge, token);
     public static async Task<ImageSource?> LoadAsync(string? address, int width, CancellationToken token = default)
     {
         if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) || uri.Scheme != "https") return null;
@@ -385,7 +407,8 @@ public static class RemoteArtwork
     {
         try
         {
-            var diskKey = "icon:" + key;
+            // 磁盘保存的是原始响应，预览大图可沿用缩略图的文件。内存仍按解码尺寸区分。
+            var diskKey = "icon:" + Math.Min(width, DefaultEdge) + "|" + uri.OriginalString;
             var image = await DecodedImages.DecodeAsync(() =>
             {
                 var bytes = CommunityCache.ReadBytes(diskKey, TimeSpan.FromDays(7));

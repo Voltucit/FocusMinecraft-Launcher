@@ -46,7 +46,7 @@
         </Grid>
         <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,4,0">
             <StackPanel>
-                <Border Style="{StaticResource GlassCard}" Margin="0,0,0,16" Visibility="{Binding Session.IsAuthenticating, Converter={StaticResource BoolVisibility}}">
+                <Border ui:UiMotion.Reveal="True" Style="{StaticResource GlassCard}" Margin="0,0,0,16" Visibility="{Binding Session.IsAuthenticating, Converter={StaticResource BoolVisibility}}">
                     <StackPanel>
                         <TextBlock Text="{Binding Session.LoginTitle}" Style="{StaticResource SectionTitle}"/>
                         <TextBlock Text="{Binding Session.LoginProgress}" TextWrapping="Wrap" Margin="0,12,0,0" AutomationProperties.LiveSetting="Polite"/>
@@ -67,7 +67,7 @@
                 <ui:AnimatedComboBox ItemsSource="{Binding Session.Accounts}" SelectedItem="{Binding Selected, Mode=TwoWay}" DisplayMemberPath="Label" AutomationProperties.Name="查看账号" Visibility="{Binding IsCompact, Converter={StaticResource BoolVisibility}}" Margin="0,0,0,24"/>
                 <StackPanel Visibility="{Binding HasSelection, Converter={StaticResource BoolVisibility}}">
                     <accounts:PlayerModelView Account="{Binding Selected}"/>
-                    <DockPanel Margin="0,16,0,0">
+                    <DockPanel ui:UiMotion.Route="{Binding Selected}" Margin="0,16,0,0">
                         <home:AccountActionsView DockPanel.Dock="Right" ShowSwitch="False" IsOpen="True"
                                                  Margin="12,0,0,0" VerticalAlignment="Center"/>
                         <StackPanel VerticalAlignment="Center">
@@ -86,17 +86,22 @@
                         <fluent:Button Content="复制" Command="{Binding CopyUuid}" Style="{StaticResource QuietButton}" Padding="10,2" Margin="10,0,0,0"/>
                     </StackPanel>
                     <TextBlock Text="{Binding Selected.CurrentLabel}" Foreground="{DynamicResource AccentText}" Margin="0,12,0,0" Visibility="{Binding Selected.IsCurrent, Converter={StaticResource BoolVisibility}}"/>
-                    <WrapPanel Margin="0,24,0,0"><fluent:Button Content="切换到此账号" Command="{Binding UseAccount}" Margin="0,0,12,12" Visibility="{Binding Selected.IsCurrent, Converter={StaticResource NotVisibility}}"/><fluent:Button Content="设为默认" Command="{Binding SetDefault}" Margin="0,0,12,12" Visibility="{Binding Selected.IsDefault, Converter={StaticResource NotVisibility}}"/><fluent:Button Content="修改昵称" Visibility="{Binding Selected.IsOnline, Converter={StaticResource NotVisibility}}" Command="{Binding AccountActions.RenameOffline}" Margin="0,0,12,12"/><fluent:Button Content="重新登录" Visibility="{Binding Selected.CanRelogin, Converter={StaticResource BoolVisibility}}" Command="{Binding Relogin}" Margin="0,0,12,12"/><fluent:Button Content="刷新资料" Visibility="{Binding Selected.IsOnline, Converter={StaticResource BoolVisibility}}" Command="{Binding AccountActions.RefreshProfile}" Margin="0,0,12,12"/></WrapPanel>
-                    <StackPanel Visibility="{Binding IsRenaming, Converter={StaticResource BoolVisibility}}" MaxWidth="360" HorizontalAlignment="Left" Margin="0,0,0,12">
+                    <WrapPanel Margin="0,24,0,0"><fluent:Button Content="切换到此账号" Command="{Binding UseAccount}" Margin="0,0,12,12" Visibility="{Binding Selected.IsCurrent, Converter={StaticResource NotVisibility}}"/><fluent:Button Content="设为默认" Command="{Binding SetDefault}" Margin="0,0,12,12" Visibility="{Binding Selected.IsDefault, Converter={StaticResource NotVisibility}}"/><fluent:Button Content="修改昵称和 UUID" Visibility="{Binding Selected.IsOnline, Converter={StaticResource NotVisibility}}" Command="{Binding AccountActions.RenameOffline}" Margin="0,0,12,12"/><fluent:Button Content="重新登录" Visibility="{Binding Selected.CanRelogin, Converter={StaticResource BoolVisibility}}" Command="{Binding Relogin}" Margin="0,0,12,12"/><fluent:Button Content="刷新资料" Visibility="{Binding Selected.IsOnline, Converter={StaticResource BoolVisibility}}" Command="{Binding AccountActions.RefreshProfile}" Margin="0,0,12,12"/></WrapPanel>
+                    <StackPanel ui:UiMotion.Reveal="True" Visibility="{Binding IsRenaming, Converter={StaticResource BoolVisibility}}" MaxWidth="420" HorizontalAlignment="Left" Margin="0,0,0,12">
                         <TextBlock Text="玩家名称" Style="{StaticResource FieldLabel}"/>
                         <fluent:TextBox Text="{Binding RenameName, UpdateSourceTrigger=PropertyChanged}" MaxLength="16" MinWidth="240" HorizontalAlignment="Stretch" IsEnabled="{Binding CanEditRename}" AutomationProperties.Name="新的离线玩家名称">
                             <fluent:TextBox.InputBindings><KeyBinding Key="Enter" Command="{Binding SaveRename}"/><KeyBinding Key="Escape" Command="{Binding CancelRename}"/></fluent:TextBox.InputBindings>
                         </fluent:TextBox>
+                        <TextBlock Text="UUID" Style="{StaticResource FieldLabel}" Margin="0,12,0,6"/>
+                        <fluent:TextBox Text="{Binding RenameUuid, UpdateSourceTrigger=PropertyChanged}" FontFamily="Consolas" FontSize="14"
+                                        IsEnabled="{Binding CanEditRename}" AutomationProperties.Name="离线账号 UUID" SpellCheck.IsEnabled="False">
+                            <fluent:TextBox.InputBindings><KeyBinding Key="Enter" Command="{Binding SaveRename}"/><KeyBinding Key="Escape" Command="{Binding CancelRename}"/></fluent:TextBox.InputBindings>
+                        </fluent:TextBox>
                         <TextBlock Text="{Binding RenameError}" Style="{StaticResource ErrorMessage}" Margin="0,8,0,0"/>
-                        <WrapPanel Margin="0,12,0,0"><fluent:Button Content="保存昵称" Command="{Binding SaveRename}" Margin="0,0,12,8"/><fluent:Button Content="取消" Command="{Binding CancelRename}" Style="{StaticResource QuietButton}" Margin="0,0,0,8"/></WrapPanel>
+                        <WrapPanel Margin="0,12,0,0"><fluent:Button Content="保存资料" Command="{Binding SaveRename}" Margin="0,0,12,8"/><fluent:Button Content="取消" Command="{Binding CancelRename}" Style="{StaticResource QuietButton}" Margin="0,0,0,8"/></WrapPanel>
                     </StackPanel>
                     <fluent:Button Content="移除账号" Command="{Binding RequestRemove}" Style="{StaticResource DangerOutlineButton}" HorizontalAlignment="Left" Margin="0,16,0,0"/>
-                    <Border Background="{DynamicResource SidebarBackground}" CornerRadius="{DynamicResource Radius12}" Padding="16" Margin="0,16,0,0" Visibility="{Binding ConfirmRemove, Converter={StaticResource BoolVisibility}}">
+                    <Border ui:UiMotion.Reveal="True" Background="{DynamicResource SidebarBackground}" CornerRadius="{DynamicResource Radius12}" Padding="16" Margin="0,16,0,0" Visibility="{Binding ConfirmRemove, Converter={StaticResource BoolVisibility}}">
                         <StackPanel><TextBlock Text="移除此设备上的账号及授权缓存？不会删除网站账号或游戏文件。" TextWrapping="Wrap"/><WrapPanel Margin="0,16,0,0"><fluent:Button Content="确认移除" Command="{Binding Remove}" Margin="0,0,12,8"/><fluent:Button Content="保留账号" Command="{Binding CancelRemove}" Style="{StaticResource QuietButton}" Margin="0,0,0,8"/></WrapPanel></StackPanel>
                     </Border>
                 </StackPanel>

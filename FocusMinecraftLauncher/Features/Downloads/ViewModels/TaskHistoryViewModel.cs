@@ -16,7 +16,7 @@ public sealed class TaskHistoryViewModel : ObservableObject, IDisposable
     public string LaunchTimingNotice => Session.CurrentInstance == null ? "选择游戏后可查看启动耗时。"
         : LaunchTimings.Count == 0 ? "这个游戏还没有启动耗时记录。" : "";
     public UiCommand Back { get; }
-    public TaskHistoryViewModel(PreviewSession session, Action back, Action<string, bool> notify)
+    public TaskHistoryViewModel(PreviewSession session, Action back)
     {
         Session = session;
         // 启动类任务不属于下载记录，独占的视图避免过滤影响其他页面对 Session.Tasks 的绑定。

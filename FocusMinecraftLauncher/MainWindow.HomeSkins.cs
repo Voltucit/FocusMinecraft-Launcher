@@ -53,6 +53,7 @@ public partial class MainWindow
             }
             if (Session.AutomaticHomePlan != null)
                 Session.NotifyTask("基础主页已更改，当前显示自动切换规则指定的方案。", false);
+            else Session.NotifyTask(path == null ? "已恢复主页布局。" : "已应用启动器皮肤。", false);
         }
         catch (Exception error)
         {

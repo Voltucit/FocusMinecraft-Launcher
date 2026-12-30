@@ -19,7 +19,7 @@ public sealed class AccountActionsViewModel : ObservableObject
     private readonly PreviewSession _session;
     private readonly Func<bool> _canManage;
     private readonly Action<string, bool> _notice;
-    private bool _loadingCapes;
+    private bool _loadingCapes, _changingPreset;
     private int _capeRevision = -1;
     private MicrosoftAccount? _capeOwner;
     private IReadOnlyList<CapeChoice> _capes = [];
@@ -27,7 +27,7 @@ public sealed class AccountActionsViewModel : ObservableObject
     public PreviewAccount Account { get; }
     public bool IsAvailable => _session.Accounts.Contains(Account);
     public bool IsOffline => !Account.IsOnline;
-    private bool CanManage => IsAvailable && _canManage();
+    private bool CanManage => IsAvailable && _canManage() && !_changingPreset;
     private bool CanEditCapes => CanManage && !_loadingCapes && Account is { IsMicrosoft: true, IsValid: true, IsRestoring: false };
     public IReadOnlyList<CapeChoice> CapeOptions { get => _capes; private set => Set(ref _capes, value); }
     public string LocalSkinStatus => Account.IsYggdrasil || Account.Name.Length == 0 ? ""
@@ -42,6 +42,7 @@ public sealed class AccountActionsViewModel : ObservableObject
     public UiCommand SaveSkin { get; }
     public UiCommand UploadLocalSkin { get; }
     public UiCommand RemoveLocalSkin { get; }
+    public UiCommand UseDefaultSkin { get; }
     public UiCommand RefreshCapes { get; }
     public UiCommand SetCape { get; }
     public UiCommand OpenProfile { get; }
@@ -58,11 +59,13 @@ public sealed class AccountActionsViewModel : ObservableObject
         _notice = notice;
         RefreshSkin = new(async _ =>
         {
-            if (account.IsOnline) await session.RefreshSkinAsync(account);
-            else await session.RefreshLocalSkinAsync(account);
+            if (account.IsOnline) await session.RefreshSkinAsync(account, notify: true);
+            else await session.RefreshLocalSkinAsync(account, notify: true);
         }, _ => CanManage && account.IsValid && !account.IsSkinLoading && !account.IsRestoring);
         SaveSkin = new(async _ => await SaveSkinAsync(), _ => IsAvailable && account.SkinPng != null);
         UploadLocalSkin = new(async _ => await UploadLocalSkinAsync(), _ => CanManage && account.Name.Length > 0);
+        UseDefaultSkin = new(async p => await UseDefaultSkinAsync((string)p!), p =>
+            p is "Steve" or "Alex" && IsOffline && CanManage && !account.IsSkinLoading && !account.IsRestoring);
         RemoveLocalSkin = new(async _ =>
         {
             var removed = LocalSkinStore.Remove(LocalSkinTargets(), account.Name);
@@ -70,7 +73,7 @@ public sealed class AccountActionsViewModel : ObservableObject
             session.NotifyTask(removed > 0 ? "本地皮肤已移除" : "没有可移除的本地皮肤", removed == 0);
             session.Signal();
         }, _ => !account.IsYggdrasil && CanManage && account.Name.Length > 0);
-        RefreshCapes = new(async _ => await LoadCapesAsync(), _ => CanEditCapes);
+        RefreshCapes = new(async _ => await LoadCapesAsync(manual: true), _ => CanEditCapes);
         SetCape = new(async p => await ChangeCapeAsync((CapeChoice)p!), p =>
             p is CapeChoice { Id.Length: > 0 } choice && CanEditCapes && CapesCurrent && CapeOptions.Contains(choice));
         OpenProfile = new(_ => OpenExternal("https://www.minecraft.net/en-us/msaprofile"), _ => account.IsMicrosoft);
@@ -88,10 +91,10 @@ public sealed class AccountActionsViewModel : ObservableObject
 
     public void EnsureCapesLoaded()
     {
-        if (!CapesCurrent && RefreshCapes.CanExecute(null)) RefreshCapes.Execute(null);
+        if (!CapesCurrent && RefreshCapes.CanExecute(null)) _ = LoadCapesAsync();
     }
 
-    private async Task LoadCapesAsync()
+    private async Task LoadCapesAsync(bool manual = false)
     {
         if (Account.RuntimeAccount is not MicrosoftAccount account) return;
         _loadingCapes = true;
@@ -105,18 +108,20 @@ public sealed class AccountActionsViewModel : ObservableObject
             {
                 _capeRevision = -1;
                 CapeOptions = [new("", "资料已变更，请刷新列表", false, SetCape)];
+                if (manual) _notice("账号资料已变更，请重新刷新披风列表。", true);
                 return;
             }
             _capeOwner = account;
             _capeRevision = revision;
             CapeOptions = capes.Count == 0 ? [new("", "没有可用披风", false, SetCape)]
                 : capes.Select(c => new CapeChoice(c.Id, c.Alias, c.IsActive, SetCape)).ToArray();
+            if (manual) _notice(capes.Count == 0 ? "当前账号没有可用披风。" : $"披风列表已刷新，共 {capes.Count} 件。", false);
         }
         catch (Exception error)
         {
             _capeRevision = -1;
             CapeOptions = [new("", "读取披风失败，请刷新列表", false, SetCape)];
-            _notice(RuntimeSupport.Error(error), true);
+            if (manual && IsAvailable) _notice(RuntimeSupport.Error(error), true);
         }
         finally { _loadingCapes = false; CommandManager.InvalidateRequerySuggested(); }
     }
@@ -147,6 +152,35 @@ public sealed class AccountActionsViewModel : ObservableObject
     }
 
     private IEnumerable<string> LocalSkinTargets() => _session.LocalSkinTargets();
+
+    private async Task UseDefaultSkinAsync(string preset)
+    {
+        var name = Account.Name;
+        _changingPreset = true;
+        CommandManager.InvalidateRequerySuggested();
+        try
+        {
+            var skin = await _session.LoadOfflinePresetAsync(preset);
+            if (!IsAvailable || !_canManage() || Account.Name != name || !IsOffline) return;
+            if (!MessageDialog.ConfirmAction($"切换为 {preset}",
+                $"将替换各游戏目录中「{name}」的本地皮肤。游戏内显示需要 CustomSkinLoader。", "确认切换").Accepted) return;
+            if (!IsAvailable || !_canManage() || Account.Name != name || !IsOffline) return;
+            var result = await _session.ApplyLibrarySkinAsync(Account, skin);
+            Changed(nameof(LocalSkinStatus));
+            _session.NotifyTask($"已切换为 {preset}。{result}", false);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error) when (PlayerSkinStore.IsImageError(error))
+        {
+            _session.NotifyTask(error is InvalidDataException or InvalidOperationException
+                ? error.Message : RuntimeSupport.Error(error), true);
+        }
+        finally
+        {
+            _changingPreset = false;
+            CommandManager.InvalidateRequerySuggested();
+        }
+    }
 
     private async Task UploadLocalSkinAsync()
     {

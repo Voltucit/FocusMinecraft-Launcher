@@ -8,7 +8,7 @@ using FocusMinecraftLauncher.Presentation.Controls;
 namespace FocusMinecraftLauncher.Presentation.Dialogs;
 
 /// <summary>添加账号时的类型与输入，由调用方决定如何真正登录。</summary>
-public sealed record AccountRequest(AccountTypeDialog.Choice Kind, string Name, string Server, string Login, string Password);
+public sealed record AccountRequest(AccountTypeDialog.Choice Kind, string Name, string Server, string Login, string Password, Guid OfflineUuid = default);
 
 /// <summary>添加账号的小向导：类型与表单都在同一个框内完成。</summary>
 public partial class AccountTypeDialog : Window
@@ -19,8 +19,11 @@ public partial class AccountTypeDialog : Window
 
     private Choice _choice = Choice.Microsoft;
 
-    public AccountTypeDialog()
+    private readonly Preview.PreviewSession _session;
+
+    private AccountTypeDialog(Preview.PreviewSession session)
     {
+        _session = session;
         InitializeComponent();
         UiMotion.PrepareDialog(this);
         BrowserLogin.IsEnabled = LittleSkinLoginService.IsConfigured;
@@ -39,14 +42,14 @@ public partial class AccountTypeDialog : Window
     }
 
     /// <summary>显示向导；取消或关闭时返回 null。</summary>
-    public static AccountRequest? Ask()
+    public static AccountRequest? Ask(Preview.PreviewSession session)
     {
         if (!Application.Current.Dispatcher.CheckAccess())
-            return Application.Current.Dispatcher.Invoke(Ask);
+            return Application.Current.Dispatcher.Invoke(() => Ask(session));
 
         if (Application.Current.MainWindow is not { IsLoaded: true } owner) return null;
 
-        var dialog = new AccountTypeDialog { Owner = owner };
+        var dialog = new AccountTypeDialog(session) { Owner = owner };
         return dialog.ShowDialog() == true ? dialog.Request : null;
     }
 
@@ -90,7 +93,7 @@ public partial class AccountTypeDialog : Window
 
         Subtitle.Text = _choice switch
         {
-            Choice.Offline => "填写玩家名称。",
+            Choice.Offline => "UUID 留空时由启动器自动生成。",
             Choice.Yggdrasil => "选择外置账号的验证服务。",
             _ => "确认在浏览器中完成登录。"
         };
@@ -142,9 +145,9 @@ public partial class AccountTypeDialog : Window
             case Choice.Offline:
                 {
                     var name = NameBox.Text.Trim();
-                    var nameError = Preview.PreviewSession.ValidateOfflineName(name);
-                    if (nameError.Length > 0) { Fail(nameError); return; }
-                    Request = new AccountRequest(Choice.Offline, name, "", "", "");
+                    var error = _session.ValidateOfflineProfile(name, OfflineUuidBox.Text, out var uuid);
+                    if (error.Length > 0) { Fail(error); return; }
+                    Request = new AccountRequest(Choice.Offline, name, "", "", "", uuid);
                     DialogResult = true;
                     return;
                 }

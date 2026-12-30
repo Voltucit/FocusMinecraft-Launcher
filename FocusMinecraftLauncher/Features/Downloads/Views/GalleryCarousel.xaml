@@ -1,0 +1,73 @@
+<UserControl x:Class="FocusMinecraftLauncher.Features.Downloads.Views.GalleryCarousel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:fluent="http://schemas.lepo.co/wpfui/2022/xaml"
+             xmlns:visual="clr-namespace:FocusMinecraftLauncher.Presentation.Controls"
+             UseLayoutRounding="True" SnapsToDevicePixels="True" Focusable="False"
+             PreviewKeyDown="GalleryKeyDown">
+    <UserControl.Resources>
+        <ResourceDictionary Source="DownloadResources.xaml"/>
+    </UserControl.Resources>
+    <Grid>
+        <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <fluent:Button Style="{StaticResource GalleryArrow}" Margin="0,0,12,0" Command="{Binding Previous}"
+                           ToolTip="上一张 (←)" AutomationProperties.Name="上一张">
+                <fluent:SymbolIcon Symbol="ChevronLeft24" FontSize="22"/>
+            </fluent:Button>
+            <Border Grid.Column="1" Background="{DynamicResource Surface}" CornerRadius="{DynamicResource ControlCornerRadius}" ClipToBounds="True">
+                <Grid>
+                    <TextBlock Text="正在加载图片" HorizontalAlignment="Center" VerticalAlignment="Center"
+                               Style="{StaticResource ResourceDescription}" Visibility="{Binding IsLoading, Converter={StaticResource BoolVisibility}}"/>
+                    <Image Source="{Binding FullImage}" Stretch="Uniform" StretchDirection="DownOnly"
+                           RenderOptions.BitmapScalingMode="HighQuality" AutomationProperties.Name="{Binding Current.Title}"
+                           MouseLeftButtonUp="GalleryImageClicked" Focusable="True" visual:UiMotion.Route="{Binding Index}">
+                        <Image.Style>
+                            <Style TargetType="Image">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding CanNavigate}" Value="True">
+                                        <Setter Property="Cursor" Value="Hand"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Image.Style>
+                    </Image>
+                    <Border Background="{DynamicResource PopupSurface}" CornerRadius="{DynamicResource ControlCornerRadius}"
+                            HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="8" Padding="12,4,4,4"
+                            Visibility="{Binding ErrorMessage, Converter={StaticResource TextVisibility}}">
+                        <DockPanel>
+                            <fluent:Button DockPanel.Dock="Right" Content="重试" Command="{Binding Retry}"
+                                           Style="{StaticResource QuietButton}" Margin="8,0,0,0"/>
+                            <TextBlock Text="{Binding ErrorMessage}" Style="{StaticResource ResourceBody}" VerticalAlignment="Center"/>
+                        </DockPanel>
+                    </Border>
+                </Grid>
+            </Border>
+            <fluent:Button Grid.Column="2" Style="{StaticResource GalleryArrow}" Margin="12,0,0,0" Command="{Binding Next}"
+                           ToolTip="下一张 (→)" AutomationProperties.Name="下一张">
+                <fluent:SymbolIcon Symbol="ChevronRight24" FontSize="22"/>
+            </fluent:Button>
+        </Grid>
+        <ListBox Grid.Row="1" ItemsSource="{Binding Items}" SelectedIndex="{Binding Index, Mode=TwoWay}"
+                 Visibility="{Binding CanNavigate, Converter={StaticResource BoolVisibility}}"
+                 HorizontalAlignment="Center" Margin="0,12,0,0" SelectionChanged="GallerySelectionChanged"
+                 ScrollViewer.HorizontalScrollBarVisibility="Hidden" ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                 ItemContainerStyle="{StaticResource GalleryThumbnail}" IsSynchronizedWithCurrentItem="False"
+                 AutomationProperties.Name="选择预览图片">
+            <ListBox.Template>
+                <ControlTemplate TargetType="ListBox">
+                    <ScrollViewer CanContentScroll="True" Focusable="False" HorizontalScrollBarVisibility="Hidden"
+                                  VerticalScrollBarVisibility="Disabled" Background="Transparent">
+                        <ItemsPresenter/>
+                    </ScrollViewer>
+                </ControlTemplate>
+            </ListBox.Template>
+            <ListBox.ItemsPanel>
+                <ItemsPanelTemplate><VirtualizingStackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+            </ListBox.ItemsPanel>
+        </ListBox>
+    </Grid>
+</UserControl>

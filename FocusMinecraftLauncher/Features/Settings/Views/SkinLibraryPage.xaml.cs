@@ -218,12 +218,18 @@ public partial class SkinLibraryPage : UserControl
         Configuration.ChangeLauncher(root => LauncherConfiguration.Object(root, "appearance")["favoriteSkins"] = files);
     }
 
+    private void ShowResult(string message, bool error = false)
+    {
+        if (DataContext is SettingsViewModel vm) vm.Session.NotifyTask(message, error);
+    }
+
     private void Favorite(object sender, RoutedEventArgs e)
     {
         if (Skins.SelectedItem is not SkinItem item) return;
         if (!_favorites.Remove(item.FileName)) _favorites.Add(item.FileName);
         SaveFavorites();
         Display(Skins.Items.Cast<SkinItem>(), item.FileName);
+        ShowResult(_favorites.Contains(item.FileName) ? $"已收藏「{item.Name}」。" : $"已取消收藏「{item.Name}」。");
     }
 
     private async Task Run(Func<Task> action)
@@ -232,7 +238,7 @@ public partial class SkinLibraryPage : UserControl
         Library.IsEnabled = false;
         Error.Text = "";
         try { await action(); }
-        catch (Exception error) { Error.Text = HomeSkinPackage.ImportError(error); }
+        catch (Exception error) { Error.Text = HomeSkinPackage.ImportError(error); ShowResult(Error.Text, true); }
         finally { Library.IsEnabled = true; }
     }
 
@@ -264,6 +270,7 @@ public partial class SkinLibraryPage : UserControl
                     return Path.GetFileName(destination);
                 }
             });
+            ShowResult($"已创建皮肤副本「{_selectNext}」。");
             ScheduleReload();
         });
     }
@@ -276,6 +283,7 @@ public partial class SkinLibraryPage : UserControl
         {
             await Task.Run(() => File.Delete(item.FullPath));
             if (_favorites.Remove(item.FileName)) SaveFavorites();
+            ShowResult($"已删除皮肤包「{item.Name}」。当前主页已保留。");
             ScheduleReload();
         });
     }

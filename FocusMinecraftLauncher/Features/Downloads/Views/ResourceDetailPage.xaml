@@ -27,78 +27,79 @@
                 </ScrollViewer>
             </TabItem>
             <TabItem Header="图片预览" Foreground="{DynamicResource AppText}">
-                <ScrollViewer Style="{StaticResource CommunityScroll}"><StackPanel>
-                    <TextBlock Text="尚未提供预览图片" Style="{StaticResource ResourceDescription}" Visibility="{Binding HasGallery, Converter={StaticResource NotVisibility}}"/>
-                    <ItemsControl ItemsSource="{Binding Gallery}"><ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel><ItemsControl.ItemTemplate><DataTemplate>
-                        <fluent:Button Command="{Binding Open}" Style="{StaticResource QuietButton}" Padding="0" Margin="0,0,16,16" AutomationProperties.Name="{Binding Title}"><StackPanel><Image Source="{Binding Image}" Width="224" Height="126" Stretch="UniformToFill"/><TextBlock Text="{Binding Title}" Style="{StaticResource ResourceBody}" Margin="0,8,0,0"/></StackPanel></fluent:Button>
-                    </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
-                </StackPanel></ScrollViewer>
+                <Grid>
+                    <TextBlock Text="尚未提供预览图片">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock" BasedOn="{StaticResource ResourceDescription}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding HasGallery}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                    <DataTrigger Binding="{Binding IsLoading}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <Grid DataContext="{Binding Gallery}" Visibility="{Binding Converter={StaticResource ObjectVisibility}}">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                        <Grid Margin="0,0,0,8">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <fluent:SymbolIcon Symbol="ImageMultiple24" FontSize="18" Foreground="{DynamicResource MutedText}"/>
+                                <TextBlock Text="{Binding Position}" Margin="8,0,0,0" Style="{StaticResource ResourceBody}"
+                                           Visibility="{Binding ShowCards, Converter={StaticResource NotVisibility}}"
+                                           FontWeight="Medium" Typography.NumeralAlignment="Tabular" AutomationProperties.LiveSetting="Polite"/>
+                                <TextBlock Text="{Binding Items.Count, StringFormat='共 {0} 张'}" Margin="8,0,0,0"
+                                           Visibility="{Binding ShowCards, Converter={StaticResource BoolVisibility}}"
+                                           Style="{StaticResource ResourceBody}" FontWeight="Medium"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <fluent:Button Command="{Binding Expand}" Style="{StaticResource QuietButton}" MinHeight="32" Padding="10,5"
+                                               Margin="0,0,8,0" AutomationProperties.Name="放大查看原图"
+                                               Visibility="{Binding ShowCards, Converter={StaticResource NotVisibility}}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <fluent:SymbolIcon Symbol="ArrowExpand24" FontSize="16" VerticalAlignment="Center"/>
+                                        <TextBlock Text="放大" Margin="6,0,0,0"/>
+                                    </StackPanel>
+                                </fluent:Button>
+                                <fluent:Button Command="{Binding ToggleView}" MinHeight="32" Padding="12,5">
+                                    <fluent:Button.Style>
+                                        <Style TargetType="fluent:Button" BasedOn="{StaticResource {x:Type fluent:Button}}">
+                                            <Setter Property="Content" Value="卡片列表"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding ShowCards}" Value="True">
+                                                    <Setter Property="Content" Value="轮播浏览"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </fluent:Button.Style>
+                                </fluent:Button>
+                            </StackPanel>
+                        </Grid>
+                        <local:GalleryCarousel Grid.Row="1" Visibility="{Binding ShowCards, Converter={StaticResource NotVisibility}}"/>
+                        <ScrollViewer Grid.Row="1" Style="{StaticResource CommunityScroll}" Padding="0,0,8,0"
+                                      Visibility="{Binding ShowCards, Converter={StaticResource BoolVisibility}}">
+                            <ItemsControl ItemsSource="{Binding Items}" Margin="-6,0,-6,0">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <WrapPanel ItemWidth="232" ItemHeight="136" SizeChanged="ResizeGallery"/>
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button Command="{Binding DataContext.Expand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                CommandParameter="{Binding Index}" Style="{StaticResource GalleryCard}"
+                                                AutomationProperties.Name="{Binding Title}"/>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Grid>
+                </Grid>
             </TabItem>
             <TabItem Header="可下载版本" Foreground="{DynamicResource AppText}">
-                <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                    <StackPanel Margin="0,0,0,12">
-                        <TabControl ItemsSource="{Binding LoaderTabs}" SelectedValuePath="Key" SelectedValue="{Binding SelectedLoader, Mode=TwoWay}"
-                                    Visibility="{Binding HasLoaderNavigation, Converter={StaticResource BoolVisibility}}" AutomationProperties.Name="{Binding LoaderNavigationName}" Margin="0,0,0,12">
-                            <TabControl.Template><ControlTemplate TargetType="TabControl"><TabPanel IsItemsHost="True" KeyboardNavigation.TabNavigation="Local"/></ControlTemplate></TabControl.Template>
-                            <TabControl.ItemTemplate><DataTemplate><TextBlock Text="{Binding Title}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=TabItem}}"/></DataTemplate></TabControl.ItemTemplate>
-                        </TabControl>
-                        <ToggleButton Style="{StaticResource CommunityDisclosureToggle}" IsChecked="{Binding VersionFilter.IsExpanded, Mode=TwoWay}" AutomationProperties.Name="展开游戏版本筛选">
-                            <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="游戏版本" Style="{StaticResource ResourceBody}" Margin="0,0,16,0"/><TextBlock Grid.Column="1" Text="{Binding VersionFilter.SelectionText}" Style="{StaticResource ResourceDescription}"/></Grid>
-                        </ToggleButton>
-                    </StackPanel>
-                    <ScrollViewer Grid.Row="1" Style="{StaticResource CommunityScroll}" local:ScrollRetention.Position="{Binding FileScroll}" Padding="0,0,8,0">
-                        <StackPanel>
-                            <local:GameVersionFilterBody DataContext="{Binding VersionFilter}"/>
-                            <StackPanel Orientation="Horizontal" Margin="0,4,0,0"><TextBlock Text="未提供匹配的文件版本" Style="{StaticResource ResourceDescription}" Visibility="{Binding HasFiles, Converter={StaticResource NotVisibility}}"/><fluent:Button Content="重新读取" Command="{Binding Retry}" Style="{StaticResource QuietButton}" Margin="12,0,0,0" Visibility="{Binding CanRetryFiles, Converter={StaticResource BoolVisibility}}"/></StackPanel>
-                            <ItemsControl ItemsSource="{Binding Groups}"><ItemsControl.ItemTemplate><DataTemplate>
-                                <ui:AnimatedExpander Style="{StaticResource CommunityExpander}" IsExpanded="{Binding IsExpanded, Mode=TwoWay}" Margin="0,0,0,8" AutomationProperties.Name="{Binding Title}">
-                                    <ui:AnimatedExpander.Header><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock Text="{Binding Title}" Style="{StaticResource ResourceBody}" FontWeight="SemiBold" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}"/><TextBlock Grid.Column="1" Text="{Binding Count}" Style="{StaticResource DownloadMeta}" Margin="12,0,0,0" VerticalAlignment="Center"/></Grid></ui:AnimatedExpander.Header>
-                                    <ItemsControl ItemsSource="{Binding Files}"><ItemsControl.ItemTemplate><DataTemplate>
-                                        <Grid Margin="0,4,0,8"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                            <RadioButton Style="{StaticResource DownloadChoice}" IsChecked="{Binding IsSelected, Mode=OneWay}" Command="{Binding Select}" AutomationProperties.Name="{Binding File.Label}">
-                                                <StackPanel>
-                                                    <Grid>
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="Auto"/>
-                                                            <ColumnDefinition Width="*"/>
-                                                        </Grid.ColumnDefinitions>
-                                                        <Grid.RowDefinitions>
-                                                            <RowDefinition Height="Auto"/>
-                                                            <RowDefinition Height="4"/>
-                                                            <RowDefinition Height="Auto"/>
-                                                        </Grid.RowDefinitions>
-                                                        <TextBlock Text="资源版本" Style="{StaticResource DownloadMeta}" Foreground="{DynamicResource MutedText}"
-                                                                   Margin="0,0,12,0" VerticalAlignment="Center"/>
-                                                        <TextBlock Grid.Column="1" Text="{Binding File.ResourceVersion}" Style="{StaticResource ResourceTitle}"
-                                                                   ToolTip="{Binding File.ResourceVersion}"/>
-                                                        <TextBlock Grid.Row="2" Text="文件名" Style="{StaticResource DownloadMeta}" Foreground="{DynamicResource MutedText}"
-                                                                   Margin="0,0,12,0" VerticalAlignment="Center"/>
-                                                        <DockPanel Grid.Row="2" Grid.Column="1" HorizontalAlignment="Left" ToolTip="{Binding File.FileName}">
-                                                            <TextBlock DockPanel.Dock="Right" Text="{Binding FileExtension}" Style="{StaticResource ResourceBody}"
-                                                                       FontWeight="SemiBold" Foreground="{DynamicResource AccentText}" TextWrapping="NoWrap"/>
-                                                            <TextBlock Text="{Binding FileNameStem}" Style="{StaticResource ResourceBody}"
-                                                                       TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
-                                                        </DockPanel>
-                                                    </Grid>
-                                                    <WrapPanel Margin="0,4,0,0"><TextBlock Text="{Binding SourceText}" Style="{StaticResource DownloadMeta}" Visibility="{Binding SourceText, Converter={StaticResource TextVisibility}}"/><TextBlock Text="{Binding File.CompatibilityText}" Style="{StaticResource DownloadMeta}"/><TextBlock Text="{Binding File.EnvironmentText}" Style="{StaticResource DownloadMeta}" Visibility="{Binding File.EnvironmentText, Converter={StaticResource TextVisibility}}"/><TextBlock Text="{Binding File.DateText}" Style="{StaticResource DownloadMeta}"/><TextBlock Text="{Binding File.SizeText}" Style="{StaticResource DownloadMeta}"/><TextBlock Text="{Binding File.DownloadsText}" ToolTip="{Binding File.FullDownloads}" Style="{StaticResource DownloadMeta}"/><TextBlock Text="{Binding File.DependencyText}" Style="{StaticResource DownloadMeta}"/></WrapPanel>
-                                                </StackPanel>
-                                            </RadioButton>
-                                            <fluent:Button Grid.Column="1" Content="下载" Command="{Binding DownloadPreview}" Style="{StaticResource QuietButton}" VerticalAlignment="Top" Margin="8,4,0,0" ToolTip="确认下载文件与目标游戏"/>
-                                        </Grid>
-                                    </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
-                                </ui:AnimatedExpander>
-                            </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
-                            <TextBlock Text="{Binding DependencyStatus}" Style="{StaticResource ResourceBody}" Margin="12,12,0,8"/>
-                            <ui:AnimatedExpander Header="当前文件的前置资源" Style="{StaticResource CommunityExpander}" IsExpanded="{Binding Entry.IsDependenciesExpanded, Mode=TwoWay}" Visibility="{Binding HasDependencies, Converter={StaticResource BoolVisibility}}">
-                                <ItemsControl ItemsSource="{Binding Dependencies}" ItemTemplate="{StaticResource DependencyRow}"/>
-                            </ui:AnimatedExpander>
-                        </StackPanel>
-                    </ScrollViewer>
-                </Grid>
+                <local:ResourceVersionsView/>
             </TabItem>
             <TabItem Header="前置资源" Foreground="{DynamicResource AppText}">
                 <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                    <ui:AnimatedComboBox Style="{StaticResource CommunityCombo}" ItemsSource="{Binding AvailableFiles}" SelectedItem="{Binding SelectedFile, Mode=TwoWay}" DisplayMemberPath="Label" IsEnabled="{Binding HasFiles}" AutomationProperties.Name="查看文件版本的前置资源" Margin="0,0,0,12"/>
+                    <ui:AnimatedComboBox Style="{StaticResource CommunityCombo}" ItemsSource="{Binding AvailableFiles}" IsSynchronizedWithCurrentItem="False" SelectedItem="{Binding SelectedFile, Mode=TwoWay}" DisplayMemberPath="Label" IsEnabled="{Binding HasFiles}" AutomationProperties.Name="查看文件版本的前置资源" Margin="0,0,0,12"/>
                     <ScrollViewer Grid.Row="1" Style="{StaticResource CommunityScroll}" local:ScrollRetention.Position="{Binding DependencyScroll}" Padding="0,0,8,0"><StackPanel>
                         <TextBlock Text="{Binding DependencyStatus}" Style="{StaticResource ResourceBody}" Margin="12,0,0,8"/>
                         <ui:AnimatedExpander Header="前置资源" Style="{StaticResource CommunityExpander}" IsExpanded="{Binding Entry.IsDependenciesExpanded, Mode=TwoWay}" Visibility="{Binding HasDependencies, Converter={StaticResource BoolVisibility}}"><ItemsControl ItemsSource="{Binding Dependencies}" ItemTemplate="{StaticResource DependencyRow}"/></ui:AnimatedExpander>

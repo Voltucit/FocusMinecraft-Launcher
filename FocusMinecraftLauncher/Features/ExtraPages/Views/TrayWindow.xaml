@@ -3,6 +3,7 @@
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  xmlns:fluent="http://schemas.lepo.co/wpfui/2022/xaml"
  xmlns:preview="clr-namespace:FocusMinecraftLauncher.Preview"
+        xmlns:notice="clr-namespace:FocusMinecraftLauncher.Features.Downloads.Views"
  xmlns:visual="clr-namespace:FocusMinecraftLauncher.Presentation.Controls"
  Title="FMLauncher 精简面板" Width="380" Height="360" WindowStartupLocation="Manual"
  WindowStyle="None" ResizeMode="NoResize" AllowsTransparency="True" Background="Transparent"
@@ -101,7 +102,7 @@
         <Border.RenderTransform><TranslateTransform x:Name="RevealOffset"/></Border.RenderTransform>
         <Grid>
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-            <Grid x:Name="PanelHeader" Margin="0,0,0,12" SizeChanged="ContentSizeChanged">
+            <Grid visual:UiMotion.Route="{Binding IsPicking}" x:Name="PanelHeader" Margin="0,0,0,12" SizeChanged="ContentSizeChanged">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="32"/></Grid.ColumnDefinitions>
                 <Grid Visibility="{Binding IsPicking, Converter={StaticResource NotVisibility}}">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="28"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -232,6 +233,7 @@
                                    Visibility="{Binding PickingAccounts, Converter={StaticResource BoolVisibility}}"/>
                 </Grid>
             </Grid>
+            <notice:DownloadNotificationView x:Name="ResultNotice" Grid.RowSpan="2" Panel.ZIndex="10" Margin="0,0,36,0" MaxWidth="286"/>
         </Grid>
     </Border>
 </Window>

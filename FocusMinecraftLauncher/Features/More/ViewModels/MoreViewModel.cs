@@ -23,7 +23,7 @@ public sealed class MoreViewModel : ObservableObject
         OpenAcknowledgmentPage=new(page=>{
             if(page is not string address||string.IsNullOrWhiteSpace(address))return;
             try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(address){UseShellExecute=true});}
-            catch(Exception error){Notice=Infrastructure.Runtime.RuntimeSupport.Error(error);}
+            catch(Exception error){Notice=Session.NotifyResult(Infrastructure.Runtime.RuntimeSupport.Error(error), true);}
         });
 
         // 示例：复制下面一行并取消注释即可新增条目（头像可填 https 链接或本地绝对路径；主页留空则不显示按钮）。
@@ -43,8 +43,8 @@ public sealed class MoreViewModel : ObservableObject
         {
             var dialog=new SaveFileDialog{Title="导出启动器日志",Filter="文本日志|*.log",DefaultExt=".log",AddExtension=true,FileName="FMLauncher-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+".log"};
             if(dialog.ShowDialog()!=true)return;
-            try {await File.WriteAllLinesAsync(dialog.FileName,session.Logs.Reverse().Select(Infrastructure.Runtime.RuntimeSupport.SafeText));Notice="日志已保存。";}
-            catch(Exception error){Notice=Infrastructure.Runtime.RuntimeSupport.Error(error);}
+            try {await File.WriteAllLinesAsync(dialog.FileName,session.Logs.Reverse().Select(Infrastructure.Runtime.RuntimeSupport.SafeText));Notice=Session.NotifyResult("日志已保存。");}
+            catch(Exception error){Notice=Session.NotifyResult(Infrastructure.Runtime.RuntimeSupport.Error(error), true);}
         });
     }
 }

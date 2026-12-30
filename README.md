@@ -1,5 +1,7 @@
 # Focus!Minecraft Launcher
 
+[![启动器 ZIP 累计下载量](https://raw.githubusercontent.com/Voltucit/FocusMinecraft-Launcher/download-stats/downloads.svg)](https://github.com/Voltucit/FocusMinecraft-Launcher/releases)
+
 FMLauncher 是一款面向 Windows 的 Minecraft Java 版启动器。你可以为原版生存和模组整合包分别设置 Java、内存和游戏目录，在同一个窗口里找 Mod、管理存档，或邀请朋友联机。
 
 [下载 Windows x64 版](https://github.com/Voltucit/FocusMinecraft-Launcher/releases/latest) · [更新日志](CHANGELOG.md) · [问题反馈](https://github.com/Voltucit/FocusMinecraft-Launcher/issues)

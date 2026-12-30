@@ -80,13 +80,16 @@ public sealed class PreviewAccount : ObservableObject
         _restoring = (IsMicrosoft && stored.ProtectedSession.Length > 0) || (IsYggdrasil && stored.ProtectedYggdrasil.Length > 0);
     }
     public void SetRestoring(bool value) { _restoring = value; Refresh(); }
-    /// <summary>仅更改离线昵称；沿用账户标识和原 UUID，不重新生成存档身份。</summary>
-    internal void RenameOffline(string name)
+    /// <summary>仅更新游戏身份，启动器的账号记录 ID 和关联设置保持不变。</summary>
+    internal void UpdateOffline(string name, Guid uuid)
     {
-        if (IsOnline) throw new InvalidOperationException("在线账号请前往对应网站修改玩家名称。");
-        var renamed = FMCore.Accounts.OfflineAccount.Create(name) with { Uuid = Stored.Uuid };
-        Stored.Name = renamed.Username;
-        RuntimeAccount = renamed; _valid = true;
+        if (IsOnline) throw new InvalidOperationException("只能修改离线账号的游戏身份。");
+        if (uuid == Guid.Empty) throw new ArgumentException("UUID 不能为全零。");
+        var updated = FMCore.Accounts.OfflineAccount.Create(name) with { Uuid = uuid };
+        Stored.Name = updated.Username;
+        Stored.Uuid = updated.Uuid;
+        RuntimeAccount = updated;
+        _valid = true;
         Refresh();
     }
     public void MarkLoginFailure(string message) { _valid = false; _restoring = false; _loginFailure = message; _warning = ""; RuntimeAccount = null; Refresh(); }
@@ -109,8 +112,8 @@ public sealed class PreviewAccount : ObservableObject
 }
 /// <summary>从实例进入资源下载时携带的筛选上下文：目标游戏版本与加载器（空串表示不限）。</summary>
 public sealed record ResourceFilter(string GameVersion, string Loader);
-/// <summary>从已安装 Mod 进入下载详情时的一次性请求；项目 ID、筛选上下文与本地已知名称一同传递，先出页面再补数据。</summary>
-public sealed record ResourceDetailRequest(string ProjectId, ResourceFilter Filter, string? Name = null);
+/// <summary>从已安装 Mod 查看详情时先显示本地名称，版本选择与普通下载页一致。</summary>
+public sealed record ResourceDetailRequest(string ProjectId, string? Name = null);
 /// <summary>由核心读取的本地实例及启动器显示元数据。</summary>
 public sealed class PreviewInstance(string id, string name, string version, string loader, string versionType = "release") : ObservableObject
 {
@@ -195,6 +198,8 @@ public enum PreviewTaskKind { Launch, Install, Resource, Repair, Import, Export 
 /// <summary>真实操作的共享状态；成功只能在对应核心方法成功返回后登记。</summary>
 public sealed class PreviewTask(PreviewTaskKind kind, string name, string version) : ObservableObject
 {
+    // 用于合并同一任务的短时提醒，不让提醒队列持有整个任务。
+    internal object NotificationKey { get; } = new();
     public PreviewTaskKind Kind { get; } = kind;
     public string Name { get; } = name;
     public string Version { get; } = version;

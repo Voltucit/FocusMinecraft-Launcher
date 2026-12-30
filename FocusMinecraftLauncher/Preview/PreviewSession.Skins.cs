@@ -19,6 +19,12 @@ public sealed partial class PreviewSession
     internal IEnumerable<string> LocalSkinTargets() =>
         Instances.Select(instance => instance.GameDirectory).Prepend(SavedSettings.GameDirectory);
 
+    internal Task<OfficialSkinService.SkinImage> LoadOfflinePresetAsync(string preset)
+    {
+        var png = LocalSkinStore.ReadPresetPng(preset);
+        return Task.Run(() => OfficialSkinService.DecodeSkin(png), _lifetime.Token);
+    }
+
     // 皮肤库是可离开的子页，已确认的写入由会话持有，防止返回页面后重复提交。
     private bool _applyingLibrarySkin;
     internal async Task<string> ApplyLibrarySkinAsync(PreviewAccount target, OfficialSkinService.SkinImage skin,
@@ -157,7 +163,9 @@ public sealed partial class PreviewSession
             try
             {
                 var cached = await Skins.ReadCacheAsync(account.Uuid, _lifetime.Token);
-                if (cached != null && Accounts.Contains(account)) account.ApplySkin(cached.Head, cached.Png, cached.IsSlim, cached.CapePng);
+                // 登录与缓存并行，晚到的旧头像不能覆盖本次会话新取回的皮肤。
+                if (cached != null && account.SkinPng == null && Accounts.Contains(account))
+                    account.ApplySkin(cached.Head, cached.Png, cached.IsSlim, cached.CapePng);
             }
             catch (OperationCanceledException) { return; }
             catch (Exception error) when (IsSkinError(error))
@@ -166,7 +174,7 @@ public sealed partial class PreviewSession
     }
 
     /// <summary>登录后或手动刷新时读取皮肤；正版走官方档案，外置账号走自己的验证服务。失败保留登录结果与可用的旧头像。</summary>
-    public async Task RefreshSkinAsync(PreviewAccount account, bool replacePending = false)
+    public async Task RefreshSkinAsync(PreviewAccount account, bool replacePending = false, bool notify = false)
     {
         if (!(account.IsMicrosoft || account.IsYggdrasil) || !account.IsValid || account.RuntimeAccount == null || !Accounts.Contains(account)) return;
         var runtime = account.RuntimeAccount;
@@ -188,10 +196,13 @@ public sealed partial class PreviewSession
             var message = skin?.Png == null ? "未获取到自定义皮肤，显示默认外观。" : skin.CacheSaved ? "" : "外观已更新，但皮肤缓存保存失败。";
             if (!string.IsNullOrEmpty(skin?.CapeMessage)) message = (message + " " + skin.CapeMessage).Trim();
             account.SetSkinState(false, message);
+            if (notify) NotifyTask(message.Length > 0 ? message : $"已刷新 {account.Name} 的皮肤。", skin?.Png != null && !skin.CacheSaved);
         }
         catch (OperationCanceledException)
         {
-            if (!cancellation.IsCancellationRequested) account.SetSkinState(false, "皮肤服务响应超时，请稍后重试。");
+            if (cancellation.IsCancellationRequested) return;
+            account.SetSkinState(false, "皮肤服务响应超时，请稍后重试。");
+            if (notify) NotifyTask(account.SkinMessage, true);
         }
         catch (Exception error) when (IsSkinError(error))
         {
@@ -204,6 +215,7 @@ public sealed partial class PreviewSession
                 : error is HttpRequestException { StatusCode: { } status } ? $"皮肤服务返回 {status}，请稍后重试。"
                 : error is HttpRequestException ? "无法连接皮肤服务，请检查网络后重试。" : "皮肤数据无法读取，请稍后重试。";
             account.SetSkinState(false, message + (account.HeadImage != null ? " 已保留缓存头像。" : " 显示默认头像。"));
+            if (notify) NotifyTask(account.SkinMessage, true);
         }
         finally
         {
@@ -216,7 +228,7 @@ public sealed partial class PreviewSession
     { if (_skinRequests.Remove(id, out var cancellation)) cancellation.Cancel(); }
 
     /// <summary>预览已保存的离线本地皮肤，只读取现有游戏目录，不修改皮肤或游戏文件。</summary>
-    public async Task RefreshLocalSkinAsync(PreviewAccount account)
+    public async Task RefreshLocalSkinAsync(PreviewAccount account, bool notify = false)
     {
         if (account.IsOnline || !Accounts.Contains(account)) return;
         var name = account.Name;
@@ -242,11 +254,16 @@ public sealed partial class PreviewSession
             {
                 account.ApplySkin(skin?.Head, skin?.Png, skin?.IsSlim ?? false, skin?.CapePng);
                 account.SetSkinState(false, "");
+                if (notify) NotifyTask(skin == null ? "未找到本地皮肤，已显示默认外观。" : $"已刷新 {name} 的本地皮肤。", false);
             }
         }
         catch (OperationCanceledException) { }
         catch (Exception error) when (IsSkinError(error))
-        { if (Accounts.Contains(account) && account.Name == name) account.SetSkinState(false, "本地皮肤无法读取，请重新选择有效的 PNG 皮肤。"); }
+        {
+            if (!Accounts.Contains(account) || account.Name != name) return;
+            account.SetSkinState(false, "本地皮肤无法读取，请重新选择有效的 PNG 皮肤。");
+            if (notify) NotifyTask(account.SkinMessage, true);
+        }
     }
 
     private readonly HashSet<Guid> _profileRefreshes = [];

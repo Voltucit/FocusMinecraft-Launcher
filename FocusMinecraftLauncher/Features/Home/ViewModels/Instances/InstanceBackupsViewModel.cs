@@ -55,7 +55,7 @@ public sealed class InstanceBackupsViewModel : ObservableObject, IDisposable
         RequestRemove = new(_ => ConfirmRemove = true, _ => IsIdle && HasSelection);
         CancelRemove=new(_=>ConfirmRemove=false);
         Remove = new(async _ => await RemoveAsync(), _ => IsIdle && HasSelection && ConfirmRemove);
-        OpenFolder=new(_=>{try{var directory=GameBackupService.BackupDirectory(instance);System.IO.Directory.CreateDirectory(directory);RuntimeSupport.OpenFolder(directory);}catch(Exception error){Notice=RuntimeSupport.Error(error);}});
+        OpenFolder=new(_=>{try{var directory=GameBackupService.BackupDirectory(instance);System.IO.Directory.CreateDirectory(directory);RuntimeSupport.OpenFolder(directory);}catch(Exception error){Notice=_session.NotifyResult(RuntimeSupport.Error(error), true);}});
         Cancel=new(_=>_cancel?.Cancel(),_=>_busy);
     }
 
@@ -99,20 +99,21 @@ public sealed class InstanceBackupsViewModel : ObservableObject, IDisposable
                 return created;
             }, token);
             await LoadListAsync();
-            Notice="已生成备份："+backup.Name;
+            Notice=_session.NotifyResult("已生成备份："+backup.Name);
         }
-        catch(Exception error){Notice=RuntimeSupport.Error(error);}
+        catch (OperationCanceledException) when (_cancel.IsCancellationRequested) { Notice = "操作已取消。"; }
+        catch(Exception error){Notice=_session.NotifyResult(RuntimeSupport.Error(error), true);}
         finally{_busy=false;_cancel.Dispose();_cancel=null;RefreshAll();}
     }
     private async Task RestoreAsync()
     {
-        if(Items.FirstOrDefault(item=>item.IsSelected) is not {} row){Notice="请先选择要还原的备份。";return;}
+        if(Items.FirstOrDefault(item=>item.IsSelected) is not {} row){Notice=_session.NotifyResult("请先选择要还原的备份。", true);return;}
         _busy=true;ConfirmRemove=false;_cancel=new CancellationTokenSource();RefreshAll();
         try
         {
             var progress=new Progress<string>(text=>Stage=text);
             try { await Task.Run(()=>GameBackupService.CreateAsync(Instance,"还原前自动备份",true,progress,_cancel!.Token),_cancel.Token); }
-            catch(Exception error) when(error is IOException or UnauthorizedAccessException){Notice="空间不足或无法写入，未能生成还原前备份，仍继续还原。";}
+            catch(Exception error) when(error is IOException or UnauthorizedAccessException){Notice=_session.NotifyResult("空间不足或无法写入，未能生成还原前备份，仍继续还原。", true);}
             var keep = Retention;
             var token = _cancel.Token;
             await Task.Run(async () =>
@@ -121,9 +122,10 @@ public sealed class InstanceBackupsViewModel : ObservableObject, IDisposable
                 GameBackupService.Prune(Instance, keep);
             }, token);
             await LoadListAsync();
-            Notice="已还原：" + row.Backup.Name;_session.Signal();
+            Notice=_session.NotifyResult("已还原：" + row.Backup.Name);_session.Signal();
         }
-        catch(Exception error){Notice=RuntimeSupport.Error(error);}
+        catch (OperationCanceledException) when (_cancel.IsCancellationRequested) { Notice = "操作已取消。"; }
+        catch(Exception error){Notice=_session.NotifyResult(RuntimeSupport.Error(error), true);}
         finally{_busy=false;_cancel.Dispose();_cancel=null;RefreshAll();}
     }
     private async Task RemoveAsync()
@@ -134,9 +136,9 @@ public sealed class InstanceBackupsViewModel : ObservableObject, IDisposable
         {
             foreach(var row in Items.Where(item=>item.IsSelected).ToArray())GameBackupService.Delete(row.Backup);
             await LoadListAsync();
-            Notice="所选备份已移入回收站。";
+            Notice=_session.NotifyResult("所选备份已移入回收站。");
         }
-        catch(Exception error){Notice=RuntimeSupport.Error(error);}
+        catch(Exception error){Notice=_session.NotifyResult(RuntimeSupport.Error(error), true);}
         finally { _loading = false; ConfirmRemove = false; RefreshAll(); }
     }
     private async Task SaveAsync()
@@ -146,7 +148,7 @@ public sealed class InstanceBackupsViewModel : ObservableObject, IDisposable
             var options=await InstanceStore.UpdateAsync(Instance,value=>{value.AutoBackup=_auto;value.BackupRetention=Math.Clamp(_retention,1,20);});
             Instance.Options=options;Notice=AutoBackup?"启动前会自动备份，最多保留 "+_retention+" 份。":"已关闭启动前自动备份。";
         }
-        catch(Exception error){Notice=RuntimeSupport.Error(error);}
+        catch(Exception error){Notice=_session.NotifyResult(RuntimeSupport.Error(error), true);}
     }
     private void RowChanged(object? sender,PropertyChangedEventArgs e){if(e.PropertyName==nameof(BackupRow.IsSelected))ConfirmRemove=false;RefreshAll();}
     private void RefreshAll(){Changed(nameof(StateText));Changed(nameof(HasItems));Changed(nameof(HasSelection));CommandManager.InvalidateRequerySuggested();}

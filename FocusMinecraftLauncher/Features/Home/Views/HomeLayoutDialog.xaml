@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:fluent="http://schemas.lepo.co/wpfui/2022/xaml"
         xmlns:ui="clr-namespace:FocusMinecraftLauncher.Presentation.Controls"
+        xmlns:notice="clr-namespace:FocusMinecraftLauncher.Features.Downloads.Views"
         WindowStyle="None" ResizeMode="NoResize" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
         Width="596" SizeToContent="Height" AllowsTransparency="True" Background="Transparent"
         FontFamily="Segoe UI Variable Text, Microsoft YaHei UI" FontSize="14" Foreground="{DynamicResource AppText}"
@@ -97,11 +98,12 @@
                 <fluent:Button x:Name="Folder" Content="打开皮肤包目录" Style="{StaticResource QuietButton}"
                                HorizontalAlignment="Left" Click="OpenSkinFolder"/>
             </DockPanel>
-            <StackPanel x:Name="Confirmation" Grid.Row="3" Visibility="Collapsed" Margin="0,12,0,0"
+            <StackPanel ui:UiMotion.Reveal="True" x:Name="Confirmation" Grid.Row="3" Visibility="Collapsed" Margin="0,12,0,0"
                         Orientation="Horizontal" HorizontalAlignment="Right">
                 <fluent:Button x:Name="Abort" Content="取消" Click="CancelConfirmation"/>
                 <fluent:Button x:Name="Confirm" Margin="8,0,0,0" Style="{StaticResource DangerOutlineButton}" Click="ConfirmAction"/>
             </StackPanel>
+            <notice:DownloadNotificationView x:Name="ResultNotice" Grid.RowSpan="4" Panel.ZIndex="10"/>
         </Grid>
     </Border>
 </Window>

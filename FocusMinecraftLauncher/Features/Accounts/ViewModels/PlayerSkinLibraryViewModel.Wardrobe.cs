@@ -151,7 +151,7 @@ internal sealed partial class PlayerSkinLibraryViewModel
         Preview = skin with { CapePng = _target.IsYggdrasil ? _target.CapePng : cape };
         await ReloadLooksAsync();
         RefreshWardrobe();
-        Notice = $"已保存搭配「{name}」。";
+        Notice = _session.NotifyResult($"已保存搭配「{name}」。");
     });
 
     private Task PreviewLookAsync(Look item, bool restore) => RunAsync("正在读取皮肤…", async () =>
@@ -173,13 +173,13 @@ internal sealed partial class PlayerSkinLibraryViewModel
             var id = _target!.Id;
             await Task.Run(() => _store.RemoveLook(id, deleting), _token);
             if (_look == deleting) { _look = null; ShowDraftSkin(); }
-            Notice = deleting.Outfit ? "已删除搭配。" : "已删除换装记录。";
+            Notice = _session.NotifyResult(deleting.Outfit ? "已删除搭配。" : "已删除换装记录。");
         }
         else if (_look != null && Preview != null)
         {
             Applying = true;
             Notice = await _session.ApplyLibrarySkinAsync(_target!, Preview, _look, Application.ConfirmedExternal);
-            if (_token.IsCancellationRequested) _session.NotifyTask(Notice, false);
+            _session.NotifyTask(Notice, false);
         }
         await ReloadLooksAsync();
         RefreshWardrobe();

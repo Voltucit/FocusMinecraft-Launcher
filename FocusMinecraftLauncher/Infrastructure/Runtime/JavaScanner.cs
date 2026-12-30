@@ -43,12 +43,34 @@ public static class JavaScanner
             .ThenBy(item => item.Executable, StringComparer.OrdinalIgnoreCase)]);
     }
 
-    /// <summary>先取核心已识别的 Java，再补扫额外目录；同一可执行文件只保留一份。</summary>
-    public static Task<IReadOnlyList<JavaInfo>> GetJavasAsync(CancellationToken cancellationToken = default)
-        => GetJavasAsync(false, null, cancellationToken);
+    private static Task<IReadOnlyList<JavaInfo>>? _quickScan;
 
-    /// <summary>deep 为 true 时遍历所有固定磁盘；仅在用户主动选择全盘扫描时使用。</summary>
+    /// <summary>启动时优先等正在运行的快速扫描。取消启动只结束等待，不打断设置页的扫描。</summary>
+    public static async Task<IReadOnlyList<JavaInfo>> GetJavasAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (Volatile.Read(ref _quickScan) is { IsCompleted: false } scan)
+        {
+            try { return await scan.WaitAsync(cancellationToken).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                // 用户只取消了设置页的检测，启动任务仍需要自己的结果。
+            }
+        }
+        return await ScanAsync(false, null, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>只共享快速扫描，手动全盘扫描可能耗时较长，不让启动任务排在它后面。</summary>
     public static async Task<IReadOnlyList<JavaInfo>> GetJavasAsync(bool deep, IProgress<string>? progress, CancellationToken cancellationToken = default)
+    {
+        var scan = ScanAsync(deep, progress, cancellationToken);
+        if (deep) return await scan.ConfigureAwait(false);
+        Volatile.Write(ref _quickScan, scan);
+        try { return await scan.ConfigureAwait(false); }
+        finally { _ = Interlocked.CompareExchange(ref _quickScan, null, scan); }
+    }
+
+    private static async Task<IReadOnlyList<JavaInfo>> ScanAsync(bool deep, IProgress<string>? progress, CancellationToken cancellationToken)
     {
         Dictionary<string, JavaInfo> found = new(StringComparer.OrdinalIgnoreCase);
         try

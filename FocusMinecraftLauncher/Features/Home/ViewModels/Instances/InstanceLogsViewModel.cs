@@ -36,13 +36,13 @@ public sealed class InstanceLogsViewModel : ObservableObject, IDisposable
     }
     public string SelectedAdvice=>SelectedFinding?.Advice ?? "";
     public CrashRow? SelectedCrash {get=>_selectedCrash;set=>Set(ref _selectedCrash,value);}
-    public InstanceLogsViewModel(PreviewInstance instance)
+    public InstanceLogsViewModel(PreviewSession session, PreviewInstance instance)
     {
         _instance=instance;
         Reload=new(async _=>await RefreshAsync(),_=>!_busy);
-        OpenFolder=new(_=>{try{RuntimeSupport.OpenFolder(Path.GetDirectoryName(GameLogs.LogPath(instance))!);}catch(Exception error){Notice=RuntimeSupport.Error(error);}});
-        CopyReport=new(_=>{if(_text.Length==0)return;try{System.Windows.Clipboard.SetText(BuildReport());Notice="已把日志与诊断结果复制到剪贴板。";}catch(Exception error){Notice=RuntimeSupport.Error(error);}},_=>HasText);
-        OpenCrash=new(_=>{if(SelectedCrash is not {} row)return;try{RuntimeSupport.OpenFolder(Path.GetDirectoryName(row.Path)!);}catch(Exception error){Notice=RuntimeSupport.Error(error);}},_=>SelectedCrash is not null);
+        OpenFolder=new(_=>{try{RuntimeSupport.OpenFolder(Path.GetDirectoryName(GameLogs.LogPath(instance))!);}catch(Exception error){Notice=session.NotifyResult(RuntimeSupport.Error(error), true);}});
+        CopyReport=new(_=>{if(_text.Length==0)return;try{System.Windows.Clipboard.SetText(BuildReport());Notice=session.NotifyResult("已把日志与诊断结果复制到剪贴板。");}catch(Exception error){Notice=session.NotifyResult(RuntimeSupport.Error(error), true);}},_=>HasText);
+        OpenCrash=new(_=>{if(SelectedCrash is not {} row)return;try{RuntimeSupport.OpenFolder(Path.GetDirectoryName(row.Path)!);}catch(Exception error){Notice=session.NotifyResult(RuntimeSupport.Error(error), true);}},_=>SelectedCrash is not null);
     }
     private string BuildReport()
     {

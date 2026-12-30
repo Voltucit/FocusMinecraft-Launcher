@@ -331,41 +331,80 @@ public sealed partial class PreviewSession
         finally { if (changingIsolation) { _applyingIsolation = false; Signal(); } }
     }
 
-    public PreviewAccount AddOfflineAccount(string name)
+    internal string ValidateOfflineProfile(string name, string uuidText, out Guid uuid, PreviewAccount? editing = null)
     {
-        var offline = OfflineAccount.Create(name);
-        var account = new PreviewAccount(new StoredAccount { Type = "Offline", Name = offline.Username, Uuid = offline.Uuid });
+        uuid = Guid.Empty;
+        if (name.Length is < 3 or > 16 || name.Any(character => !(char.IsAsciiLetterOrDigit(character) || character == '_')))
+            return "玩家名称请使用 3–16 位字母、数字或下划线。";
+        if (Accounts.Any(other => other != editing && !other.IsOnline && other.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
+            return "这个离线昵称已被其他账号使用。";
+
+        uuidText = uuidText.Trim();
+        if (uuidText.Length == 0 && editing == null)
+            uuid = OfflineAccount.Create(name).Uuid;
+        else if (!Guid.TryParseExact(uuidText, "D", out uuid) && !Guid.TryParseExact(uuidText, "N", out uuid))
+            return "UUID 应为 32 位十六进制字符，可使用标准连字符格式。";
+        if (uuid == Guid.Empty) return "UUID 不能为全零。";
+        var id = uuid;
+        if (editing?.Uuid != id && Accounts.Any(other => !other.IsOnline && other.Uuid == id))
+            return "这个 UUID 已被其他离线账号使用。";
+        return "";
+    }
+
+    public PreviewAccount AddOfflineAccount(string name, Guid uuid)
+    {
+        var account = new PreviewAccount(new StoredAccount { Type = "Offline", Name = name, Uuid = uuid });
         Accounts.Add(account); CurrentAccount = account;
         return account;
     }
-    /// <summary>验证离线昵称并及时保存；共享对象、选中账号、UUID 和各模式的选择均保持原值。</summary>
-    public async Task<bool> RenameOfflineAccountAsync(PreviewAccount account, string name)
+
+    public async Task<bool> UpdateOfflineAccountAsync(PreviewAccount account, string name, Guid uuid)
     {
         if (!Accounts.Contains(account)) throw new InvalidOperationException("这个账号已被移除。");
-        if (account.IsOnline) throw new InvalidOperationException("在线账号请前往对应网站修改玩家名称。");
-        if (IsEditingBlocked || IsLoading || IsAuthenticating) throw new InvalidOperationException("请等待游戏或文件操作结束后再修改昵称。");
-        name = name.Trim();
-        var error = ValidateOfflineName(name);
+        if (account.IsOnline) throw new InvalidOperationException("只能修改离线账号的游戏身份。");
+        if (IsEditingBlocked || IsLoading || IsAuthenticating) throw new InvalidOperationException("请等待游戏或文件操作结束后再修改账号资料。");
+        var error = ValidateOfflineProfile(name, uuid.ToString("D"), out _, account);
         if (error.Length > 0) throw new ArgumentException(error);
-        if (Accounts.Any(other => other != account && !other.IsOnline && other.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
-            throw new ArgumentException("这个离线昵称已被其他账号使用。");
-        account.RenameOffline(name);
+        var previousName = account.Name;
+        var previousUuid = account.Uuid;
+        account.UpdateOffline(name, uuid);
         SaveAccountSelection();
         Signal();
-        return await _configuration.FlushAsync();
+        if (await _configuration.FlushAsync()) return true;
+        account.UpdateOffline(previousName, previousUuid);
+        SaveAccountSelection();
+        Signal();
+        return false;
     }
-    public static string ValidateOfflineName(string name) => name.Length is < 3 or > 16 || name.Any(character => !(char.IsAsciiLetterOrDigit(character) || character == '_'))
-        ? "使用 3–16 位字母、数字或下划线。" : "";
-    public async Task RestoreMicrosoftAccountsAsync()
+
+    internal async Task RestoreAccountsAsync()
     {
-        await RestoreSkinCacheAsync();
-        foreach (var account in Accounts.Where(account => account.IsMicrosoft).ToArray())
+        try { await Task.WhenAll(RestoreSessionsAsync(), RestoreSkinCacheAsync()); }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception error) { NotifyTask(Infrastructure.Runtime.RuntimeSupport.Error(error), true); }
+    }
+
+    private async Task RestoreSessionsAsync()
+    {
+        // 当前账号优先。切换到排队中的账号并点击启动时，启动任务也能直接发起或复用恢复请求。
+        foreach (var account in Accounts.Where(a => a.IsOnline).OrderByDescending(a => a == CurrentAccount).ToArray())
         {
             if (_lifetime.IsCancellationRequested) break;
-            if (account.Stored.ProtectedSession.Length == 0) { account.MarkLoginFailure("需要重新登录"); continue; }
-            await AuthenticateMicrosoftAsync(account, false);
+            if (!Accounts.Contains(account) || account.IsValid) continue;
+            var saved = account.IsMicrosoft ? account.Stored.ProtectedSession : account.Stored.ProtectedYggdrasil;
+            if (saved.Length == 0) { account.MarkLoginFailure("需要重新登录"); continue; }
+            if (!account.IsRestoring) continue;
+            try { await RestoreAccountAsync(account); }
+            catch (Exception error) when (error is not OperationCanceledException)
+            {
+                Trace.TraceWarning("账号未恢复：{0}", error.GetType().Name);
+            }
         }
     }
+
+    private Task RestoreAccountAsync(PreviewAccount account) => account.IsMicrosoft
+        ? AuthenticateMicrosoftAsync(account, false) : RestoreYggdrasilAccountAsync(account);
+
     private bool _validatingAccounts;
     /// <summary>进入账号页时静默校验一次：只处理超过半小时未验证的正版账号，不进入交互式设备码流程。</summary>
     public async Task ValidateAccountsAsync()
@@ -385,41 +424,53 @@ public sealed partial class PreviewSession
         finally { _validatingAccounts = false; }
     }
     private Task<YggdrasilSessionService.LoginResult> RestoreGameSessionAsync(PreviewAccount account) =>
-        YggdrasilSessionService.RestoreAsync(account.Stored.YggdrasilServer, account.Stored.ProtectedYggdrasil,
-            _lifetime.Token, account.IsLittleSkin ? account.Uuid : null);
+        RestoreGameSessionAsync(account, _lifetime.Token);
 
-    /// <summary>启动时恢复外置账号：只重发刷新请求，失败保留资料并提示重新登录。</summary>
-    public async Task RestoreYggdrasilAccountsAsync()
+    private static Task<YggdrasilSessionService.LoginResult> RestoreGameSessionAsync(PreviewAccount account, CancellationToken token) =>
+        YggdrasilSessionService.RestoreAsync(account.Stored.YggdrasilServer, account.Stored.ProtectedYggdrasil,
+            token, account.IsLittleSkin ? account.Uuid : null);
+
+    private async Task RestoreYggdrasilAccountAsync(PreviewAccount account)
     {
-        foreach (var account in Accounts.Where(account => account.IsYggdrasil).ToArray())
+        if (_accountAttempts.TryGetValue(account.Id, out var pending))
         {
-            if (_lifetime.IsCancellationRequested) break;
-            if (account.Stored.ProtectedYggdrasil.Length == 0) { account.MarkLoginFailure("需要重新登录"); continue; }
-            account.SetRestoring(true);
-            try
+            await pending.Completion.Task;
+            return;
+        }
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _accountAttempts[account.Id] = (cancellation, completion);
+        account.SetRestoring(true);
+        try
+        {
+            var result = await RestoreGameSessionAsync(account, cancellation.Token);
+            if (!Accounts.Contains(account) || cancellation.IsCancellationRequested) return;
+            if (result.Account is { } runtime)
             {
-                var result = await RestoreGameSessionAsync(account);
-                if (!Accounts.Contains(account)) continue;
-                if (result.Account is { } runtime)
-                {
-                    account.ApplyYggdrasil(runtime, result.Protected);
-                    SaveAccountSelection();
-                    _ = RefreshSkinAsync(account, true);
-                }
-                else if (result.RequiresLogin) account.MarkLoginFailure("需要重新登录");
-                else account.MarkUnverified("暂时无法校验登录");
+                account.ApplyYggdrasil(runtime, result.Protected);
+                SaveAccountSelection();
+                _ = RefreshSkinAsync(account, true);
             }
-            catch (OperationCanceledException) { }
-            catch (Exception error) when (error is HttpRequestException or IOException or System.Text.Json.JsonException)
-            {
-                Trace.TraceWarning("外置账号未恢复：{0}", error.GetType().Name);
-                account.MarkUnverified("暂时无法校验登录");
-            }
-            catch (Exception error) when (error is InvalidOperationException or UriFormatException)
-            {
-                account.MarkLoginFailure("需要重新登录");
-            }
-            finally { account.SetRestoring(false); Signal(); }
+            else if (result.RequiresLogin) account.MarkLoginFailure("需要重新登录");
+            else account.MarkUnverified("暂时无法校验登录");
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error) when (error is HttpRequestException or IOException or System.Text.Json.JsonException)
+        {
+            Trace.TraceWarning("外置账号未恢复：{0}", error.GetType().Name);
+            account.MarkUnverified("暂时无法校验登录");
+        }
+        catch (Exception error) when (error is InvalidOperationException or UriFormatException)
+        {
+            account.MarkLoginFailure("需要重新登录");
+        }
+        finally
+        {
+            if (_accountAttempts.TryGetValue(account.Id, out var active) && active.Completion == completion)
+                _accountAttempts.Remove(account.Id);
+            account.SetRestoring(false);
+            completion.TrySetResult();
+            Signal();
         }
     }
 
@@ -522,7 +573,7 @@ public sealed partial class PreviewSession
             var target = existing ?? Accounts.FirstOrDefault(account => account.IsMicrosoft && account.Uuid == result.Account.Uuid);
             if (target == null) { target = new PreviewAccount(new StoredAccount { Type = "Microsoft", Name = result.Account.Username, Uuid = result.Account.Uuid }); Accounts.Add(target); }
             target.ApplyMicrosoft(result.Account, result.ProtectedSession);
-            if (interactive) { CurrentAccount = target; LoginProgress = "Microsoft 登录成功"; }
+            if (interactive) { CurrentAccount = target; LoginProgress = NotifyResult("Microsoft 登录成功"); }
             SaveAccountSelection();
             _ = RefreshSkinAsync(target, true);
         }

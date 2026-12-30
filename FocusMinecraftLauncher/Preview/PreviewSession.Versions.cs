@@ -20,7 +20,7 @@ public sealed partial class PreviewSession
 
     /// <summary>检查游戏文件和继承关系。同目录写入串行，取消或失败后不继续启动。</summary>
     public async Task EnsureFilesAsync(PreviewInstance instance, PreviewTask task, CancellationToken token,
-        Architecture? targetArchitecture = null)
+        Architecture? targetArchitecture = null, Action? onCompleting = null, Func<Task>? beforeRepair = null)
     {
         task.RecoveryInstance = instance;
         if (!_rootWriters.TryGetValue(instance.Root, out var writer)) _rootWriters[instance.Root] = writer = new();
@@ -41,6 +41,7 @@ public sealed partial class PreviewSession
                     var parent = versions.SingleOrDefault(v => v.Id == parentId);
                     if (parent == null)
                     {
+                        if (beforeRepair != null) await beforeRepair();
                         Report(task, "检查缺少的游戏配置");
                         var official = await DownloadRecovery.ReadAsync(() => MinecraftInstaller.GetVersionsAsync(token), token);
                         if (!official.Any(v => v.Id == parentId))
@@ -61,7 +62,7 @@ public sealed partial class PreviewSession
             }
 
             // FMCore 能直接读取继承链和 jar 引用，检查时保留现有版本配置。
-            await CheckAndCompleteFilesAsync(instance, task, token, targetArchitecture);
+            await CheckAndCompleteFilesAsync(instance, task, token, targetArchitecture, onCompleting, beforeRepair);
             token.ThrowIfCancellationRequested();
             if (changed || instance.MetadataIssue.Length > 0)
             {
@@ -102,7 +103,7 @@ public sealed partial class PreviewSession
 
     /// <summary>核心负责离线检查及联网补全；资源映射目录与最终启动的隔离策略保持一致。</summary>
     private async Task CheckAndCompleteFilesAsync(PreviewInstance instance, PreviewTask task, CancellationToken token,
-        Architecture? targetArchitecture = null)
+        Architecture? targetArchitecture = null, Action? onCompleting = null, Func<Task>? beforeRepair = null)
     {
         Report(task, "检查完整性");
         var checker = new GameFileChecker(instance.Id, instance.Root, targetArchitecture) { GameDirectory = instance.GameDirectory };
@@ -137,6 +138,8 @@ public sealed partial class PreviewSession
             return;
         }
 
+        if (beforeRepair != null) await beforeRepair();
+        onCompleting?.Invoke();
         Log(instance.Id + $"：文件检查发现缺失 {check.MissingFiles} 项，内容不符 {check.InvalidFiles} 项，校验声明不足 {check.UnverifiableFiles} 项，交由核心补全并校验。");
         // MetadataMissing 不是损坏；在线补全器正常返回即完成校验，不用同一份不足的本地声明再次拦截。
         var source = FileSource;

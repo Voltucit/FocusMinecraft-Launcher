@@ -151,7 +151,7 @@ internal sealed class OnlineSkinLibraryViewModel : ObservableObject, IDisposable
         Favorite = new(async _ => await SaveAsync(true), _ => CanBrowse && Selected != null && (Selected.Local != null || Preview != null));
         Use = new(_ =>
         {
-            if (Application.PrepareApply() is { } error) { Notice = error; return; }
+            if (Application.PrepareApply() is { } error) { Notice = _session.NotifyResult(error, true); return; }
             Notice = "";
             Confirming = true;
         }, _ => CanBrowse && Application.CanApply);
@@ -159,7 +159,7 @@ internal sealed class OnlineSkinLibraryViewModel : ObservableObject, IDisposable
         Cancel = new(_ => Confirming = false, _ => Confirming && !Saving);
         Previous = new(async _ => await BrowseAsync(_page - 1), _ => CanBrowse && !_loading && _page > 1);
         Next = new(async _ => await BrowseAsync(_page + 1), _ => CanBrowse && !_loading && _hasNext);
-        RetryPreview = new(async _ => await PreviewAsync(), _ => PreviewFailed && Selected != null);
+        RetryPreview = new(async _ => await PreviewAsync(manual: true), _ => PreviewFailed && Selected != null);
         OpenSource = new(_ => OpenSkinPage(), _ => Selected != null);
         Add = new(async _ =>
         {
@@ -228,7 +228,11 @@ internal sealed class OnlineSkinLibraryViewModel : ObservableObject, IDisposable
         }
         catch (Exception error) when (IsExpected(error))
         {
-            if (!token.IsCancellationRequested) ListMessage = Explain(error, "皮肤列表加载失败，请重新搜索。");
+            if (!token.IsCancellationRequested)
+            {
+                ListMessage = Explain(error, "皮肤列表加载失败，请重新搜索。");
+                if (!restore) _session.NotifyTask(ListMessage, true);
+            }
         }
         finally
         {
@@ -291,7 +295,7 @@ internal sealed class OnlineSkinLibraryViewModel : ObservableObject, IDisposable
         }
     }
 
-    private async Task PreviewAsync()
+    private async Task PreviewAsync(bool manual = false)
     {
         _previewRequest?.Cancel();
         _previewRequest?.Dispose();
@@ -316,6 +320,7 @@ internal sealed class OnlineSkinLibraryViewModel : ObservableObject, IDisposable
             if (token.IsCancellationRequested) return;
             PreviewMessage = Explain(error, "暂时无法试穿此皮肤。");
             PreviewFailed = true;
+            if (manual) _session.NotifyTask(PreviewMessage, true);
         }
         finally { if (!token.IsCancellationRequested) CommandManager.InvalidateRequerySuggested(); }
     }
@@ -341,10 +346,11 @@ internal sealed class OnlineSkinLibraryViewModel : ObservableObject, IDisposable
             UpdateLocal(item, entry);
             Notice = !favorite ? $"已将「{entry.Name}」添加到本地皮肤库。" :
                 entry.Favorite ? "已收藏到本地皮肤库。" : "已取消收藏，仍保留在本地皮肤库。";
+            _session.NotifyTask(Notice, false);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception error) when (PlayerSkinStore.IsImageError(error))
-        { Notice = "无法保存皮肤，请检查磁盘空间和皮肤库目录的写入权限。"; }
+        { Notice = _session.NotifyResult("无法保存皮肤，请检查磁盘空间和皮肤库目录的写入权限。", true); }
         finally { Saving = false; }
     }
 
@@ -368,14 +374,13 @@ internal sealed class OnlineSkinLibraryViewModel : ObservableObject, IDisposable
                 try { UpdateLocal(item, await Task.Run(() => _store.RecordUse(entry))); }
                 catch (Exception error) when (PlayerSkinStore.IsImageError(error)) { result += " 未能保存使用记录。"; }
             }
-            Notice = result;
-            if (_lifetime.IsCancellationRequested) _session.NotifyTask(result, false);
+            Notice = _session.NotifyResult(result);
         }
         catch (Exception error) when (IsExpected(error))
         {
             Notice = error is InvalidOperationException or InvalidDataException ? error.Message :
                 account.IsOnline ? "未能确认同步结果，请刷新账号资料后再试。" : "无法保存本地皮肤，请检查游戏目录。";
-            if (_lifetime.IsCancellationRequested) _session.NotifyTask(Notice, true);
+            _session.NotifyTask(Notice, true);
         }
         finally { Confirming = false; Saving = false; }
     }
@@ -385,7 +390,7 @@ internal sealed class OnlineSkinLibraryViewModel : ObservableObject, IDisposable
         if (Selected == null) return;
         try { Process.Start(new ProcessStartInfo($"https://littleskin.cn/skinlib/show/{Selected.Skin.Id}") { UseShellExecute = true }); }
         catch (Exception error) when (error is Win32Exception or InvalidOperationException)
-        { Notice = "无法打开 LittleSkin，请检查默认浏览器设置。"; }
+        { Notice = _session.NotifyResult("无法打开 LittleSkin，请检查默认浏览器设置。", true); }
     }
 
     private static bool IsExpected(Exception error) => PlayerSkinStore.IsImageError(error) ||

@@ -299,12 +299,15 @@ public partial class SaveMapView : UserControl
         try
         {
             document.SaveMarkers(markers);
+            if (Window.GetWindow(this) is MainWindow window)
+                window.Session.NotifyTask(markers.Count > _markers.Count ? "已添加地图标记。" : "已删除地图标记。", false);
             _markerNotice = "";
             return true;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
         {
             _markerNotice = "无法保存地图标记。" + RuntimeSupport.Error(error);
+            if (Window.GetWindow(this) is MainWindow window) window.Session.NotifyTask(_markerNotice, true);
             UpdateNotice();
             return false;
         }

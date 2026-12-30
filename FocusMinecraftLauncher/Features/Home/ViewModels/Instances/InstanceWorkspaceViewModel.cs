@@ -56,7 +56,7 @@ public sealed class InstanceWorkspaceViewModel : ObservableObject, IDisposable
         ResourcePacks=new(session,instance,InstanceContentKind.ResourcePack);
         Shaders=new(session,instance,InstanceContentKind.Shader);
         Mods=new(session,instance,InstanceContentKind.Mod);
-        Backups=new(session,instance);Logs=new(instance);
+        Backups=new(session,instance);Logs=new(session,instance);
         Export=new(session,instance);session.PropertyChanged+=SessionChanged;
     }
     private void SessionChanged(object? sender,PropertyChangedEventArgs e)

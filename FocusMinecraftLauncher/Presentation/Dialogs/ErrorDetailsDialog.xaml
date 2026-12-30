@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:fluent="http://schemas.lepo.co/wpfui/2022/xaml"
         xmlns:visual="clr-namespace:FocusMinecraftLauncher.Presentation.Controls"
+        xmlns:notice="clr-namespace:FocusMinecraftLauncher.Features.Downloads.Views"
         Title="错误详情" Width="680" Height="560"
         WindowStyle="None" ResizeMode="NoResize" AllowsTransparency="True" Background="Transparent"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
@@ -29,7 +30,7 @@
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
             <TextBlock x:Name="DialogHeading" Text="错误详情" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,16"
                        MouseLeftButtonDown="DragWindow"/>
-            <ScrollViewer x:Name="ReportScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ScrollViewer visual:UiMotion.Reveal="True" x:Name="ReportScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel>
                     <TextBlock Text="{Binding Action}" FontWeight="SemiBold" TextWrapping="Wrap"/>
                     <TextBlock Text="{Binding Location}" TextWrapping="Wrap" Margin="0,8,0,0"/>
@@ -48,7 +49,7 @@
                     <TextBlock x:Name="Feedback" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite"/>
                 </StackPanel>
             </ScrollViewer>
-            <Grid x:Name="BundlePreview" Grid.Row="1" Visibility="Collapsed">
+            <Grid visual:UiMotion.Reveal="True" x:Name="BundlePreview" Grid.Row="1" Visibility="Collapsed">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
@@ -76,6 +77,7 @@
                 <fluent:Button x:Name="SaveBundleButton" Content="保存诊断包" Click="SaveBundle"
                                Style="{StaticResource PrimaryButton}" IsEnabled="False" Margin="0,0,0,8"/>
             </WrapPanel>
+            <notice:DownloadNotificationView x:Name="ResultNotice" Grid.RowSpan="3" Panel.ZIndex="10"/>
         </Grid>
     </Border>
 </Window>

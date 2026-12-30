@@ -50,7 +50,6 @@ namespace FocusMinecraftLauncher.Features.Home.Views
                 {
                     if (_service.IsHosting) room.CopyInvitation.Execute(null);
                     else room.EndRoom.Execute(null);
-                    if (Active && room.Notice.Length > 0) Home.Session.NotifyTask(room.Notice, false);
                 }
             });
             _buttons.Children.Add(_first);

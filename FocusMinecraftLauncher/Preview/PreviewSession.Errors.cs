@@ -34,9 +34,7 @@ public sealed partial class PreviewSession
     {
         var reason = report.Reason.Length > 180 ? report.Reason[..180] + "…" : report.Reason;
         var message = report.Action + "在“" + report.Stage + "”失败：" + reason;
-        TaskNotification?.Invoke(message, true);
-        // 旧的下载页订阅会转发全局消息，最后设置带详情的通知，避免被普通提示覆盖。
-        GlobalNotification = new(message, true, () => ShowError(report, task));
+        GlobalNotification = new(message, true, () => ShowError(report, task)) { OperationKey = task?.NotificationKey };
     }
 
     private void ShowError(LauncherError report, PreviewTask? task)

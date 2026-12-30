@@ -212,10 +212,10 @@ public sealed class OtherSettingsViewModel : ObservableObject
         _sharedNodePassword = Network.SharedNodePassword;
         _networkMode = Network.IsEasyTier ? "自建 EasyTier" : "陶瓦联机";
         System.ComponentModel.PropertyChangedEventManager.AddHandler(Network, NetworkChanged, string.Empty);
-        SaveSharedNode = new(async _ => await SaveSharedNodeAsync(), _ => IsEasyTierNetwork && !_savingSharedNode && SharedNodeValidationError.Length == 0);
-        InstallNetwork = new(async _ => await Network.InstallComponentsAsync(), _ => Network.CanInstallComponents);
+        SaveSharedNode = new(async _ => await SaveSharedNodeAsync(session), _ => IsEasyTierNetwork && !_savingSharedNode && SharedNodeValidationError.Length == 0);
+        InstallNetwork = new(async _ => await ChangeComponentsAsync(session, install: true), _ => Network.CanInstallComponents);
         CancelNetworkInstall = new(_ => Network.CancelComponentInstallation(), _ => Network.CanCancelComponentInstallation);
-        UninstallNetwork = new(async _ => await Network.UninstallAsync(), _ => Network.CanUninstall);
+        UninstallNetwork = new(async _ => await ChangeComponentsAsync(session, install: false), _ => Network.CanUninstall);
         var data = _configuration.ReadLauncher()["downloads"];
         _fileDownloadSource = NormalizeSource(FocusMinecraftLauncher.Infrastructure.Configuration.LauncherConfiguration.Text(data?["fileDownloadSource"], AutomaticSource));
         _versionListSource = NormalizeSource(FocusMinecraftLauncher.Infrastructure.Configuration.LauncherConfiguration.Text(data?["versionListSource"], PreferOfficial));
@@ -229,6 +229,17 @@ public sealed class OtherSettingsViewModel : ObservableObject
         _wikiNames = FocusMinecraftLauncher.Infrastructure.Configuration.LauncherConfiguration.Boolean(data?["wikiNames"], true);
         FocusMinecraftLauncher.Infrastructure.Runtime.WikiNameService.Enabled = _wikiNames;
         OpenDiskUsage = new(_ => Views.DiskUsageDialog.Show(session));
+    }
+
+    private async Task ChangeComponentsAsync(Preview.PreviewSession session, bool install)
+    {
+        var previous = Network.Notice;
+        var installed = Network.ComponentInstalled;
+        if (install) await Network.InstallComponentsAsync();
+        else await Network.UninstallAsync();
+        if (installed == Network.ComponentInstalled && previous == Network.Notice) return;
+        if (Network.Notice.Length > 0 && !Network.Notice.StartsWith("已取消", StringComparison.Ordinal))
+            session.NotifyTask(Network.Notice, Network.ComponentInstalled != install);
     }
 
     private void NetworkChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -252,7 +263,7 @@ public sealed class OtherSettingsViewModel : ObservableObject
     }
 
     /// <summary>确认保存后再修改节点；校验与写入失败就地反馈，不误报保存成功。</summary>
-    private async Task SaveSharedNodeAsync()
+    private async Task SaveSharedNodeAsync(Preview.PreviewSession session)
     {
         if (!IsEasyTierNetwork || _savingSharedNode) return;
         _savingSharedNode = true; SharedNodeNotice = ""; _sharedNodeSaveError = "";
@@ -265,7 +276,7 @@ public sealed class OtherSettingsViewModel : ObservableObject
             SharedNode = node;
             if (saved)
             {
-                SharedNodeNotice = node.Length == 0 ? "已清除自定义节点。" : "已保存。";
+                SharedNodeNotice = session.NotifyResult(node.Length == 0 ? "已清除自定义节点。" : "已保存联机节点。");
             }
             else _sharedNodeSaveError = "保存失败，更改仅在本次运行中生效。请检查程序目录的读写权限。";
         }
@@ -273,6 +284,7 @@ public sealed class OtherSettingsViewModel : ObservableObject
         finally
         {
             _savingSharedNode = false;
+            if (_sharedNodeSaveError.Length > 0) session.NotifyTask("联机节点保存失败，请检查配置目录权限。", true);
             Changed(nameof(IsSavingSharedNode)); Changed(nameof(CanChangeNetworkMode)); Changed(nameof(SharedNodeError));
             System.Windows.Input.CommandManager.InvalidateRequerySuggested();
         }

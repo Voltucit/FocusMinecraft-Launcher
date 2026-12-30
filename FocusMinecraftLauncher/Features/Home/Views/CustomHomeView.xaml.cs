@@ -307,15 +307,16 @@ public partial class CustomHomeView : UserControl
             var plan = EditedPlan();
             if (!await Home.Session.SaveHomePlanAsync(plan))
             {
-                EditHint.Text = "保存失败，草稿已保留，请检查配置目录权限";
+                EditHint.Text = Home.Session.NotifyResult("保存失败，草稿已保留，请检查配置目录权限。", true);
                 return;
             }
             if (Home.PreviewCustomHome) Home.Session.HomeLayout = HomeLayout.Custom;
             if (plan.Skin != null) await Home.Session.ApplySkinAppearanceAsync(plan.Skin);
             EndHistory(previous);
             LeaveEdit();
+            Home.Session.NotifyTask("已保存主页布局。", false);
         }
-        catch (Exception) { EditHint.Text = "无法保存布局，请检查配置文件"; }
+        catch (Exception) { EditHint.Text = Home.Session.NotifyResult("无法保存布局，请检查配置文件。", true); }
         finally
         {
             LayoutArea.IsEnabled = true;

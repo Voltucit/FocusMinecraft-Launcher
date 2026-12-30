@@ -75,14 +75,14 @@ public partial class ErrorDetailsDialog : Window
 
     private void CopyReport(object sender, RoutedEventArgs e)
     {
-        try { Clipboard.SetText(_report.BuildText()); Feedback.Text = "错误信息已复制。"; }
+        try { Clipboard.SetText(_report.BuildText()); Feedback.Text = ResultNotice.ShowResult("错误信息已复制。"); }
         catch (Exception error) when (error is System.Runtime.InteropServices.ExternalException)
-        { Feedback.Text = "剪贴板正被占用，请稍后再试。"; }
+        { Feedback.Text = ResultNotice.ShowResult("剪贴板正被占用，请稍后再试。", true); }
     }
     private void OpenReport(object sender, RoutedEventArgs e)
     {
         try { RuntimeSupport.OpenFolder(Path.GetDirectoryName(_report.ReportPath)!); }
-        catch (Exception error) { Feedback.Text = RuntimeSupport.Error(error); }
+        catch (Exception error) { Feedback.Text = ResultNotice.ShowResult(RuntimeSupport.Error(error), true); }
     }
 
     private async void PreviewBundle(object sender, RoutedEventArgs e)
@@ -104,7 +104,7 @@ public partial class ErrorDetailsDialog : Window
             BundleNotice.Text = $"共 {files.Count} 个文本文件";
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-        catch (Exception error) { BundleNotice.Text = "无法生成诊断包预览。 " + RuntimeSupport.Error(error); }
+        catch (Exception error) { BundleNotice.Text = ResultNotice.ShowResult("无法生成诊断包预览。 " + RuntimeSupport.Error(error), true); }
         finally { _preparingBundle = false; }
     }
 
@@ -145,10 +145,10 @@ public partial class ErrorDetailsDialog : Window
         try
         {
             await Task.Run(() => DiagnosticBundle.SaveAsync(dialog.FileName, files, token), token);
-            if (!token.IsCancellationRequested) BundleNotice.Text = "诊断包已保存。";
+            if (!token.IsCancellationRequested) BundleNotice.Text = ResultNotice.ShowResult("诊断包已保存。");
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-        catch (Exception error) { BundleNotice.Text = "无法保存诊断包。 " + RuntimeSupport.Error(error); }
+        catch (Exception error) { BundleNotice.Text = ResultNotice.ShowResult("无法保存诊断包。 " + RuntimeSupport.Error(error), true); }
         finally { if (!token.IsCancellationRequested) SaveBundleButton.IsEnabled = true; }
     }
 

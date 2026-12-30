@@ -266,7 +266,7 @@ public sealed class InstanceExportViewModel : ObservableObject, IDisposable
             Stage=_completed?"导出完成":_exportTask.Error.Length>0?_exportTask.Error:_exportTask.State;
             if(_completed)Notice=Path.GetFileName(DestinationPath);
         }
-        catch(Exception error){Stage=RuntimeSupport.Error(error);_session.Log("导出整合包："+Stage);}
+        catch(Exception error){Stage=_session.NotifyResult(RuntimeSupport.Error(error), true);_session.Log("导出整合包："+Stage);}
         finally{IsBusy=false;Changed(nameof(HasResult));CommandManager.InvalidateRequerySuggested();}
     }
     private sealed record ExportConfiguration(string Name,string Version,string Author,string Description,string Includes,string Excludes,bool OnlyModrinth,bool BundleResources,string[] Selected);
@@ -277,7 +277,7 @@ public sealed class InstanceExportViewModel : ObservableObject, IDisposable
             if(save)
             {
                 var dialog=new SaveFileDialog{Title="保存导出配置",Filter="JSON 配置|*.json",DefaultExt=".json",AddExtension=true};if(dialog.ShowDialog()!=true)return;
-                await File.WriteAllTextAsync(dialog.FileName,JsonSerializer.Serialize(new ExportConfiguration(Name,Version,Author,Description,Includes,Excludes,OnlyModrinth,BundleResources,SelectedFiles().ToArray()),new JsonSerializerOptions{WriteIndented=true}));Notice="导出配置已保存。";
+                await File.WriteAllTextAsync(dialog.FileName,JsonSerializer.Serialize(new ExportConfiguration(Name,Version,Author,Description,Includes,Excludes,OnlyModrinth,BundleResources,SelectedFiles().ToArray()),new JsonSerializerOptions{WriteIndented=true}));Notice=_session.NotifyResult("导出配置已保存。");
             }
             else
             {
@@ -287,13 +287,13 @@ public sealed class InstanceExportViewModel : ObservableObject, IDisposable
                 VersionError=string.IsNullOrWhiteSpace(config.Version)||config.Version.Length>64?"配置中的版本须为 1–64 个字符。":"";
                 IncludesError=InvalidRule(config.Includes??"")?"配置中的包含规则不是有效的相对路径。":"";
                 ExcludesError=InvalidRule(config.Excludes??"")?"配置中的排除规则不是有效的相对路径。":"";
-                if(NameError.Length+VersionError.Length+RulesError.Length>0){AdvancedExpanded=RulesError.Length>0;Notice="导出配置有误，未应用。";return;}
+                if(NameError.Length+VersionError.Length+RulesError.Length>0){AdvancedExpanded=RulesError.Length>0;Notice=_session.NotifyResult("导出配置有误，未应用。", true);return;}
                 Name=config.Name;Version=config.Version;Author=config.Author??"";Description=config.Description??"";Includes=config.Includes??"";Excludes=config.Excludes??"";OnlyModrinth=config.OnlyModrinth;BundleResources=config.BundleResources;
                 var selected=(config.Selected??[]).ToHashSet(StringComparer.OrdinalIgnoreCase);foreach(var node in Content.SelectMany(n=>n.Walk()).Where(n=>n.Children.Count==0&&n.CanToggle))node.IsChecked=selected.Contains(node.Key);
-                Notice="导出配置已读取。";UpdateConflicts();
+                Notice=_session.NotifyResult("导出配置已读取。");UpdateConflicts();
             }
         }
-        catch(Exception error){Notice=RuntimeSupport.Error(error);}
+        catch(Exception error){Notice=_session.NotifyResult(RuntimeSupport.Error(error), true);}
     }
     private void TaskStateChanged(object? sender,PropertyChangedEventArgs e)
     {

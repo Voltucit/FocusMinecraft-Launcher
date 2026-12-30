@@ -25,7 +25,7 @@
                 <TextBlock x:Name="Heading" FontSize="20" FontWeight="SemiBold" Text="自动切换主页方案"
                            MouseLeftButtonDown="MoveDialog" VerticalAlignment="Center"/>
             </DockPanel>
-            <DockPanel x:Name="Overview" Grid.Row="1">
+            <DockPanel ui:UiMotion.Reveal="True" x:Name="Overview" Grid.Row="1">
                 <TextBlock DockPanel.Dock="Top" Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,10"
                            Text="依次匹配游戏状态、指定实例和时段。同级优先使用靠前的规则，未命中时恢复原布局。"/>
                 <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
@@ -69,7 +69,7 @@
                                HorizontalAlignment="Center" VerticalAlignment="Center" Margin="16" IsHitTestVisible="False"/>
                 </Grid>
             </DockPanel>
-            <ScrollViewer x:Name="Editor" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto"
+            <ScrollViewer ui:UiMotion.Reveal="True" x:Name="Editor" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled">
                 <StackPanel>
                     <TextBlock Text="切换条件" Margin="0,0,0,6"/>

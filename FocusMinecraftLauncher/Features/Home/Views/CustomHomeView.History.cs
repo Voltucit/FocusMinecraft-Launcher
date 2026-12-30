@@ -239,7 +239,7 @@ public partial class CustomHomeView
             }
             ShowMenu(button,menu);
         }
-        catch (Exception) { EditHint.Text = "无法读取历史布局"; }
+        catch (Exception) { EditHint.Text = Home.Session.NotifyResult("无法读取历史布局", true); }
     }
 
     private void RestoreDraft(object sender, RoutedEventArgs e) => ReadSnapshot(DraftPath);
@@ -264,9 +264,9 @@ public partial class CustomHomeView
             RestoreResponsive(state.Responsive);
             ApplyLayout(state.Tiles,state.Density);
             RestoreButton.Visibility = Visibility.Collapsed;
-            EditHint.Text = path == DraftPath ? "已载入草稿，可撤销。点击“完成”保存" : "已载入历史布局，可撤销。点击“完成”保存";
+            EditHint.Text = Home.Session.NotifyResult(path == DraftPath ? "已载入草稿，可撤销。点击“完成”保存" : "已载入历史布局，可撤销。点击“完成”保存");
         }
-        catch (Exception) { EditHint.Text = "无法恢复布局，当前内容已保留"; }
+        catch (Exception) { EditHint.Text = Home.Session.NotifyResult("无法恢复布局，当前内容已保留", true); }
         finally { _saving = false; LayoutArea.IsEnabled = true; }
         QueueDraft();
     }

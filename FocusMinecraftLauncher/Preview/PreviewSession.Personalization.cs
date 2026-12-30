@@ -234,7 +234,7 @@ public sealed partial class PreviewSession
     }
 
     /// <summary>捕获操作开始时的主题，异步导入期间切换主题也不会把图片保存到其他主题。</summary>
-    public async Task SetCustomBackgroundAsync(string source)
+    public async Task SetCustomBackgroundAsync(string source, bool notify = false)
     {
         _pendingSkinWallpaper = null;
         var key = ThemeKey(Theme);
@@ -251,6 +251,8 @@ public sealed partial class PreviewSession
             if (HasWallpaper) await ClearWallpaperAsync();
             if (ThemeKey(Theme) == key) RefreshPersonalization();
             await SaveBackgroundSelectionAsync(key, state, previous, revision);
+            if (notify && revision == state.Revision)
+                NotifyTask(state.Error.Length > 0 ? state.Error : "背景图片已应用。", state.Error.Length > 0);
         }
         catch (OperationCanceledException) { }
         catch (Exception error) when (IsBackgroundError(error))
@@ -262,6 +264,7 @@ public sealed partial class PreviewSession
                     : error is IOException ? "图片读取或保存失败，请检查文件和程序目录。"
                     : "无法读取这张图片，请选择有效的 PNG、JPEG 或 BMP 图片。";
                 if (ThemeKey(Theme) == key) Signal();
+                if (notify) NotifyTask(state.Error, true);
             }
             Trace.TraceWarning("背景图片导入失败：{0}", error.GetType().Name);
         }
@@ -418,8 +421,8 @@ public sealed partial class PreviewSession
         _notifyWallpaperReady = false;
         _wallpaperError = error;
         Changed(nameof(WallpaperError));
-        if (error.Length > 0) SetGlobalNotification(error, true);
-        else if (notify) SetGlobalNotification("成功应用 " + _wallpaperName, false);
+        if (error.Length > 0) NotifyTask(error, true);
+        else if (notify) NotifyTask("成功应用 " + _wallpaperName, false);
     }
     public string GetWallpaperPropertyValue(string key) =>
         _wallpaperPropertyValues.TryGetValue(key, out string? value) ? value : "";

@@ -187,7 +187,7 @@ public sealed partial class CurseForgeClient
     public async Task<IReadOnlyList<CurseForgeFile>> GetFilesAsync(long id, string? gameVersion, string? loader,
         CancellationToken token, bool allPages = false)
     {
-        // 仅合并双平台项目时需要完整历史。普通查询、依赖和更新检查仍使用原来的首批大小。
+        // 资源详情需要完整历史。普通查询、依赖和更新检查仍使用原来的首批大小。
         var pageSize = allPages ? 250 : 50;
         var builder = new StringBuilder();
         if (!string.IsNullOrWhiteSpace(gameVersion)) builder.Append("&gameVersion=").Append(Uri.EscapeDataString(gameVersion));
@@ -380,7 +380,12 @@ public sealed partial class CurseForgeClient
                 ? dependencies.EnumerateArray().Select(dependency => new CurseForgeDependency(
                     dependency.TryGetProperty("modId", out var mod) ? mod.GetInt64() : 0,
                     dependency.TryGetProperty("relationType", out var relation) ? relation.GetInt32() : 3)).Where(dependency => dependency.ModId > 0).ToArray()
-                : []) {PublishedAt=publishedAt};
+                : [])
+        {
+            PublishedAt = publishedAt,
+            ReleaseType = item.TryGetProperty("releaseType", out var type) && type.ValueKind == JsonValueKind.Number
+                && type.TryGetInt32(out var number) ? number : 0
+        };
     }
 
     private static string? FileHash(JsonElement item, int algorithm)
@@ -413,6 +418,7 @@ public sealed record CurseForgeFile(long Id, string FileName, string DisplayName
 {
     /// <summary>保留完整发布时刻用于更新排序，缺失时不能假定文件更新。</summary>
     public DateTimeOffset? PublishedAt {get;init;}
+    public int ReleaseType { get; init; }
 }
 
 internal sealed record CurseForgeFingerprintMatch(long ModId,CurseForgeFile File);

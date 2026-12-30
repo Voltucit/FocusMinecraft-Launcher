@@ -1,5 +1,7 @@
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Data;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -21,7 +23,8 @@ public static class UiMotion
     }
 
     internal static bool Allowed(DependencyObject element) =>
-        ThemeVisuals.GetMotionAllowed(element) && ThemeVisuals.GetWindowActive(element) && SystemParameters.ClientAreaAnimation;
+        ThemeVisuals.GetMotionAllowed(element) && ThemeVisuals.GetWindowActive(element)
+        && SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
 
     internal static DoubleAnimation Tween(double from, double to, double ms, bool exiting = false) =>
         new(from, to, TimeSpan.FromMilliseconds(ms))
@@ -45,6 +48,24 @@ public static class UiMotion
         "Route", typeof(object), typeof(UiMotion), new PropertyMetadata(null, RouteChanged));
     public static void SetRoute(DependencyObject target, object? value) => target.SetValue(RouteProperty, value);
     public static object? GetRoute(DependencyObject target) => target.GetValue(RouteProperty);
+
+    // 内联确认、编辑和授权面板只在出现时过渡，收起立即释放焦点和布局空间。
+    public static readonly DependencyProperty RevealProperty = DependencyProperty.RegisterAttached(
+        "Reveal", typeof(bool), typeof(UiMotion), new PropertyMetadata(false, (sender, e) =>
+        {
+            if (sender is not FrameworkElement panel) return;
+            if (e.NewValue is true) panel.IsVisibleChanged += RevealChanged;
+            else panel.IsVisibleChanged -= RevealChanged;
+        }));
+    public static bool GetReveal(DependencyObject target) => (bool)target.GetValue(RevealProperty);
+    public static void SetReveal(DependencyObject target, bool value) => target.SetValue(RevealProperty, value);
+
+    private static void RevealChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (sender is not FrameworkElement { IsLoaded: true } panel || e.NewValue is not true) return;
+        if (panel is ButtonBase) ShowOverlay(panel);
+        else Arrive(panel, 5, vertical: true);
+    }
 
     private static void RouteChanged(DependencyObject sender, DependencyPropertyChangedEventArgs e)
     {
@@ -104,26 +125,102 @@ public static class UiMotion
     private static readonly DependencyProperty PressScaleProperty = DependencyProperty.RegisterAttached(
         "PressScale", typeof(ScaleTransform), typeof(UiMotion));
 
+    // 类处理器也覆盖动态创建的控件。只在交互时分配变换，不给每个列表项注册监听器。
+    internal static void RegisterInteractions()
+    {
+        foreach (var type in new[] { typeof(ButtonBase), typeof(TabItem), typeof(ComboBox) })
+        {
+            EventManager.RegisterClassHandler(type, Mouse.MouseEnterEvent, new MouseEventHandler(HoverChanged));
+            EventManager.RegisterClassHandler(type, Mouse.MouseLeaveEvent, new MouseEventHandler(HoverChanged));
+        }
+        EventManager.RegisterClassHandler(typeof(ButtonBase), ButtonBase.ClickEvent, new RoutedEventHandler(Clicked), true);
+        EventManager.RegisterClassHandler(typeof(Thumb), Thumb.DragStartedEvent,
+            new DragStartedEventHandler((sender, _) => DragThumb((Thumb)sender, true)), true);
+        EventManager.RegisterClassHandler(typeof(Thumb), Thumb.DragCompletedEvent,
+            new DragCompletedEventHandler((sender, _) => DragThumb((Thumb)sender, false)), true);
+        EventManager.RegisterClassHandler(typeof(ContextMenu), ContextMenu.OpenedEvent, new RoutedEventHandler(MenuOpened));
+        foreach (var type in new[] { typeof(TextBoxBase), typeof(PasswordBox), typeof(ComboBox), typeof(ListBoxItem),
+                     typeof(TabItem), typeof(TreeViewItem), typeof(MenuItem), typeof(Slider) })
+            EventManager.RegisterClassHandler(type, Keyboard.GotKeyboardFocusEvent, new KeyboardFocusChangedEventHandler(Focused), true);
+    }
+
+    private static void MenuOpened(object sender, RoutedEventArgs e)
+    {
+        if (sender is ContextMenu menu && Allowed(menu.PlacementTarget ?? menu)) Arrive(menu, -4, vertical: true);
+    }
+
+    private static void Focused(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (sender is not Control control || !ReferenceEquals(e.NewFocus, control) || !CanAnimate(control)
+            || SoftMotion.GetEnabled(control) || control.Opacity != 1) return;
+        control.BeginAnimation(UIElement.OpacityProperty, Tween(.82, 1, Release));
+    }
+
+    private static bool CanAnimate(Control control) =>
+        control.IsLoaded && control.IsVisible && control.IsEnabled && Allowed(control);
+
+    private static ScaleTransform? FeedbackScale(Control control)
+    {
+        if (control.GetValue(PressScaleProperty) is ScaleTransform scale)
+            return ReferenceEquals(control.RenderTransform, scale) ? scale : null;
+        // 保留编辑器拖拽、磁贴和自定义模板自己的变换。
+        if (control.RenderTransform != Transform.Identity ||
+            control.ReadLocalValue(UIElement.RenderTransformProperty) != DependencyProperty.UnsetValue) return null;
+        scale = new ScaleTransform();
+        control.SetValue(PressScaleProperty, scale);
+        control.RenderTransformOrigin = new Point(.5, .5);
+        control.RenderTransform = scale;
+        return scale;
+    }
+
+    private static void DragThumb(Thumb thumb, bool dragging)
+    {
+        if (thumb.TemplatedParent is not Slider || (dragging && !CanAnimate(thumb))) return;
+        SetScale(thumb, dragging ? 1.16 : 1, !CanAnimate(thumb) ? 0 : dragging ? Hover : Release);
+    }
+
+    private static void HoverChanged(object sender, MouseEventArgs e)
+    {
+        if (sender is not Control control || control is RepeatButton || SoftMotion.GetEnabled(control)
+            || control.TemplatedParent is ComboBox or Slider or ScrollBar || GetPressed(control)) return;
+        UpdateScale(control, false);
+    }
+
     private static void PressChanged(DependencyObject sender, DependencyPropertyChangedEventArgs e)
     {
         if (sender is not ButtonBase button) return;
         SoftMotion.RefreshPress(button);
-        var scale = (ScaleTransform?)button.GetValue(PressScaleProperty);
-        var animate = button.IsLoaded && button.IsVisible && button.IsEnabled && Allowed(button);
-        var down = animate && e.NewValue is true;
-        if (scale == null)
-        {
-            if (!down || button.RenderTransform != Transform.Identity) return;
-            scale = new ScaleTransform();
-            button.SetValue(PressScaleProperty, scale);
-            button.RenderTransformOrigin = new Point(.5, .5);
-            button.RenderTransform = scale;
-        }
-        // 宽按钮每侧最多向内移动 1.5 DIP。
-        var value = down ? 1 - Math.Min(.025, 3 / Math.Max(1, button.ActualWidth)) : 1;
-        var duration = !animate ? 0 : down ? Press : Release;
+        UpdateScale(button, e.NewValue is true);
+    }
+
+    private static void UpdateScale(Control control, bool down)
+    {
+        var animate = CanAnimate(control);
+        var hover = animate && control.IsMouseOver && !SoftMotion.GetEnabled(control);
+        var span = Math.Max(1, Math.Max(control.ActualWidth, control.ActualHeight));
+        var value = animate && down ? 1 - Math.Min(.025, 3 / span) : hover ? 1 + Math.Min(.012, 1.6 / span) : 1;
+        SetScale(control, value, !animate ? 0 : down ? Press : hover ? Hover : Release);
+    }
+
+    private static void SetScale(Control control, double value, int duration)
+    {
+        if (value == 1 && control.GetValue(PressScaleProperty) == null) return;
+        if (FeedbackScale(control) is not { } scale) return;
         Move(scale, ScaleTransform.ScaleXProperty, value, duration);
         Move(scale, ScaleTransform.ScaleYProperty, value, duration);
+    }
+
+    private static void Clicked(object sender, RoutedEventArgs e)
+    {
+        // 独立模板、单选按钮和键盘直接激活可能没有 IsPressed 过渡。
+        if (sender is not ButtonBase button || !ReferenceEquals(e.OriginalSource, button) || button is RepeatButton
+            || button.TemplatedParent is ComboBox or Slider or ScrollBar || !CanAnimate(button) || GetPressed(button)
+            || FeedbackScale(button) is not { } scale) return;
+        // FillBehavior.Stop 结束后仍可能保留动画时钟，只跳过实际进行中的按压和回弹。
+        if (Math.Abs(scale.ScaleX - (double)scale.GetAnimationBaseValue(ScaleTransform.ScaleXProperty)) > .001) return;
+        var from = 1 - Math.Min(.022, 3 / Math.Max(1, button.ActualWidth));
+        scale.BeginAnimation(ScaleTransform.ScaleXProperty, Tween(from, scale.ScaleX, Release));
+        scale.BeginAnimation(ScaleTransform.ScaleYProperty, Tween(from, scale.ScaleY, Release));
     }
 
     internal static void StopFeedback(DependencyObject target)
@@ -134,7 +231,7 @@ public static class UiMotion
             Move(scale, ScaleTransform.ScaleYProperty, 1, 0);
         }
         if (target is System.Windows.Controls.ScrollViewer) ScrollMotion.Cancel(target);
-        if (target is FrameworkElement host && GetRoute(host) != null)
+        if (target is FrameworkElement host && (GetRoute(host) != null || GetReveal(host)))
         {
             host.BeginAnimation(UIElement.OpacityProperty, null);
             if (host.RenderTransform is TranslateTransform { IsFrozen: false } offset)

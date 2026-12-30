@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:fluent="http://schemas.lepo.co/wpfui/2022/xaml"
         xmlns:visual="clr-namespace:FocusMinecraftLauncher.Presentation.Controls"
+        xmlns:notice="clr-namespace:FocusMinecraftLauncher.Features.Downloads.Views"
         Title="磁盘占用与缓存清理" Width="680" SizeToContent="Height" WindowStyle="None"
         ResizeMode="NoResize" AllowsTransparency="True" Background="Transparent" ShowInTaskbar="False"
         WindowStartupLocation="CenterOwner" Foreground="{DynamicResource AppText}" FontSize="14"
@@ -71,6 +72,7 @@
                                Click="CleanUsage" IsEnabled="False" Margin="0,0,8,0"/>
                 <fluent:Button x:Name="CloseButton" Content="关闭" IsCancel="True" Click="CloseDialog"/>
             </WrapPanel>
+            <notice:DownloadNotificationView x:Name="ResultNotice" Grid.RowSpan="3" Panel.ZIndex="10"/>
         </Grid>
     </Border>
 </Window>

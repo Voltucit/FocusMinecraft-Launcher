@@ -5,22 +5,51 @@
              x:Name="Root" Focusable="False" Visibility="Collapsed" MaxWidth="480"
              HorizontalAlignment="Right" VerticalAlignment="Top" Unloaded="StopNotification">
     <UserControl.RenderTransform><TranslateTransform x:Name="Slide"/></UserControl.RenderTransform>
-    <fluent:InfoBar x:Name="NoticeBar" IsOpen="True" IsClosable="True" IsVisibleChanged="NoticeVisibilityChanged"
-                    Title="{Binding Notification.Message, ElementName=Root}" Foreground="White"
-                    AutomationProperties.LiveSetting="Polite" AutomationProperties.Name="{Binding Notification.Message, ElementName=Root}">
-        <fluent:InfoBar.Resources>
-            <!-- Radix Green/Red 11 搭配白字；仅覆盖消息，不改变当前主题的其他控件。 -->
-            <SolidColorBrush x:Key="InfoBarSuccessSeverityBackgroundBrush" Color="#18794E"/>
-            <SolidColorBrush x:Key="InfoBarSuccessSeverityBorderBrush" Color="#18794E"/>
-            <SolidColorBrush x:Key="InfoBarSuccessSeverityIconBackground" Color="#FFFFFF"/>
-            <SolidColorBrush x:Key="InfoBarErrorSeverityBackgroundBrush" Color="#CE2C31"/>
-            <SolidColorBrush x:Key="InfoBarErrorSeverityBorderBrush" Color="#CE2C31"/>
-            <SolidColorBrush x:Key="InfoBarErrorSeverityIconBackground" Color="#FFFFFF"/>
-            <SolidColorBrush x:Key="TextFillColorPrimaryBrush" Color="#FFFFFF"/>
-            <SolidColorBrush x:Key="TextFillColorSecondaryBrush" Color="#FFFFFF"/>
-        </fluent:InfoBar.Resources>
-        <fluent:Button Content="查看错误详情" Command="{Binding Notification.ShowDetails, ElementName=Root}"
-                       Visibility="{Binding Notification.HasDetails, ElementName=Root, Converter={StaticResource BoolVisibility}, FallbackValue=Collapsed}"
-                       Margin="0,8,0,0"/>
+    <fluent:InfoBar x:Name="NoticeBar" IsOpen="True" Title="{Binding Message}" Foreground="White"
+                    Padding="12,4,6,4" AutomationProperties.LiveSetting="Polite" AutomationProperties.Name="{Binding Message}">
+        <!-- 仅调整浮动提醒。关闭按钮交给外层完成渐出，避免 InfoBar 直接折叠。 -->
+        <fluent:InfoBar.Template>
+            <ControlTemplate TargetType="{x:Type fluent:InfoBar}">
+                <Border x:Name="Surface" Padding="{TemplateBinding Padding}" CornerRadius="{TemplateBinding Border.CornerRadius}"
+                        Background="#18794E" BorderThickness="{TemplateBinding BorderThickness}"
+                        BorderBrush="{Binding Background, RelativeSource={RelativeSource Self}}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <fluent:SymbolIcon x:Name="StatusIcon" Symbol="CheckmarkCircle24" Filled="True" FontSize="16"
+                                           Foreground="White" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="1" Text="{TemplateBinding Title}" TextWrapping="Wrap"
+                                   FontSize="{TemplateBinding FontSize}" FontWeight="SemiBold"
+                                   Foreground="{TemplateBinding Foreground}" VerticalAlignment="Center"/>
+                        <fluent:Button Grid.Column="2" Style="{StaticResource QuietButton}" Background="Transparent"
+                                       Width="30" Height="30" MinWidth="0" MinHeight="0" Margin="8,0,0,0" Padding="0"
+                                       Click="DismissNotification" AutomationProperties.Name="关闭提醒" ToolTip="关闭提醒">
+                            <fluent:SymbolIcon Symbol="Dismiss24" FontSize="14" Foreground="White"/>
+                        </fluent:Button>
+                        <ContentPresenter Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" HorizontalAlignment="Left"/>
+                    </Grid>
+                </Border>
+                <ControlTemplate.Triggers>
+                    <Trigger Property="Severity" Value="Informational">
+                        <Setter TargetName="Surface" Property="Background" Value="#0D74CE"/>
+                        <Setter TargetName="StatusIcon" Property="Symbol" Value="Info24"/>
+                    </Trigger>
+                    <Trigger Property="Severity" Value="Error">
+                        <Setter TargetName="Surface" Property="Background" Value="#CE2C31"/>
+                        <Setter TargetName="StatusIcon" Property="Symbol" Value="DismissCircle24"/>
+                    </Trigger>
+                </ControlTemplate.Triggers>
+            </ControlTemplate>
+        </fluent:InfoBar.Template>
+        <fluent:Button Content="查看错误详情" Command="{Binding ShowDetails}"
+                       Visibility="{Binding HasDetails, Converter={StaticResource BoolVisibility}, FallbackValue=Collapsed}"
+                       MinHeight="30" Padding="10,4" Margin="0,4,0,4"/>
     </fluent:InfoBar>
 </UserControl>

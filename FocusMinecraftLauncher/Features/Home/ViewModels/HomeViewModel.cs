@@ -67,7 +67,7 @@ public sealed class HomeViewModel : ObservableObject, IDisposable
         CustomHomeFailed = true;
         Session.HomeEditorActive = false;
         _previewCustomHome = false;
-        Notice = "自定义主页加载失败，已临时显示经典主页。原配置已保留，可在设置中重新编辑。";
+        Notice = Session.NotifyResult("自定义主页加载失败，已临时显示经典主页。原配置已保留，可在设置中重新编辑。", true);
         HomeVisibilityChanged();
         LoadSelectedUpdates();
     }
@@ -106,7 +106,7 @@ public sealed class HomeViewModel : ObservableObject, IDisposable
     public string AddAccountText => Session.MicrosoftMode ? "添加正版账号" : "创建离线账号";
     public string PrimaryText => ShowTask
         ? LaunchStage=="已启动" ? "已启动" : LaunchStage.Contains("检查") ? "正在检查" : LaunchStage.Contains("补全") ? "正在补全" : LaunchStage.Contains("启动") ? "正在启动" : "正在准备"
-        : Session.CurrentAccount?.IsRestoring == true ? "正在恢复登录" : !HasInstance ? "安装游戏" : !HasCurrentAccount ? "添加账号" : NeedsLogin ? "重新登录" : "开始游戏";
+        : !HasInstance ? "安装游戏" : !HasCurrentAccount ? "添加账号" : NeedsLogin ? "重新登录" : "开始游戏";
     public string TargetVersion => DisplayInstance is not { } instance ? "未选择版本"
         : string.IsNullOrWhiteSpace(instance.Loader) || instance.Loader == "原版" ? instance.Version : instance.Version + " / " + instance.ComponentsText;
     public string LaunchSubtitle => HasInstance ? InstanceName : TargetVersion;
@@ -142,7 +142,15 @@ public sealed class HomeViewModel : ObservableObject, IDisposable
         Accounts = new(_ => session.Navigate(MainPage.Accounts));
         AddAccount = new(_ => OpenAccountEditor(), _ => CanChangeIdentity);
         Relogin = new(async _ => { session.Navigate(MainPage.Accounts); await session.ReloginAsync(session.CurrentAccount); }, _ => CanChangeIdentity && NeedsLogin);
-        UseAccount = new(p => { session.CurrentAccount = (PreviewAccount)p!; session.CurrentAccount.Refresh(); Notice = ""; }, p => p is PreviewAccount a && session.Accounts.Contains(a) && CanChangeIdentity);
+        UseAccount = new(p =>
+        {
+            var account = (PreviewAccount)p!;
+            var changed = session.CurrentAccount != account;
+            session.CurrentAccount = account;
+            account.Refresh();
+            Notice = "";
+            if (changed && session.CurrentAccount == account) session.NotifyTask($"已切换到 {account.Name}。", false);
+        }, p => p is PreviewAccount a && session.Accounts.Contains(a) && CanChangeIdentity);
         OpenInstances = new(_ => { InstanceSelection.Open(); IsManagingInstance=false; IsSelectingInstance = true; }, _ => CanBrowseInstances);
         ReturnHome = new(_ => { IsSelectingInstance=false;IsManagingInstance=false; });
         OpenInstanceSettings=new(_=>OpenWorkspace(),_=>CanOpenInstanceSettings);
@@ -153,7 +161,7 @@ public sealed class HomeViewModel : ObservableObject, IDisposable
             else if (NeedsLogin) Relogin.Execute(null);
             else if (!HasCurrentAccount) OpenAccountEditor();
             else session.Launch.Execute(null);
-        }, _ => CanChangeIdentity && session.CurrentAccount?.IsRestoring != true && (!HasInstance || !HasCurrentAccount || NeedsLogin || session.CanLaunch));
+        }, _ => CanChangeIdentity && (!HasInstance || !HasCurrentAccount || NeedsLogin || session.CanLaunch));
         OpenNews = new(_ => OpenExternal("https://www.minecraft.net/en-us/updates"));
         OpenLauncherUpdates = new(_=>OpenExternal("https://github.com/Voltucit/FocusMinecraft-Launcher/releases"));
         OpenNewsItem = new(p => { if (p is HomeNewsItem { HasTarget: true } item) OpenExternal(item.Target!.AbsoluteUri); }, p => p is HomeNewsItem { HasTarget: true });
@@ -176,7 +184,7 @@ public sealed class HomeViewModel : ObservableObject, IDisposable
             {
                 if (!ReferenceEquals(Session.CurrentAccount, account)) return;
                 if (IsClassicHome) Notice = message;
-                else if (message.Length > 0) Session.NotifyTask(message, error);
+                Session.NotifyTask(message, error);
             });
         Changed(nameof(AccountActions));
         AccountActions?.EnsureCapesLoaded();
@@ -322,7 +330,7 @@ public sealed class HomeViewModel : ObservableObject, IDisposable
     {
         try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true }); }
         catch (Exception error) when (error is Win32Exception or InvalidOperationException)
-        { Notice = "无法打开浏览器，请检查系统默认浏览器设置。"; }
+        { Notice = Session.NotifyResult("无法打开浏览器，请检查系统默认浏览器设置。", true); }
     }
 }
 

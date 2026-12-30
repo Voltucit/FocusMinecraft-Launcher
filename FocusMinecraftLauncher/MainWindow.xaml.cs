@@ -19,12 +19,13 @@ namespace FocusMinecraftLauncher;
 /// <summary>主窗口协调已有导航、共享应用状态及侧栏动效，不执行业务服务。</summary>
 public partial class MainWindow : FluentWindow
 {
-    private readonly NavigationViewModel _navigation = new();
+    private readonly NavigationViewModel _navigation;
+    private readonly Task _runtimeReady;
     private readonly Dictionary<MainPage, UserControl> _pages = [];
     private Features.Settings.ViewModels.SettingsViewModel? _settings;
     private Features.Settings.ViewModels.JavaDetectionViewModel? _javaDetection;
     private Features.Settings.ViewModels.JavaDetectionViewModel JavaDetection => _javaDetection ??= new(
-        path => Settings.JavaPath = path, () => Session.FileSource == FMCore.Downloads.DownloadSource.BmclApi,
+        Session.NotifyTask, path => Settings.JavaPath = path, () => Session.FileSource == FMCore.Downloads.DownloadSource.BmclApi,
         javas => _ = Session.SaveJavaScanCacheAsync(javas));
     private Features.Settings.ViewModels.SettingsViewModel Settings => _settings ??= new(Session, EditHomeLayout, JavaDetection);
     private bool _backendInitializationStarted;
@@ -36,8 +37,10 @@ public partial class MainWindow : FluentWindow
 
     public Preview.PreviewSession Session => _navigation.Session;
 
-    public MainWindow()
+    internal MainWindow(NavigationViewModel navigation, Task runtimeReady)
     {
+        _navigation = navigation;
+        _runtimeReady = runtimeReady;
         InitializeComponent();
         ((App)Application.Current).Updates.Attach(_navigation.Session);
         AppTitleBar.WndProcInvoked += FixedWindowHitTest;
@@ -192,11 +195,9 @@ public partial class MainWindow : FluentWindow
     {
         try
         {
-            await _navigation.Session.InitializeRuntimeAsync();
+            await _runtimeReady;
             if (Session.Lifetime.IsCancellationRequested) return;
             _ = JavaDetection.DetectOnceAsync();
-            await _navigation.Session.RestoreMicrosoftAccountsAsync();
-            await _navigation.Session.RestoreYggdrasilAccountsAsync();
             if(((App)Application.Current).RequestedLaunchId is {Length:>0} id)
             {
                 var root=((App)Application.Current).RequestedLaunchRoot;
@@ -336,7 +337,7 @@ public partial class MainWindow : FluentWindow
         {
             UiTheme.Apply(_navigation.Session.Theme, _navigation.Session.GlassTransparency, _navigation.Session.HasCustomBackgroundImage || _navigation.Session.HasWallpaper); _navigation.Session.Refresh();
             UpdateBarBackgrounds();
-            if (!SystemParameters.ClientAreaAnimation)
+            if (!Session.MotionAllowed)
             {
                 Sidebar.BeginAnimation(WidthProperty, null); Sidebar.Width = _navigation.IsExpanded ? Sidebar.MaxWidth : Sidebar.MinWidth;
                 if (_isExiting) FinishAnimatedClose();

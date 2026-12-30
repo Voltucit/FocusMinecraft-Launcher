@@ -141,7 +141,6 @@ public sealed partial class PreviewSession
             }
             await ResourceFileInstaller.ApplyAsync(selected,plan,client,_configuration.ConfigDirectory,
                 (stage,progress)=>Report(task,stage,progress),token,DownloadConcurrency,task.RecordDownloadHost,task);
-            NotifyTask(choice.File.Filename + "下载完成", false);
         });
     }
 
@@ -199,7 +198,6 @@ public sealed partial class PreviewSession
                     FileDownloader.DownloadManyAsync(downloads, threads, p => Report(task, "下载资源与必需前置", p), ct),
                     ct, message => Report(task, message)), token);
             foreach (var result in completedDownloads) task.RecordDownloadHost(result.SourceHost);
-            NotifyTask(file.FileName+"下载完成",false);
         });
     }
     private static DownloadRequest CurseForgeRequest(ResourceFileItem file, string destination)
@@ -241,7 +239,6 @@ public sealed partial class PreviewSession
                 Root = root, TargetId = request.InstanceName, ArchivePath = Path.GetFullPath(path),
                 Isolation = SavedSettings.VersionIsolation
             });
-            NotifyTask(request.Manifest.Name+"已加入下载列表",false);
         }
         catch(OperationCanceledException) when(_lifetime.IsCancellationRequested) { }
         catch(Exception error){await ReportErrorAsync(error,"导入整合包","读取整合包与安装确认","整合包文件："+path);}
@@ -278,8 +275,12 @@ public sealed partial class PreviewSession
         {
             timing.Enter("解析 CurseForge 资源");
             Report(task, "解析整合包资源信息");
-            manifest = await Task.Run(() => ModpackArchive.ReadCurseForgeAsync(manifest, overrides, token, (completed, total) =>
-                Report(task, $"解析整合包资源信息 {completed}/{total}", new DownloadBatchProgress(total, completed, 0, 0, 0, 0))), token);
+            // 在线任务（含恢复的队列）有确切的整合包版本，普通本地 ZIP 不能通过名称推断。
+            (long ProjectId, long FileId)? packIds = task.Installation is { Origin: InstallationOrigin.CurseForge } pack
+                ? pack.GetCurseForgeIds() : null;
+            manifest = await Task.Run(() => ModpackArchive.ReadCurseForgeAsync(manifest, overrides, packIds, token,
+                (completed, total) => Report(task, $"解析整合包资源信息 {completed}/{total}",
+                    new DownloadBatchProgress(total, completed, 0, 0, 0, 0)), task.RecordDownloadNote), token);
         }
         // 等待用户补齐资源期间不占用游戏根目录写锁；任务重试仍复用本次导入的选择。
         timing.Enter("检查手动资源");
@@ -395,7 +396,6 @@ public sealed partial class PreviewSession
             await InstanceStore.SaveAsync(instance,options);
             token.ThrowIfCancellationRequested();await SetIncompleteAsync(root,instanceName,false,task);
             if(string.Equals(root,SelectedRoot,StringComparison.OrdinalIgnoreCase))await RefreshInstancesAsync();
-            NotifyTask(manifest.Name+"导入完成",false);
         }
         finally
         {

@@ -4,6 +4,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Media.Media3D;
+using FocusMinecraftLauncher.Infrastructure.Authentication;
 
 namespace FocusMinecraftLauncher.Features.Accounts.Controls;
 
@@ -261,15 +262,6 @@ internal sealed class MinecraftPlayerModel
             return true;
         }
 
-        public static Atlas Steve()
-        {
-            // 使用随程序嵌入的原版 Steve 皮肤，沿用旧版 64×32 皮肤的镜像映射。
-            var uri = new Uri("/FocusMinecraftLauncher;component/Assets/Skins/Steve.png", UriKind.Relative);
-            using var stream = Application.GetResourceStream(uri)?.Stream
-                ?? throw new InvalidDataException("内置 Steve 皮肤资源缺失。");
-            using var data = new MemoryStream();
-            stream.CopyTo(data);
-            return Decode(data.ToArray(), false);
-        }
+        public static Atlas Steve() => Decode(LocalSkinStore.ReadPresetPng("Steve"), false);
     }
 }

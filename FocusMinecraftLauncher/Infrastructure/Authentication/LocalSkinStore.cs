@@ -12,6 +12,17 @@ public static class LocalSkinStore
     private const string LoaderFolder = "CustomSkinLoader";
     private const string SkinFileName = "skins";
 
+    internal static byte[] ReadPresetPng(string preset)
+    {
+        if (preset is not ("Steve" or "Alex")) throw new ArgumentException("未知的离线皮肤。", nameof(preset));
+        var uri = new Uri($"/FocusMinecraftLauncher;component/Assets/Skins/{preset}.png", UriKind.Relative);
+        using var stream = System.Windows.Application.GetResourceStream(uri)?.Stream
+            ?? throw new InvalidDataException($"内置 {preset} 皮肤资源缺失。");
+        using var data = new MemoryStream();
+        stream.CopyTo(data);
+        return data.ToArray();
+    }
+
     /// <summary>CustomSkinLoader 读取的本地皮肤文件位置。</summary>
     public static string FileFor(string gameDirectory, string playerName) =>
         Path.Combine(gameDirectory, LoaderFolder, "LocalSkin", SkinFileName, playerName + ".png");

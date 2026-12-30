@@ -26,6 +26,7 @@ public partial class App : Application
             Shutdown(exitCode);
             return;
         }
+        Presentation.Controls.UiMotion.RegisterInteractions();
         string updateError = "";
         InitializeErrorReporting();
         try { if (UpdateBootstrap.RecoverBeforeStartup(e.Args)) { Shutdown(); return; } }
@@ -58,14 +59,21 @@ public partial class App : Application
         Updates = new(Configuration);
         BackgroundImages = new BackgroundImageStore(Configuration.ConfigDirectory);
 
-        // 启动画面按原设置播放，主窗口首帧不等待壁纸解码。
+        // 用启动动画的时间核对实例和恢复登录。主窗口与快捷启动复用同一个会话。
+        var navigation = new Navigation.NavigationViewModel();
+        var runtimeReady = navigation.Session.InitializeRuntimeAsync();
+        _ = navigation.Session.RestoreAccountsAsync();
         if (startup != null)
         {
             await startup.IntroFinished;
-            if (!startup.IsVisible || Dispatcher.HasShutdownStarted) return;
+            if (!startup.IsVisible || Dispatcher.HasShutdownStarted)
+            {
+                navigation.Session.Dispose();
+                return;
+            }
         }
 
-        var window = new MainWindow();
+        var window = new MainWindow(navigation, runtimeReady);
         MainWindow = window;
         window.ContentRendered += MainWindowReady;
         window.Show();

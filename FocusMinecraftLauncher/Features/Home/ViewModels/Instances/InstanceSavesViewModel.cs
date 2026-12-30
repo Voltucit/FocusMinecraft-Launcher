@@ -43,7 +43,7 @@ public sealed class InstanceSavesViewModel : ObservableObject, IDisposable
         _session=session;Instance=instance;FilteredItems=new ListCollectionView(Items);
         FilteredItems.Filter=o=>o is PreviewSaveRow row&&row.Name.Contains(Query,StringComparison.OrdinalIgnoreCase);
         Reload=new(async _=>await LoadAsync(),_=>!_busy);
-        OpenFolder=new(_=>{try {Directory.CreateDirectory(SavesDirectory);RuntimeSupport.OpenFolder(SavesDirectory);}catch(Exception error){Notice=RuntimeSupport.Error(error);}});
+        OpenFolder=new(_=>{try {Directory.CreateDirectory(SavesDirectory);RuntimeSupport.OpenFolder(SavesDirectory);}catch(Exception error){Notice=_session.NotifyResult(RuntimeSupport.Error(error), true);}});
         RequestRemove=new(_=>ConfirmRemove=true,_=>CanEdit&&HasSelection);
         CancelRemove=new(_=>ConfirmRemove=false);
         RemoveSelected=new(async _=>await RemoveAsync(),_=>CanEdit&&HasSelection&&ConfirmRemove);
@@ -122,9 +122,9 @@ public sealed class InstanceSavesViewModel : ObservableObject, IDisposable
                     removed++;
                 }
             });
-            ConfirmRemove=false;await LoadAsync();Notice=$"已把 {removed} 个存档移入回收站。";
+            ConfirmRemove=false;await LoadAsync();Notice=_session.NotifyResult($"已把 {removed} 个存档移入回收站。");
         }
-        catch(Exception error){Notice=RuntimeSupport.Error(error);await LoadAsync();}
+        catch(Exception error){Notice=_session.NotifyResult(RuntimeSupport.Error(error), true);await LoadAsync();}
         finally{_busy=false;Refresh();CommandManager.InvalidateRequerySuggested();}
     }
     private void RowChanged(object? sender,PropertyChangedEventArgs e){if(e.PropertyName==nameof(PreviewSaveRow.IsSelected))ConfirmRemove=false;Refresh();}

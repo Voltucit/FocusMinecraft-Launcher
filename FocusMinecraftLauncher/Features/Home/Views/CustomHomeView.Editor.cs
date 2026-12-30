@@ -267,7 +267,7 @@ public partial class CustomHomeView
     {
         _copiedStyle = _draft;
         Paste.IsEnabled = true;
-        FormError.Text = "已复制外观";
+        FormError.Text = Home.Session.NotifyResult("已复制外观");
     }
 
     private void PasteStyle(object sender, RoutedEventArgs e)

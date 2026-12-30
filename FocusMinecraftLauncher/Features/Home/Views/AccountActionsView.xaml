@@ -19,6 +19,10 @@
                                   Visibility="{Binding Account.IsYggdrasil, Converter={StaticResource NotVisibility}}"/>
                         <MenuItem Header="移除本地皮肤" Command="{Binding RemoveLocalSkin}" ToolTip="删除同名角色共用的本地皮肤文件"
                                   Visibility="{Binding Account.IsYggdrasil, Converter={StaticResource NotVisibility}}"/>
+                        <Separator Style="{StaticResource MenuSeparator}" Visibility="{Binding IsOffline, Converter={StaticResource BoolVisibility}}"/>
+                        <MenuItem Header="默认皮肤" Style="{StaticResource MenuHeading}" Visibility="{Binding IsOffline, Converter={StaticResource BoolVisibility}}"/>
+                        <MenuItem Header="Steve（标准）" Command="{Binding UseDefaultSkin}" CommandParameter="Steve" Visibility="{Binding IsOffline, Converter={StaticResource BoolVisibility}}"/>
+                        <MenuItem Header="Alex（纤细）" Command="{Binding UseDefaultSkin}" CommandParameter="Alex" Visibility="{Binding IsOffline, Converter={StaticResource BoolVisibility}}"/>
                         <Separator Style="{StaticResource MenuSeparator}" Visibility="{Binding Account.IsMicrosoft, Converter={StaticResource BoolVisibility}}"/>
                         <MenuItem Header="披风" Style="{StaticResource MenuHeading}" Visibility="{Binding Account.IsMicrosoft, Converter={StaticResource BoolVisibility}}"/>
                         <MenuItem x:Name="RefreshCapesItem" Header="刷新披风列表" Command="{Binding RefreshCapes}" Visibility="{Binding Account.IsMicrosoft, Converter={StaticResource BoolVisibility}}" ToolTip="重新读取账号当前拥有的披风"/>
@@ -30,7 +34,7 @@
                 <fluent:Button.ContextMenu>
                     <ContextMenu MinWidth="300" Style="{StaticResource AccountMenu}" ItemContainerStyle="{StaticResource AccountMenuItem}">
                         <MenuItem Header="修改玩家名（前往官网）" Command="{Binding OpenProfile}" Visibility="{Binding Account.IsMicrosoft, Converter={StaticResource BoolVisibility}}"/>
-                        <MenuItem Header="修改昵称" Command="{Binding RenameOffline}" Visibility="{Binding IsOffline, Converter={StaticResource BoolVisibility}}"/>
+                        <MenuItem Header="修改昵称和 UUID" Command="{Binding RenameOffline}" Visibility="{Binding IsOffline, Converter={StaticResource BoolVisibility}}"/>
                         <MenuItem Header="刷新账号资料" Command="{Binding RefreshProfile}" Visibility="{Binding Account.IsYggdrasil, Converter={StaticResource BoolVisibility}}"/>
                         <MenuItem Header="修改密码（前往 Microsoft）" Command="{Binding OpenPassword}" Visibility="{Binding Account.IsMicrosoft, Converter={StaticResource BoolVisibility}}"/>
                     </ContextMenu>

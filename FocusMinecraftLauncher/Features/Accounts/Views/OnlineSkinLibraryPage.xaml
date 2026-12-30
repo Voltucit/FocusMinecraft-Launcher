@@ -95,7 +95,7 @@
                                MaxHeight="44" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite"
                                Visibility="{Binding Notice, Converter={StaticResource TextVisibility}}"/>
                 </StackPanel>
-                <StackPanel Grid.Row="2" Visibility="{Binding Confirming, Converter={StaticResource NotVisibility}}">
+                <StackPanel ui:UiMotion.Reveal="True" Grid.Row="2" Visibility="{Binding Confirming, Converter={StaticResource NotVisibility}}">
                     <UniformGrid Columns="2" Margin="0,0,0,6">
                         <fluent:Button Content="{Binding AddLabel}" Command="{Binding Add}" Padding="6,4" Margin="0,0,3,0"/>
                         <fluent:Button Content="{Binding FavoriteLabel}" Command="{Binding Favorite}" Padding="6,4" Margin="3,0,0,0"/>
@@ -104,7 +104,7 @@
                         <TextBlock TextTrimming="CharacterEllipsis"><Run Text="{Binding Application.ApplyLabel, Mode=OneWay}"/>  <Run Text="{Binding Application.Account.Name, Mode=OneWay}"/></TextBlock>
                     </fluent:Button>
                 </StackPanel>
-                <StackPanel Grid.Row="2" Visibility="{Binding Confirming, Converter={StaticResource BoolVisibility}}">
+                <StackPanel ui:UiMotion.Reveal="True" Grid.Row="2" Visibility="{Binding Confirming, Converter={StaticResource BoolVisibility}}">
                     <TextBlock Text="{Binding Confirmation}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
                         <fluent:Button Command="{Binding Cancel}" Content="取消" Style="{StaticResource QuietButton}" Margin="0,0,8,0"/>

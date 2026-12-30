@@ -25,7 +25,7 @@ public partial class CustomHomeView
             EditHint.Text = "已切换方案，点“完成”保存到主页";
         }
         else if (dialog.ExportedFile != null)
-            EditHint.Text = @"已导出到 FMLauncher\skin\" + dialog.ExportedFile;
+            EditHint.Text = Home.Session.NotifyResult(@"已导出到 FMLauncher\skin\" + dialog.ExportedFile);
     }
 
     private void PreviewImport(HomeLayoutPlan plan)
@@ -36,6 +36,7 @@ public partial class CustomHomeView
             : plan.Skin?.Wallpaper != null || plan.Skin?.Accent != null
             ? "点“完成”将同时应用皮肤附带的壁纸或配色。取消可保留原设置"
             : "已导入草稿，本机资源和操作需重新绑定。点“完成”应用到主页";
+        Home.Session.NotifyTask("已导入主页草稿，点击“完成”后生效。", false);
     }
 
     private async void ImportTiles(object sender, RoutedEventArgs args)
@@ -62,7 +63,7 @@ public partial class CustomHomeView
             if (!IsLoaded || !IsEditing) return;
             PreviewImport(plan);
         }
-        catch (Exception error) { EditHint.Text = HomeSkinPackage.ImportError(error); }
+        catch (Exception error) { EditHint.Text = Home.Session.NotifyResult(HomeSkinPackage.ImportError(error), true); }
         finally { _saving = false; LayoutArea.IsEnabled = true; }
         QueueDraft();
     }

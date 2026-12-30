@@ -105,7 +105,8 @@ public static partial class ModpackArchive
     }
 
     internal static async Task<PackManifest> ReadCurseForgeAsync(PackManifest manifest,
-        IReadOnlyDictionary<string, ZipArchiveEntry> overrides, CancellationToken token, Action<int, int>? metadataProgress)
+        IReadOnlyDictionary<string, ZipArchiveEntry> overrides, (long ProjectId, long FileId)? packIds,
+        CancellationToken token, Action<int, int>? metadataProgress, Action<string> downloadNote)
     {
         var references = manifest.PendingCurseForgeFiles;
         var client = new CurseForgeClient();
@@ -116,6 +117,25 @@ public static partial class ModpackArchive
         var completed = 0;
         metadataProgress?.Invoke(0, references.Count);
         var batch = await CurseForgeClient.GetPackMetadataAsync(references, token);
+        CurseForgeFile? BatchFile(CurseForgePackReference item) =>
+            batch.Files.TryGetValue(item.FileId, out var cached) && cached.ProjectId == item.ProjectId
+                && cached.File.FileLength >= 0 && cached.File.Sha1 is { Length: 40 } sha1 && sha1.All(Uri.IsHexDigit)
+                ? cached.File : null;
+
+        // 所有缺项共用一次版本清单请求，避免并发解析时为每个文件重复下载整份清单。
+        Dictionary<(long ProjectId, long FileId), ModpacksChFile> supplements = [];
+        if (packIds is { } pack && CommunitySource.Current != CommunitySource.Official)
+        {
+            var missing = references.Where(item => BatchFile(item) == null)
+                .Select(item => (item.ProjectId, item.FileId)).ToHashSet();
+            if (missing.Count > 0)
+            {
+                supplements = await ReadModpacksChAsync(pack, missing, token);
+                downloadNote(supplements.Count == 0
+                    ? "Modpacks.ch 未能补充文件信息，继续逐项查询。"
+                    : $"Modpacks.ch 已补充 {supplements.Count}/{missing.Count} 项文件信息。");
+            }
+        }
         await Parallel.ForEachAsync(Enumerable.Range(0, references.Count),
             new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = token }, async (index, readToken) =>
         {
@@ -127,8 +147,11 @@ public static partial class ModpackArchive
                 id => new Lazy<Task<CurseForgeMod?>>(() => ReadProjectAsync(id, readToken))).Value;
             CurseForgeFile file;
             string fallbackSource = "";
-            try { file = batch.Files.TryGetValue(fileId, out var cached) && cached.ProjectId == projectId
-                ? cached.File : await client.GetFileAsync(projectId, fileId, readToken); }
+            var supplement = supplements.GetValueOrDefault((projectId, fileId));
+            try
+            {
+                file = BatchFile(reference) ?? supplement?.File ?? await client.GetFileAsync(projectId, fileId, readToken);
+            }
             catch (Exception error) when (error is HttpRequestException or InvalidDataException or IOException)
             {
                 try
@@ -151,7 +174,12 @@ public static partial class ModpackArchive
             if (file.Id != fileId || file.Sha1 is not { Length: 40 } || !file.Sha1.All(Uri.IsHexDigit) || file.FileLength < 0)
                 throw new InvalidDataException($"整合包资源 {file.FileName}（{projectId}/{fileId}）缺少有效的大小或 SHA-1，无法校验指定版本。");
             var project = await projectTask;
-            var folder = project?.ClassId switch { 12 => "resourcepacks", 6552 => "shaderpacks", 6945 => "datapacks", _ => "mods" };
+            var folder = project?.ClassId switch
+            {
+                12 => "resourcepacks", 6552 => "shaderpacks", 6945 => "datapacks",
+                null or 0 => supplement?.Folder ?? "mods",
+                _ => "mods"
+            };
             var relative = folder + "/" + file.FileName;
             _ = ValidateRelative(relative);
             var resource = new PackFile(relative, CurseForgeDownloadUrls(file),

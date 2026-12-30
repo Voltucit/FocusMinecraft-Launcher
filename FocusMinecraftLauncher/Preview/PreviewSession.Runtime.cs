@@ -57,7 +57,6 @@ public sealed partial class PreviewSession
     public string SelectedRoot => _selectedRoot;
     private bool _applyingIsolation;
     public bool IsApplyingIsolation => _applyingIsolation;
-    public event Action<string, bool>? TaskNotification;
     /// <summary>实例文件发生变化后通知已打开的管理页；目录和实例标识共同确定通知范围。</summary>
     public event Action<string, string>? InstanceContentChanged;
     public void NotifyInstanceContentChanged(string root, string id)
@@ -67,8 +66,30 @@ public sealed partial class PreviewSession
     }
     private Features.Downloads.Models.DownloadNotification? _globalNotification;
     public Features.Downloads.Models.DownloadNotification? GlobalNotification { get=>_globalNotification;private set=>Set(ref _globalNotification,value); }
-    public void SetGlobalNotification(string message,bool error)=>GlobalNotification=new(message,error);
-    public void NotifyTask(string message,bool error){SetGlobalNotification(message,error);TaskNotification?.Invoke(message,error);}
+    public void NotifyTask(string message, bool error)
+    {
+        if (!string.IsNullOrWhiteSpace(message) && !_lifetime.IsCancellationRequested)
+            GlobalNotification = new(message, error);
+    }
+
+    internal void NotifyInstanceSwitched(PreviewInstance instance)
+    {
+        if (CurrentInstance == instance && !_lifetime.IsCancellationRequested)
+            GlobalNotification = Features.Downloads.Models.DownloadNotification.ForInstanceSwitch(instance.Name);
+    }
+
+    private void NotifyTaskState(PreviewTask task, string message, bool final = false)
+    {
+        if (!_lifetime.IsCancellationRequested)
+            GlobalNotification = new(message, false) { OperationKey = task.NotificationKey, IsInformational = !final };
+    }
+
+    // 显式操作的结果同时保留在原页面。进度、自动保存和输入校验仍只更新页面。
+    public string NotifyResult(string message, bool error = false)
+    {
+        NotifyTask(message, error);
+        return message;
+    }
     public IReadOnlyList<string> GameFolders => (_configuration.ReadLauncher()["gameFolders"] as JsonArray)?.Select(n => LauncherConfiguration.Text(n)).Where(s => s.Length > 0).ToArray() ?? [];
     public DownloadSource FileSource
     {
@@ -150,10 +171,11 @@ public sealed partial class PreviewSession
     public async Task EnsureResourceLinksAsync(string root)
     {
         root = InstanceStore.NormalizeRoot(root);
-        foreach (var (kind, configured) in new[] { ("assets", ReadResourceLink(root, "assets")), ("libraries", ReadResourceLink(root, "libraries")) })
+        foreach (var kind in new[] { "assets", "libraries" })
         {
             string link = Path.Combine(root, kind);
             if (Directory.Exists(link) || File.Exists(link)) continue;
+            var configured = ReadResourceLink(root, kind);
             string target = configured.Length > 0 ? configured : FindSiblingResource(root, kind);
             if (target.Length == 0 || !Directory.Exists(target)) continue;
             try
@@ -415,6 +437,8 @@ public sealed partial class PreviewSession
         if (IsApplyingIsolation) throw new InvalidOperationException("正在应用版本隔离设置，请稍后重试。");
         var item = new PreviewTask(kind, name, version) { Root = root, InstanceId = instanceId, Installation = installation };
         _retryOperations[item] = run; Tasks.Insert(0, item); _active = item;
+        if (kind is PreviewTaskKind.Install or PreviewTaskKind.Resource or PreviewTaskKind.Import)
+            NotifyTaskState(item, $"「{name}」已加入下载列表。");
         _executions[item] = ExecuteAsync(item, run); Signal(); return item;
     }
     /// <summary>等待共享任务的执行和清理结束；调用方读取任务终态，不把进度事件当作完成。</summary>
@@ -464,6 +488,18 @@ public sealed partial class PreviewSession
             if (!task.PauseRequested) cancellation.Token.ThrowIfCancellationRequested();
             task.State = "已完成";
             if (!task.IsRunningGame) task.Stage = "已完成";
+            var completed = task.Kind switch
+            {
+                PreviewTaskKind.Launch when task.IsRunningGame => $"「{task.Name}」已正常退出。",
+                PreviewTaskKind.Install => $"已安装「{task.Name}」。",
+                PreviewTaskKind.Resource when task.Name == SkinLoaderTask => "已安装 CustomSkinLoader。",
+                PreviewTaskKind.Resource => $"「{task.Name}」下载完成。",
+                PreviewTaskKind.Import => $"已导入整合包「{task.InstanceId}」。",
+                PreviewTaskKind.Repair => $"{task.Name}完成。",
+                PreviewTaskKind.Export => $"已导出整合包「{task.Name}」。",
+                _ => null
+            };
+            if (completed != null) NotifyTaskState(task, completed, final: true);
         }
         catch (OperationCanceledException error) when (cancellation.IsCancellationRequested || error is UserCanceledOperationException)
         {
@@ -472,6 +508,8 @@ public sealed partial class PreviewSession
                 ? "继续时会重新检查文件，未完成的文件需要重新下载。"
                 : "已取消";
             if (task.PauseRequested && task.Installation != null) UpdateInstallationQueue();
+            if (!task.IsRunningGame) NotifyTaskState(task, $"{task.State}「{task.Name}」。");
+            else NotifyTaskState(task, $"已结束「{task.Name}」的启动任务。");
         }
         catch (JavaNotFoundException error)
         {
@@ -514,7 +552,12 @@ public sealed partial class PreviewSession
     private void MoveQueuedTask(PreviewTask? task, int delta)
     {
         if (task is { QueuePosition: > 0 } && _rootWriters.TryGetValue(task.Root, out var writer))
+        {
+            var before = task.QueuePosition;
             writer.Move(task, delta);
+            if (task.QueuePosition != before)
+                NotifyTaskState(task, $"「{task.Name}」已移至队列第 {task.QueuePosition} 位。");
+        }
     }
 
     // 核心没有挂起流的接口。仅在可重放的下载和排队期间停止，等原任务清理完才允许继续。
@@ -522,7 +565,12 @@ public sealed partial class PreviewSession
     {
         if (task is not { CanPause: true } || !_operations.TryGetValue(task, out var cancellation)
             || cancellation.IsCancellationRequested) return;
-        if (task.ToggleResourcePause()) return;
+        var resuming = task.ResourcePaused;
+        if (task.ToggleResourcePause())
+        {
+            NotifyTaskState(task, resuming ? $"正在继续下载「{task.Name}」。" : $"已暂停「{task.Name}」。");
+            return;
+        }
         task.PauseRequested = true;
         task.Refresh();
         cancellation.Cancel();
@@ -560,7 +608,10 @@ public sealed partial class PreviewSession
             run=(item,token)=>RunLaunchAsync(instance,account,item,token);
             _retryOperations[task]=run;_launch=task;
         }
+        var wasPaused = task.State == "已暂停";
         _executions[task] = ExecuteAsync(task, run, configureJava);
+        if (task.IsActive && configureJava == null)
+            NotifyTaskState(task, wasPaused ? $"正在继续「{task.Name}」。" : $"正在重试「{task.Name}」。");
     }
     private async Task SetIncompleteAsync(string root, string id, bool incomplete, PreviewTask? completedTask = null)
     {
@@ -619,7 +670,6 @@ public sealed partial class PreviewSession
             token.ThrowIfCancellationRequested();
             await SetIncompleteAsync(root, name, false, task);
             if (string.Equals(root, SelectedRoot, StringComparison.OrdinalIgnoreCase)) await RefreshInstancesAsync();
-            NotifyTask(name + "安装完成", false);
         }
         finally
         {
@@ -956,70 +1006,153 @@ public sealed partial class PreviewSession
             (task,token)=>RunLaunchAsync(instance,account,task,token));
         Signal();return Task.CompletedTask;
     }
-    /// <summary>开始及重试都明确传入当前确认的账户与实例，不复用失败任务捕获的旧账户。</summary>
-    private async Task RunLaunchAsync(PreviewInstance instance,PreviewAccount account,PreviewTask task,CancellationToken token)
+    private sealed record LaunchInputs(InstanceOptions Settings, IReadOnlyList<FMCore.Java.JavaInfo> Java,
+        System.Runtime.InteropServices.Architecture Architecture, int? ModCount);
+
+    // 登录与只读检查可以重叠。单独取消本次等待，不取消账号页和启动器共用的登录请求。
+    private async Task<LaunchInputs> PrepareLaunchAsync(PreviewInstance instance, PreviewAccount account,
+        PreviewSettings global, PreviewTask task, LaunchTiming timing, CancellationToken cancellation)
     {
-            var timing = new LaunchTiming();
-            task.RecoveryInstance = instance;
-            task.DiagnosticJava = null;
-            Report(task, "验证账号");
-            if (account.IsMicrosoft)
-            {
-                if (!account.CanReuseMicrosoftSession(DateTimeOffset.UtcNow))
-                    await AuthenticateMicrosoftAsync(account, false).WaitAsync(token);
-                if (!account.IsValid) throw new InvalidOperationException("登录已过期，请重新登录。");
-            }
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        var token = stop.Token;
+        token.ThrowIfCancellationRequested();
+        async Task CancelOnFailureAsync(Task operation)
+        {
+            try { await operation; }
+            catch { stop.Cancel(); throw; }
+        }
+
+        async Task VerifyAccountAsync()
+        {
+            if ((account.IsMicrosoft && !account.CanReuseMicrosoftSession(DateTimeOffset.UtcNow))
+                || (account.IsYggdrasil && account.IsRestoring && account.RuntimeAccount == null))
+                await RestoreAccountAsync(account).WaitAsync(token);
             token.ThrowIfCancellationRequested();
-            if (account.RuntimeAccount == null) throw new InvalidOperationException("账号不可用，请重新登录。");
-            timing.Enter("启动设置");
-            Report(task, "读取启动设置");
-            var settings = InstanceStore.Read(instance);
-            var global = SavedSettings.Copy();
-            timing.Enter("Java 检测");
-            Report(task, "检测 Java");
-            var requiredJava = instance.RequiredJava;
-            var prefersLegacyJava8 = instance.PrefersLegacyJava8;
-            IReadOnlyList<FMCore.Java.JavaInfo> javaCandidates;
-            try { javaCandidates = await RuntimeSupport.ReadLaunchJavaCandidatesAsync(instance, settings, global, token); }
-            catch (Exception error) when (error is not OperationCanceledException)
+            RequireLaunchAccount(account);
+        }
+
+        var verification = CancelOnFailureAsync(VerifyAccountAsync());
+        async Task WaitForAccountAsync()
+        {
+            if (!verification.IsCompleted)
             {
-                throw new JavaNotFoundException(instance, instance.RequiredJava,
-                    "配置的 Java 无法使用，请在设置中重新选择 Java 或切换为自动选择。", error);
+                timing.Enter("等待账号验证");
+                Report(task, "等待账号验证");
             }
-            // 缺少所需版本时先问用户：下载官方运行时，还是改用已安装的更高版本。
-            javaCandidates = await ResolveJavaAsync(instance, settings, global, javaCandidates, task, token);
-            if (javaCandidates.Count == 0)
-                throw new JavaNotFoundException(instance, instance.RequiredJava, instance.RequiredJava is { } missingJava
-                    ? $"未检测到 Java {missingJava} 或更高版本。"
-                    : "未检测到可用的 Java。");
-            task.DiagnosticJava = "首选候选：" + DiagnosticBundle.DescribeJava(javaCandidates[0]);
+            await verification;
+            token.ThrowIfCancellationRequested();
+            RequireLaunchAccount(account);
+        }
+
+        var local = PrepareLocalLaunchAsync(instance, global, task, timing, WaitForAccountAsync, token);
+        try { await Task.WhenAll(verification, CancelOnFailureAsync(local)); }
+        catch when (verification.IsFaulted)
+        {
+            // 本地检查也在报告进度，避免把账号错误归到最后一个文件上。
+            Report(task, "验证账号");
+            throw;
+        }
+        cancellation.ThrowIfCancellationRequested();
+        return await local;
+    }
+
+    private FMCore.Accounts.IMinecraftAccount RequireLaunchAccount(PreviewAccount account)
+    {
+        if (!ReferenceEquals(account, CurrentAccount) || !Accounts.Contains(account))
+            throw new InvalidOperationException("所选账号已变更，请重新启动游戏。");
+        if (!account.IsValid || account.RuntimeAccount == null)
+            throw new InvalidOperationException("账号验证未通过，请检查网络或重新登录。");
+        return account.RuntimeAccount;
+    }
+
+    private async Task<LaunchInputs> PrepareLocalLaunchAsync(PreviewInstance instance, PreviewSettings global,
+        PreviewTask task, LaunchTiming timing, Func<Task> waitForAccount, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        Report(task, "读取启动设置");
+        var settings = await Task.Run(() => InstanceStore.Read(instance), token);
+        var requiredJava = instance.RequiredJava;
+        var prefersLegacyJava8 = instance.PrefersLegacyJava8;
+        timing.Enter("Java 与资源目录检测");
+        Report(task, "检测 Java 与资源目录");
+        var javaScan = ReadLaunchJavaAsync(instance, settings, global, token);
+        var directories = Task.Run(() =>
+        {
+            var ready = Directory.Exists(Path.Combine(instance.Root, "assets")) &&
+                        Directory.Exists(Path.Combine(instance.Root, "libraries"));
+            var automatic = settings.GlobalMemory ? global.AutomaticMemory : settings.AutomaticMemory;
+            int? mods = automatic && settings.PendingLoader.Length == 0 ? RuntimeSupport.ModCount(instance) : null;
+            return (ready, mods);
+        }, token);
+        await Task.WhenAll(javaScan, directories);
+        token.ThrowIfCancellationRequested();
+        var (linksReady, modCount) = await directories;
+        var javaCandidates = await ResolveJavaAsync(instance, settings, global, await javaScan, task, token,
+            beforePrompt: waitForAccount);
+        if (javaCandidates.Count == 0)
+            throw new JavaNotFoundException(instance, instance.RequiredJava, instance.RequiredJava is { } missingJava
+                ? $"未检测到 Java {missingJava} 或更高版本。"
+                : "未检测到可用的 Java。");
+        task.DiagnosticJava = "首选候选：" + DiagnosticBundle.DescribeJava(javaCandidates[0]);
+        token.ThrowIfCancellationRequested();
+        if (settings.PendingLoader.Length > 0)
+        {
+            await waitForAccount();
+            timing.Enter("补装加载器");
+            // Java 下载可能刚写入实例设置。仅在需要补装时重新读取，避免覆盖新设置。
             var pendingOptions = InstanceStore.Read(instance);
             if (pendingOptions.PendingLoader.Length > 0)
-            {
-                timing.Enter("补装加载器");
                 await InstallPendingLoaderAsync(instance, pendingOptions, javaCandidates[0].Executable, task, token);
-                settings = InstanceStore.Read(instance);
-            }
-            timing.Enter("文件检查与补全");
+            settings = InstanceStore.Read(instance);
+        }
+        if (!linksReady)
+        {
+            await waitForAccount();
+            timing.Enter("资源目录");
             Report(task, "准备共享资源目录");
             await EnsureResourceLinksAsync(instance.Root);
-            Report(task, "检查游戏文件与配置");
-            var initialArchitecture = RuntimeSupport.GetJavaArchitecture(javaCandidates[0]);
-            await EnsureFilesAsync(instance, task, token, initialArchitecture);
+        }
+        token.ThrowIfCancellationRequested();
+        timing.Enter("文件检查");
+        Report(task, "检查游戏文件与配置");
+        var architecture = RuntimeSupport.GetJavaArchitecture(javaCandidates[0]);
+        await EnsureFilesAsync(instance, task, token, architecture, () => timing.Enter("文件补全"), waitForAccount);
+        await waitForAccount();
+        // 补装加载器或恢复父版本后，Java 要求可能变化。架构变化时仍由启动准备阶段补查。
+        if (requiredJava != instance.RequiredJava || prefersLegacyJava8 != instance.PrefersLegacyJava8)
+        {
+            timing.Enter("复查 Java");
+            var candidates = await ReadLaunchJavaAsync(instance, settings, global, token);
+            javaCandidates = await ResolveJavaAsync(instance, settings, global, candidates, task, token);
+            task.DiagnosticJava = javaCandidates.Count > 0 ? "首选候选：" + DiagnosticBundle.DescribeJava(javaCandidates[0]) : null;
+        }
+        return new(settings, javaCandidates, architecture, modCount);
+    }
+
+    private static async Task<IReadOnlyList<FMCore.Java.JavaInfo>> ReadLaunchJavaAsync(
+        PreviewInstance instance, InstanceOptions settings, PreviewSettings global, CancellationToken token)
+    {
+        try
+        {
+            return await Task.Run(() => RuntimeSupport.ReadLaunchJavaCandidatesAsync(instance, settings, global, token), token);
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            throw new JavaNotFoundException(instance, instance.RequiredJava,
+                "配置的 Java 无法使用，请在设置中重新选择 Java 或切换为自动选择。", error);
+        }
+    }
+
+    /// <summary>开始及重试都明确传入当前确认的账户与实例，不复用失败任务捕获的旧账户。</summary>
+    private async Task RunLaunchAsync(PreviewInstance instance, PreviewAccount account, PreviewTask task, CancellationToken token)
+    {
+            var timing = new LaunchTiming("启动设置");
+            task.RecoveryInstance = instance;
+            task.DiagnosticJava = null;
+            var global = SavedSettings.Copy();
+            var (settings, javaCandidates, initialArchitecture, modCount) =
+                await PrepareLaunchAsync(instance, account, global, task, timing, token);
             var checkedArchitectures = new HashSet<System.Runtime.InteropServices.Architecture> { initialArchitecture };
-            // 恢复缺少的父版本后才能得到完整 Java 声明，此时重新按核心元数据选择。
-            if (requiredJava != instance.RequiredJava || prefersLegacyJava8 != instance.PrefersLegacyJava8)
-            {
-                timing.Enter("复查 Java");
-                try { javaCandidates = await RuntimeSupport.ReadLaunchJavaCandidatesAsync(instance, settings, global, token); }
-                catch (Exception error) when (error is not OperationCanceledException)
-                {
-                    throw new JavaNotFoundException(instance, instance.RequiredJava,
-                        "配置的 Java 无法使用，请在设置中重新选择 Java 或切换为自动选择。", error);
-                }
-                javaCandidates = await ResolveJavaAsync(instance, settings, global, javaCandidates, task, token);
-                task.DiagnosticJava = javaCandidates.Count > 0 ? "首选候选：" + DiagnosticBundle.DescribeJava(javaCandidates[0]) : null;
-            }
             // 缺少匹配版本时使用更高版本的 Java 兜底；这类兜底启动失败要额外弹框说明原因。
             var fallbackJava = instance.RequiredJava is { } required && javaCandidates.Count > 0 && javaCandidates[0].MajorVersion > required;
             // 启动前自动备份：失败只写日志，不阻断启动。
@@ -1039,7 +1172,11 @@ public sealed partial class PreviewSession
                         }, token);
                     }
                 }
-                catch (Exception error) when (error is not OperationCanceledException) { Log("自动备份失败：" + RuntimeSupport.Error(error)); }
+                catch (Exception error) when (error is not OperationCanceledException)
+                {
+                    Log("自动备份失败：" + RuntimeSupport.Error(error));
+                    NotifyTask("启动前自动备份失败，游戏将继续启动。请检查备份目录和剩余空间。", true);
+                }
             }
             timing.Enter("启动准备");
             Report(task, "检查启动配置");
@@ -1048,7 +1185,7 @@ public sealed partial class PreviewSession
             {
             // 自动内存按“可选用的内存”计算，先释放启动器占用再读取，读数才反映真实可用量。
             if (settings.GlobalMemory ? global.OptimizeMemory : settings.OptimizeMemory) RuntimeSupport.ReleaseLauncherMemory();
-            var selectedLauncher = await RuntimeSupport.SelectCheckedLauncherAsync(instance, account.RuntimeAccount, settings, global,
+            var selectedLauncher = await RuntimeSupport.SelectCheckedLauncherAsync(instance, RequireLaunchAccount(account), settings, global,
                 token, javaCandidates, async java =>
                 {
                     var architecture = RuntimeSupport.GetJavaArchitecture(java);
@@ -1058,7 +1195,7 @@ public sealed partial class PreviewSession
                     await EnsureFilesAsync(instance, task, token, architecture);
                     timing.Enter("启动准备");
                     Report(task, "检查启动配置");
-                });
+                }, modCount);
             var launcher = selectedLauncher.Launcher;
             if (javaCandidates.FirstOrDefault(java => string.Equals(java.Executable, selectedLauncher.JavaPath, StringComparison.OrdinalIgnoreCase)) is { } selectedJava)
                 task.DiagnosticJava = "实际使用：" + DiagnosticBundle.DescribeJava(selectedJava);
@@ -1066,6 +1203,7 @@ public sealed partial class PreviewSession
             if (unknownPlaceholders.Count > 0)
                 Log("版本包含未解析占位符：" + string.Join("、", unknownPlaceholders));
             token.ThrowIfCancellationRequested();
+            RequireLaunchAccount(account);
             var launchStarted = DateTime.UtcNow;
             var output = new Queue<string>();
             var outputLock = new object();
@@ -1095,6 +1233,8 @@ public sealed partial class PreviewSession
             {
                 if (!task.IsActive) return;
                 task.Stage = p.Stage == LaunchStage.JavaStarted ? "已启动" : p.Stage == LaunchStage.GameExited ? "游戏已退出" : "启动中";
+                if (p.Stage == LaunchStage.JavaStarted && !task.IsRunningGame)
+                    NotifyTaskState(task, $"已启动「{instance.Name}」游戏进程。", final: true);
                 task.IsRunningGame = p.Stage == LaunchStage.JavaStarted || task.IsRunningGame;
                 task.Total = task.Bytes = 0; task.BytesPerSecond = 0; task.CompletedFiles = task.TotalFiles = 0;
                 task.Refresh(); Signal();
@@ -1133,7 +1273,7 @@ public sealed partial class PreviewSession
             }
     }
     /// <summary>安装或启动缺少所需 Java 时，让用户下载官方运行时、使用更高版本或取消当前操作。</summary>
-    private async Task<IReadOnlyList<FMCore.Java.JavaInfo>> ResolveJavaAsync(PreviewInstance instance, InstanceOptions settings, PreviewSettings global, IReadOnlyList<FMCore.Java.JavaInfo> candidates, PreviewTask task, CancellationToken token, bool installing = false)
+    private async Task<IReadOnlyList<FMCore.Java.JavaInfo>> ResolveJavaAsync(PreviewInstance instance, InstanceOptions settings, PreviewSettings global, IReadOnlyList<FMCore.Java.JavaInfo> candidates, PreviewTask task, CancellationToken token, bool installing = false, Func<Task>? beforePrompt = null)
     {
         // 手动指定过 Java 就尊重用户选择；不会因为版本不匹配就擅自下载。
         var manual = settings.GlobalJava ? global.JavaPath : settings.JavaPath;
@@ -1141,6 +1281,8 @@ public sealed partial class PreviewSession
         var required = instance.RequiredJava;
         if ((required == null && candidates.Count > 0) || candidates.Any(java => java.MajorVersion == required)) return candidates;
 
+        if (beforePrompt != null) await beforePrompt();
+        token.ThrowIfCancellationRequested();
         var higher = candidates.Where(java => required.HasValue && java.MajorVersion > required.Value).OrderBy(java => java.MajorVersion).FirstOrDefault();
         var canDownload = !required.HasValue || JavaBootstrap.CanInstall(required.Value);
         if (higher is null && !canDownload)

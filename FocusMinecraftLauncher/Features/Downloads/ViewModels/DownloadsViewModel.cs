@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Windows.Media;
 using FocusMinecraftLauncher.Common;
 using FocusMinecraftLauncher.Features.Downloads.Models;
 using FocusMinecraftLauncher.Preview;
@@ -18,8 +17,7 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
     private ResourceDetailViewModel? _detail;
     private VanillaInstallViewModel? _installation;
     private DownloadPreviewViewModel? _preview;
-    private DownloadNotification? _notification;
-    private ImageSource? _image;
+    private GalleryPreviewViewModel? _imagePreview;
     private bool _compact, _syncing,_disposed;
     private int _navigationRevision;
     private readonly CancellationTokenSource _lifetime = new();
@@ -33,8 +31,7 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
     private TaskHistoryViewModel? _tasks;
     private bool _loadingVanilla;
     public VanillaCatalogViewModel Vanilla => _vanilla ??= new(OpenInstallation);
-    public TaskHistoryViewModel Tasks => _tasks ??= new(Session, () => SetSection(_lastBrowse), ShowNotification);
-    public DownloadNotification? Notification { get => _notification; private set => Set(ref _notification, value); }
+    public TaskHistoryViewModel Tasks => _tasks ??= new(Session, () => SetSection(_lastBrowse));
     public IReadOnlyList<DownloadNavigation> Navigation { get; } =
     [new(DownloadSection.Vanilla,"原版游戏"),new(null,"社区资源"),new(DownloadSection.Mods,"Mod"),new(DownloadSection.Modpacks,"整合包"),new(DownloadSection.Datapacks,"数据包"),new(DownloadSection.Resourcepacks,"资源包"),new(DownloadSection.Shaders,"光影包")];
     public IEnumerable<DownloadNavigation> NavigationChoices => Navigation.Where(item => !item.IsHeading);
@@ -48,15 +45,20 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
     public string StateTitle => DisplayState switch { "加载中" => "正在加载版本列表", "空结果" => "没有匹配的内容", _ => "版本列表读取失败" };
     public string StateDescription => _loadError;
     private string _loadError = "";
-    public bool IsOverlayOpen => Preview != null || LargeImage != null || IsTargetPickerOpen;
+    public bool IsOverlayOpen => Preview != null || IsImageOpen || IsTargetPickerOpen;
     public bool IsPreviewOpen => Preview != null;
-    public bool IsImageOpen => LargeImage != null;
+    public bool IsImageOpen => ImagePreview != null;
     public bool IsTargetPickerOpen { get => _isTargetPickerOpen; private set { if(Set(ref _isTargetPickerOpen,value)) OverlayChanged(); } }
     public IReadOnlyList<PreviewInstance> TargetChoices { get => _targetChoices; private set => Set(ref _targetChoices,value); }
     public PreviewInstance? SelectedTarget { get => _selectedTarget; set { if(Set(ref _selectedTarget,value)) System.Windows.Input.CommandManager.InvalidateRequerySuggested(); } }
     public bool CanInteract => !IsOverlayOpen;
     public DownloadPreviewViewModel? Preview { get => _preview; private set { if(Set(ref _preview,value)) OverlayChanged(); } }
-    public ImageSource? LargeImage { get => _image; private set { if(Set(ref _image,value)) OverlayChanged(); } }
+    public GalleryPreviewViewModel? ImagePreview
+    {
+        get => _imagePreview;
+        // 轮播与放大层共享选中位置和原图，图库由详情页负责释放。
+        private set { if (Set(ref _imagePreview, value)) OverlayChanged(); }
+    }
     public UiCommand ShowTasks { get; }
     public UiCommand CloseOverlay { get; }
     public UiCommand Escape { get; }
@@ -70,19 +72,21 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
         _section = Enum.IsDefined((DownloadSection)session.DownloadTab) ? (DownloadSection)session.DownloadTab : DownloadSection.Vanilla;
         _lastBrowse = _section == DownloadSection.Tasks ? DownloadSection.Vanilla : _section;
         ShowTasks = new(_ => SetSection(DownloadSection.Tasks)); NormalState = new(async _ => await LoadVanillaAsync());
-        CloseOverlay = new(_ => { LargeImage = null; Preview = null; CancelTargetSelection(); });
+        CloseOverlay = new(_ => { ImagePreview = null; Preview = null; CancelTargetSelection(); });
         Escape = new(_ => { if(IsTargetPickerOpen) CancelTargetSelection(); else if(IsOverlayOpen) CloseOverlay.Execute(null); else if(_detail != null) BackFromDetail(); else if(_installation != null) ReturnToVanilla(); });
         ConfirmTarget = new(_ => CompleteTarget(true), _ => SelectedTarget != null);
         CancelTarget = new(_ => CompleteTarget(false));
         session.PropertyChanged += SessionChanged;
-        session.TaskNotification += ShowNotification;
         if (!OpenPendingResource()) LoadSection();
     }
 
     private CommunityCatalogViewModel Category(DownloadSection section)
     {
         if (!_categories.TryGetValue(section, out var category))
-            _categories[section] = category = new(section, _catalog, _entries, OpenResource);
+            _categories[section] = category = new(section, _catalog, _entries, OpenResource, message =>
+            {
+                if (!_disposed && _section == section && _detail == null) Session.NotifyTask(message, true);
+            });
         return category;
     }
 
@@ -106,20 +110,21 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
         }
         if(!_syncing && e.PropertyName == nameof(PreviewSession.DownloadTab)) SetSection(Enum.IsDefined((DownloadSection)Session.DownloadTab) ? (DownloadSection)Session.DownloadTab : DownloadSection.Vanilla);
     }
-    /// <summary>管理页的游戏条件只作用于本次详情，不写入社区列表的筛选状态。</summary>
+    /// <summary>查看已安装文件的资源详情时不沿用实例条件。</summary>
     private bool OpenPendingResource()
     {
         if(_disposed||Session.PendingResourceDetail is not {} request)return false;
         Session.PendingResourceDetail=null;Session.PendingResourceFilter=null;
         SetSection(DownloadSection.Mods);
         if(_details.Remove(request.ProjectId,out var previous))previous.Dispose();
-        OpenResource(request.ProjectId,false,request.Filter,request.Name);
+        OpenResource(request.ProjectId,false,null,request.Name);
         return true;
     }
     private void SetSection(DownloadSection section)
     {
         _navigationRevision++;
         if(section != DownloadSection.Tasks) _lastBrowse = section;
+        ImagePreview = null;
         _section = section; _detail = null; _installation = null; _detailTrail.Clear(); _state = "正常";
         _syncing = true; Session.DownloadTab = (int)section; _syncing = false;
         Changed(nameof(SelectedNavigation)); RefreshRoute();
@@ -145,25 +150,28 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
     /// <summary>捕获安装选择并加入真实任务，返回列表后提示；失败通过全局通知显示。</summary>
     private void EnqueueInstallation(VanillaInstallViewModel configuration)
     {
-        try { Tasks.Enqueue(configuration); ReturnToVanilla(); ShowNotification(configuration.Name + "已加入下载列表", false); }
-        catch(Exception error){ShowNotification(Infrastructure.Runtime.RuntimeSupport.Error(error),true);}
+        try { Tasks.Enqueue(configuration); ReturnToVanilla(); }
+        catch(Exception error){Session.NotifyTask(Infrastructure.Runtime.RuntimeSupport.Error(error),true);}
     }
-    private void ShowNotification(string message, bool isError) { Notification = new(message, isError); Session.SetGlobalNotification(message,isError); }
     /// <summary>普通列表与前置资源跳转沿用当前可见的条件，不读取上一次管理页跳转的临时条件。</summary>
     private ResourceFilter? VisibleResourceFilter()
     {
-        if(_detail is {} detail)return new(detail.VersionFilter.IsAllSelected?"":detail.GameVersion,detail.SelectedLoader);
+        if(_detail is {} detail)return new(detail.GameVersion,detail.SelectedLoader);
         if(_categories.TryGetValue(_section,out var category))return new(category.VersionFilter.IsAllSelected?"":category.VersionFilter.SelectedVersion,
             category.UsesEnvironment&&category.Environment!="全部"?category.Environment:"");
         return null;
     }
+    private void OpenGallery(GalleryPreviewViewModel gallery)
+    {
+        if (!_disposed && !IsOverlayOpen && _detail?.Gallery == gallery) ImagePreview = gallery;
+    }
+
     private void OpenResource(string id,bool versions)=>OpenResource(id,versions,VisibleResourceFilter());
-    /// <summary>详情页先出结果再补数据：点击时只用已有或占位的项目建页面，联网失败只写在页面提示里，不弹红色提示条。</summary>
+    /// <summary>详情页先出结果再补数据：点击时只用已有或占位的项目建页面，部分来源暂不可用时，保留已加载的内容。</summary>
     private async void OpenResource(string id,bool versions,ResourceFilter? filter,string? name=null)
     {
         var revision=++_navigationRevision;
         var entry=EnsureEntry(id,name);
-        var applyMergedFilter = entry.IsCrossPlatform && !entry.HasFiles;
         // 允许重试已完成的空列表，保留展开卡片时已经发出的同一项目请求。
         if (!entry.IsCrossPlatform && _catalog.IsLoaded(id) && _catalog.Find(id) is { Files.Count: 0 })
             _catalog.Invalidate(id);
@@ -172,7 +180,7 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
             Preview=null;
             if(_detail!=null&&_detail.Project.Id!=id)_detailTrail.Push(_detail);
             if(!_details.TryGetValue(id,out var vm))
-                _details[id]=vm=new ResourceDetailViewModel(entry,BackFromDetail,async file=>await OpenDownloadConfirmationAsync(entry,file),async key=>LargeImage=await RemoteArtwork.LoadAsync(key),filter,()=>OpenResource(id,false,filter,name));
+                _details[id]=vm=new ResourceDetailViewModel(Session,entry,BackFromDetail,async file=>await OpenDownloadConfirmationAsync(entry,file),OpenGallery,filter,()=>OpenResource(id,false,VisibleResourceFilter(),name));
             else vm.ApplyFilter(filter);
             _detail=vm;if(versions)vm.SelectedTab=2;RefreshRoute();
             TrimDetailCache();
@@ -188,12 +196,8 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
                     && (filter.Loader is "" or "全部" || file.Loaders.Contains(filter.Loader, StringComparer.OrdinalIgnoreCase))))
                     return;
 
-                var firstBatch = previewCount == 0;
                 previewCount = available.Files.Count;
                 entry.UpdateProject(available);
-                if (firstBatch && filter is not null) vm.ApplyFilter(filter);
-                // 后续合并保留用户已在版本页修改的筛选。
-                applyMergedFilter = false;
             }
             var introduction = entry.LoadProjectAsync(_lifetime.Token);
             var versionsTask = entry.LoadVersionsAsync(_lifetime.Token, ShowAvailable);
@@ -222,9 +226,8 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
             entry.UpdateProject(full);
             if(full.Files.Count==0)Session.Log("资源文件列表为空 ["+id+"; "+Infrastructure.Runtime.CommunitySource.Current.Name+"; UA="+Infrastructure.Runtime.CommunitySource.UserAgent+"]");
             vm.FinishLoading();
-            if (applyMergedFilter) vm.ApplyFilter(filter);
             if (entry.SourceLoadNotice.Length > 0) vm.ShowNotice(entry.SourceLoadNotice, true);
-            else if (!applyMergedFilter) vm.ClearNotice();
+            else vm.ClearNotice();
         }
         catch(Exception error)
         {
@@ -258,7 +261,8 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
                 if (target == null || _disposed || revision != _navigationRevision) return;
                 await _catalog.EnsureDependenciesAsync(file);
             }
-            if(_disposed||revision!=_navigationRevision||!ReferenceEquals(entry.SelectedFile,file))return;
+            // 补齐分页可能重建同一文件对象，用平台文件标识核对用户选择。
+            if (_disposed || revision != _navigationRevision || entry.SelectedFile?.Id != file.Id) return;
             Preview=DownloadPreviewViewModel.Resource(entry.Project,file,target,Session,_catalog,OpenResource,()=>ClosePreviewAndNavigate(entry.Project.Category));
         }
         catch(Exception error){if(!_disposed&&revision==_navigationRevision)await Session.ReportErrorAsync(error,"准备资源下载","读取前置与下载确认");}
@@ -267,7 +271,7 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
     private async Task<PreviewInstance?> ChooseTargetAsync(ResourceProject project,ResourceFileItem file)
     {
         var choices=Session.Instances.Where(item=>DownloadPreviewViewModel.Compatible(file,project.Category,item)).ToArray();
-        if(choices.Length==0){ShowNotification("没有与这个文件兼容的已安装游戏实例。",true);return null;}
+        if(choices.Length==0){Session.NotifyTask("没有与这个文件兼容的已安装游戏实例。",true);return null;}
         TargetChoices=choices;
         SelectedTarget=(Session.CurrentInstance is { } current&&choices.Contains(current))?current:choices[0];
         var completion=new TaskCompletionSource<PreviewInstance?>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -339,11 +343,11 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
     public void Dispose()
     {
         _disposed = true;
+        ImagePreview = null;
         _navigationRevision++;
         CancelTargetSelection();
         _lifetime.Cancel();
         Session.PropertyChanged -= SessionChanged;
-        Session.TaskNotification -= ShowNotification;
         foreach (var category in _categories.Values) category.Dispose();
         _catalog.Dispose();
         _tasks?.Dispose();
@@ -376,8 +380,18 @@ public sealed class DownloadPreviewViewModel : ObservableObject
         Dependencies = file?.EffectiveDependencies?.Select(dependency => catalog?.Find(dependency.ProjectId) is { } project ? new DependencyViewModel(project,dependency,open!) : null).OfType<DependencyViewModel>().ToArray() ?? [];
         Confirm=new(_=>
         {
-            try { if(file!=null) { if(file.IsCurseForge)session.DownloadCurseForgeResource(file, SelectedInstance);else session.DownloadResource(file, SelectedInstance); _submitted=true; System.Windows.Input.CommandManager.InvalidateRequerySuggested(); Message="已加入下载列表";Changed(nameof(Message)); _completed?.Invoke(); } }
-            catch(Exception error){Message=Infrastructure.Runtime.RuntimeSupport.Error(error);Changed(nameof(Message));}
+            try
+            {
+                if (file == null) return;
+                if (file.IsCurseForge) session.DownloadCurseForgeResource(file, SelectedInstance);
+                else session.DownloadResource(file, SelectedInstance);
+                _submitted = true;
+                System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+                Message = "已加入下载列表";
+                Changed(nameof(Message));
+                _completed?.Invoke();
+            }
+            catch(Exception error){Message=session.NotifyResult(Infrastructure.Runtime.RuntimeSupport.Error(error), true);Changed(nameof(Message));}
         },_=>!_submitted&&file!=null&&(!SelectInstance||SelectedInstance!=null));
     }
     public static DownloadPreviewViewModel Resource(ResourceProject project,ResourceFileItem file,PreviewInstance? target,PreviewSession session,ResourceCatalog catalog,Action<string,bool> open,Action? completed) => new("确认下载",project.Name+"\n"+file.FileName+"\n"+file.CompatibilityText+(file.Environment == null ? "" : " / "+file.Environment)+"\n"+file.SizeText,"必需前置资源会一同下载，可选资源请按需另行选择。",session,file,target,catalog,open,completed);

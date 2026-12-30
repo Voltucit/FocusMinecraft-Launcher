@@ -195,7 +195,11 @@ public partial class HomeRulesDialog : Window
                 IsEnabled = false;
                 var saved = await _session.SaveHomeRulesAsync(EnabledSwitch.IsChecked == true,_rules);
                 if (!IsLoaded) return;
-                if (saved) DialogResult = true;
+                if (saved)
+                {
+                    DialogResult = true;
+                    _session.NotifyTask("已保存主页自动切换规则。", false);
+                }
                 else Message("保存失败，原规则已保留。请检查启动器配置目录的写入权限。",true);
             }
             catch (Exception ex)

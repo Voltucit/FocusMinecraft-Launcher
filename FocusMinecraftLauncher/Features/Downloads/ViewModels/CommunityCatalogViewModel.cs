@@ -13,6 +13,7 @@ public sealed class CommunityCatalogViewModel : ObservableObject, IDisposable
     private readonly ResourceCatalog _catalog;
     private CancellationTokenSource? _nameLookups;
     private readonly Action<string,bool> _open;
+    private readonly Action<string> _reportSearchFailure;
     private readonly Dictionary<string,ResourceEntryViewModel> _entries;
     private readonly Dictionary<string,string> _tagIds=[];
     private readonly Dictionary<string,int> _sourceTagIds=[];
@@ -68,12 +69,14 @@ public sealed class CommunityCatalogViewModel : ObservableObject, IDisposable
     public UiCommand ToggleFilters { get; }
     public UiCommand PreviousPage { get; }
     public UiCommand NextPage { get; }
-    public CommunityCatalogViewModel(DownloadSection category,ResourceCatalog catalog,Dictionary<string,ResourceEntryViewModel> entries,Action<string,bool> open)
+    public CommunityCatalogViewModel(DownloadSection category,ResourceCatalog catalog,Dictionary<string,ResourceEntryViewModel> entries,Action<string,bool> open,
+        Action<string> reportSearchFailure)
     {
         Category=category;_catalog=catalog;_entries=entries;_open=open;
+        _reportSearchFailure = reportSearchFailure;
         Environments=category==DownloadSection.Shaders?["全部","iris","optifine"]:["全部","fabric","forge","neoforge","quilt"];
         VersionFilter=new([],()=>{if(_updatingFilters)return;_page=1;_ = QueryAsync();});
-        Search=new(async _=>{_page=1;await QueryAsync();});
+        Search=new(async _=>{_page=1;await QueryAsync(manual: true);});
         Reset=new(async _=>
         {
             _updatingFilters=true;
@@ -82,10 +85,10 @@ public sealed class CommunityCatalogViewModel : ObservableObject, IDisposable
             UpdateTags();_page=1;await QueryAsync();
         });
         // 手动刷新不复用旧结果；旧请求即使随后完成，也不会覆盖本次查询。
-        Reload=new(async _=>{_page=1;await QueryAsync(true);});
+        Reload=new(async _=>{_page=1;await QueryAsync(fresh: true, manual: true);});
         ToggleFilters=new(_=>IsSearchExpanded=!IsSearchExpanded);
-        PreviousPage=new(async _=>{_page--;await QueryAsync();},_=>!_busy&&_page>1);
-        NextPage=new(async _=>{_page++;await QueryAsync();},_=>!_busy&&_page<PageCount);
+        PreviousPage=new(async _=>{_page--;await QueryAsync(manual: true);},_=>!_busy&&_page>1);
+        NextPage=new(async _=>{_page++;await QueryAsync(manual: true);},_=>!_busy&&_page<PageCount);
     }
     /// <summary>列表立即查询，筛选资料在后台独立补齐；再次进入时保留已有列表和滚动位置。</summary>
     public Task EnsureLoadedAsync()
@@ -205,7 +208,7 @@ public sealed class CommunityCatalogViewModel : ObservableObject, IDisposable
         _page=1;_ = QueryAsync();
     }
     /// <summary>两个来源同时查询，逐个呈现返回结果；旧查询只能完成自己的请求，不能覆盖新条件。</summary>
-    private async Task QueryAsync(bool fresh=false)
+    private async Task QueryAsync(bool fresh = false, bool manual = false)
     {
         var revision=++_revision;
         CancelNameLookups();
@@ -270,7 +273,15 @@ public sealed class CommunityCatalogViewModel : ObservableObject, IDisposable
         }
         finally
         {
-            if(revision==_revision){_busy=false;Refresh();CommandManager.InvalidateRequerySuggested();}
+            if (revision == _revision)
+            {
+                _busy = false;
+                Refresh();
+                CommandManager.InvalidateRequerySuggested();
+                // 首次加载、单一来源降级和空结果只保留页内说明。
+                if (manual && _queryFailed && PageItems.Count == 0 && !lookupToken.IsCancellationRequested)
+                    _reportSearchFailure("未能加载社区资源，请检查网络或切换下载来源。");
+            }
         }
     }
     private static async Task<WikiNameService.ModSearchName?> ResolveKeywordAsync(string keyword, CancellationToken token)
@@ -550,7 +561,8 @@ public sealed class ResourceEntryViewModel : ObservableObject
         ? LoadCrossPlatformAsync(pair, false, token) : _catalog.LoadProjectAsync(Project.Id, token);
 
     internal Task<ResourceProject> LoadVersionsAsync(CancellationToken token = default, Action<ResourceProject>? showAvailable = null) =>
-        _crossPlatform is { } pair ? LoadCrossPlatformAsync(pair, true, token, showAvailable) : _catalog.LoadAsync(Project.Id, token);
+        _crossPlatform is { } pair ? LoadCrossPlatformAsync(pair, true, token, showAvailable)
+        : showAvailable is null ? _catalog.LoadAsync(Project.Id, token) : _catalog.LoadAllVersionsAsync(Project.Id, token);
 
     private async Task<ResourceProject> LoadCrossPlatformAsync(CrossPlatformMod pair, bool loadVersions, CancellationToken token,
         Action<ResourceProject>? showAvailable = null)
@@ -631,16 +643,24 @@ public sealed class ResourceEntryViewModel : ObservableObject
         catch(Exception error){_dependencyError=FocusMinecraftLauncher.Infrastructure.Runtime.RuntimeSupport.Error(error);}
         finally{_loadingDetails=false;Changed(nameof(DependencyStatus));}
     }
-    private async Task ResolveDependenciesAsync()
+    internal async Task ResolveDependenciesAsync()
     {
         var selected=SelectedFile;_dependencyError="";
+        Dependencies.Clear();
+        Changed(nameof(HasDependencies));
+        Changed(nameof(DependencyStatus));
         try { if(selected!=null) await _catalog.EnsureDependenciesAsync(selected); }
-        catch(Exception error) { _dependencyError="前置资料加载失败，请重新选择文件重试。"; System.Diagnostics.Trace.TraceWarning("前置资料读取失败：{0}", error.GetType().Name); }
+        catch(Exception error)
+        {
+            if (!ReferenceEquals(selected, SelectedFile)) return;
+            _dependencyError="前置资料加载失败，请重新选择文件重试。";
+            System.Diagnostics.Trace.TraceWarning("前置资料读取失败：{0}", error.GetType().Name);
+        }
         if(!ReferenceEquals(selected,SelectedFile))return;
         Dependencies.Clear();
-        foreach (var dependency in SelectedFile?.EffectiveDependencies ?? [])
+        foreach (var dependency in selected?.EffectiveDependencies ?? [])
             if (_catalog.Find(dependency.ProjectId) is { } project) Dependencies.Add(new(project, dependency, _open));
-        _dependenciesExpanded = Dependencies.Count <= 2;
+        IsDependenciesExpanded = Dependencies.Count <= 2;
         Changed(nameof(HasDependencies)); Changed(nameof(DependencyStatus));
     }
 }

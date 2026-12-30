@@ -66,6 +66,89 @@
             </Grid>
         </ControlTemplate></Setter.Value></Setter>
     </Style>
+    <Style x:Key="GalleryArrow" TargetType="fluent:Button" BasedOn="{StaticResource {x:Type fluent:Button}}">
+        <Setter Property="Visibility" Value="{Binding CanNavigate, Converter={StaticResource BoolVisibility}}"/>
+        <Setter Property="Width" Value="44"/>
+        <Setter Property="MinWidth" Value="0"/>
+        <Setter Property="Height" Value="52"/>
+        <Setter Property="Padding" Value="0"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style x:Key="GalleryThumbnail" TargetType="ListBoxItem">
+        <Setter Property="AutomationProperties.Name" Value="{Binding Title}"/>
+        <Setter Property="ToolTip" Value="{Binding Title}"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusVisual}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ListBoxItem">
+                    <Border x:Name="Frame" BorderBrush="Transparent" BorderThickness="2" Padding="2"
+                            Margin="2,0" CornerRadius="9" Background="Transparent">
+                        <Grid Width="80" Height="45">
+                            <Border Background="{DynamicResource Surface}" CornerRadius="5">
+                                <TextBlock Text="{Binding Number}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           FontSize="12" Foreground="{DynamicResource AppText}"/>
+                            </Border>
+                            <Border CornerRadius="5">
+                                <Border.Background><ImageBrush ImageSource="{Binding Thumbnail}" Stretch="UniformToFill"/></Border.Background>
+                            </Border>
+                        </Grid>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsSelected" Value="True">
+                            <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource FocusRing}"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="GalleryCard" TargetType="Button">
+        <Setter Property="Margin" Value="6"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid Background="Transparent">
+                        <Border Background="{DynamicResource Surface}" CornerRadius="{DynamicResource ControlCornerRadius}"/>
+                        <Border CornerRadius="{DynamicResource ControlCornerRadius}">
+                            <Border.Background>
+                                <ImageBrush ImageSource="{Binding Thumbnail}" Stretch="UniformToFill"/>
+                            </Border.Background>
+                        </Border>
+                        <TextBlock Text="{Binding Status}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource MutedText}" FontSize="12"/>
+                        <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="10" CornerRadius="6"
+                                Background="#B0121318" Padding="7,3">
+                            <TextBlock Text="{Binding Number, StringFormat={}{0:00}}" Foreground="White"
+                                       FontWeight="SemiBold" FontSize="12" Typography.NumeralAlignment="Tabular"/>
+                        </Border>
+                        <ui:FadeBorder x:Name="Expand" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                       Margin="10" CornerRadius="6" Background="#B0121318" Padding="5" TargetOpacity="0">
+                            <fluent:SymbolIcon Symbol="ArrowExpand24" FontSize="16" Foreground="White"/>
+                        </ui:FadeBorder>
+                        <ui:FadeBorder x:Name="Outline" CornerRadius="{DynamicResource ControlCornerRadius}"
+                                       BorderThickness="2" BorderBrush="{DynamicResource FocusRing}" TargetOpacity="0"/>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Expand" Property="TargetOpacity" Value="1"/>
+                            <Setter TargetName="Outline" Property="TargetOpacity" Value="1"/>
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Expand" Property="TargetOpacity" Value="1"/>
+                            <Setter TargetName="Outline" Property="TargetOpacity" Value="1"/>
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True"><Setter Property="ui:UiMotion.Pressed" Value="True"/></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
     <Style x:Key="DownloadChoice" TargetType="RadioButton">
         <Setter Property="Foreground" Value="{DynamicResource AppText}"/><Setter Property="Padding" Value="8,10"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="FocusVisualStyle" Value="{StaticResource FocusVisual}"/>
         <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">

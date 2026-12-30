@@ -38,7 +38,7 @@ public sealed partial class PreviewSession
             var target = existing ?? Accounts.FirstOrDefault(a => a.IsLittleSkin && a.Uuid == runtime.Uuid);
             if (target?.IsRestoring == true)
             {
-                LoginError = "此角色正在恢复登录，请稍后重试。";
+                LoginError = NotifyResult("此角色正在恢复登录，请稍后重试。", true);
                 return null;
             }
 
@@ -49,19 +49,20 @@ public sealed partial class PreviewSession
             CurrentAccount = target;
             SaveAccountSelection();
             _ = RefreshSkinAsync(target, true);
+            NotifyTask($"已登录 LittleSkin 角色 {target.Name}。", false);
             return target;
         }
-        catch (LittleSkinLoginService.LoginException error) { LoginError = error.Message; }
+        catch (LittleSkinLoginService.LoginException error) { LoginError = NotifyResult(error.Message, true); }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { LoginError = "已取消 LittleSkin 登录。"; }
         catch (TaskCanceledException error) when (error.InnerException is TimeoutException)
-        { LoginError = "连接 LittleSkin 超时，请检查网络后重试。"; }
+        { LoginError = NotifyResult("连接 LittleSkin 超时，请检查网络后重试。", true); }
         catch (OperationCanceledException) { LoginError = "已取消 LittleSkin 登录。"; }
-        catch (HttpRequestException) { LoginError = "无法连接 LittleSkin，请检查网络后重试。"; }
-        catch (CryptographicException) { LoginError = "无法加密 LittleSkin 登录信息，请检查 Windows 用户配置。"; }
+        catch (HttpRequestException) { LoginError = NotifyResult("无法连接 LittleSkin，请检查网络后重试。", true); }
+        catch (CryptographicException) { LoginError = NotifyResult("无法加密 LittleSkin 登录信息，请检查 Windows 用户配置。", true); }
         catch (Exception error)
         {
             Trace.TraceWarning("LittleSkin 登录失败：{0}", error.GetType().Name);
-            LoginError = "无法验证 LittleSkin 角色或游戏会话，请重新登录。";
+            LoginError = NotifyResult("无法验证 LittleSkin 角色或游戏会话，请重新登录。", true);
         }
         finally
         {

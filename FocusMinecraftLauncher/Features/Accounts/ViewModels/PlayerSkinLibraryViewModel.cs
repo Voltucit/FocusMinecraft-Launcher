@@ -171,7 +171,7 @@ internal sealed partial class PlayerSkinLibraryViewModel : ObservableObject, IDi
 
     private void BeginApply()
     {
-        if (Application.PrepareApply() is { } error) { Notice = error; return; }
+        if (Application.PrepareApply() is { } error) { Notice = _session.NotifyResult(error, true); return; }
         SetMode(confirm: true);
     }
 
@@ -215,7 +215,7 @@ internal sealed partial class PlayerSkinLibraryViewModel : ObservableObject, IDi
         var updated = await Task.Run(() => _store.SetFavorite(entry, !entry.Favorite), _token);
         _items[index] = updated;
         if (selected == entry) Selected = Skins.Contains(updated) ? updated : null;
-        Notice = updated.Favorite ? $"已收藏「{updated.Name}」。" : $"已取消收藏「{updated.Name}」，仍可在全部皮肤中找到。";
+        Notice = _session.NotifyResult(updated.Favorite ? $"已收藏「{updated.Name}」。" : $"已取消收藏「{updated.Name}」，仍可在全部皮肤中找到。");
     });
 
     private async Task LoadPreviewAsync(Entry entry, int version)
@@ -229,7 +229,7 @@ internal sealed partial class PlayerSkinLibraryViewModel : ObservableObject, IDi
         catch (OperationCanceledException) when (_token.IsCancellationRequested) { }
         catch (Exception error) when (PlayerSkinStore.IsImageError(error))
         {
-            if (version == _selectionVersion) Notice = "皮肤已移动或损坏，请重新导入。";
+            if (version == _selectionVersion) Notice = _session.NotifyResult("皮肤已移动或损坏，请重新导入。", true);
         }
     }
 
@@ -243,7 +243,7 @@ internal sealed partial class PlayerSkinLibraryViewModel : ObservableObject, IDi
         var path = _initialPath ?? State.LocalSelection;
         var selection = items.FirstOrDefault(item => string.Equals(item.FilePath, path, StringComparison.OrdinalIgnoreCase));
         if (selection != null && Skins.Contains(selection)) Selected = selection;
-        if (_initialPath != null && Selected == null) { Notice = "未找到刚添加的皮肤，请检查文件是否已移动。"; return; }
+        if (_initialPath != null && Selected == null) { Notice = _session.NotifyResult("未找到刚添加的皮肤，请检查文件是否已移动。", true); return; }
         Notice = skipped > 0 ? $"有 {skipped} 个文件无法读取，已保留原文件。" : "";
     });
 
@@ -272,6 +272,7 @@ internal sealed partial class PlayerSkinLibraryViewModel : ObservableObject, IDi
         }
         Notice = $"新增 {_items.Count - count} 张，已有 {imported.Count - (_items.Count - count)} 张。"
             + (failed.Count > 0 ? $" {failed.Count} 张未导入。{failed[0]}" : "");
+        _session.NotifyTask(Notice, failed.Count > 0);
     });
 
     private Entry AddEntry(Entry entry)
@@ -289,7 +290,7 @@ internal sealed partial class PlayerSkinLibraryViewModel : ObservableObject, IDi
         var entry = await Task.Run(() => _store.Add(name, OfficialSkinService.DecodeSkin(png) with { IsSlim = slim }), _token);
         var count = _items.Count;
         Reveal(AddEntry(entry));
-        Notice = _items.Count == count ? $"「{entry.Name}」已在皮肤库中。" : $"已将「{entry.Name}」添加到皮肤库。";
+        Notice = _session.NotifyResult(_items.Count == count ? $"「{entry.Name}」已在皮肤库中。" : $"已将「{entry.Name}」添加到皮肤库。");
     });
 
     private Task LookupAsync() => RunAsync("正在获取公开皮肤…", async () =>
@@ -298,7 +299,7 @@ internal sealed partial class PlayerSkinLibraryViewModel : ObservableObject, IDi
         var entry = await Task.Run(() => _store.Add(name, skin), _token);
         Reveal(AddEntry(entry));
         Query = "";
-        Notice = $"已将 {name} 的公开皮肤加入皮肤库。";
+        Notice = _session.NotifyResult($"已将 {name} 的公开皮肤加入皮肤库。");
     });
 
     private Task SaveAsync() => RunAsync("正在保存…", async () =>
@@ -314,7 +315,7 @@ internal sealed partial class PlayerSkinLibraryViewModel : ObservableObject, IDi
             Reveal(edited);
         }
         SetMode();
-        Notice = "已保存修改。";
+        Notice = _session.NotifyResult("已保存修改。");
     });
 
     private Task ConfirmAsync() => RunAsync(_deleting ? "正在删除…" : "正在应用皮肤…", async () =>
@@ -327,7 +328,7 @@ internal sealed partial class PlayerSkinLibraryViewModel : ObservableObject, IDi
             var index = Skins.IndexOf(entry);
             _items.Remove(entry);
             Selected = Skins.Count == 0 ? null : (Entry)Skins.GetItemAt(Math.Min(index, Skins.Count - 1));
-            Notice = $"已从皮肤库删除「{entry.Name}.png」。";
+            Notice = _session.NotifyResult($"已从皮肤库删除「{entry.Name}.png」。");
         }
         else if (_target != null && Preview != null)
         {
@@ -344,8 +345,7 @@ internal sealed partial class PlayerSkinLibraryViewModel : ObservableObject, IDi
             }
             catch (Exception error) when (PlayerSkinStore.IsImageError(error))
             { result += " 未能保存使用记录。"; }
-            Notice = result;
-            if (_token.IsCancellationRequested) _session.NotifyTask(Notice, false);
+            Notice = _session.NotifyResult(result);
         }
         SetMode();
     });
@@ -354,7 +354,7 @@ internal sealed partial class PlayerSkinLibraryViewModel : ObservableObject, IDi
     {
         if (Preview?.Png is not { } png) return;
         await Task.Run(() => PlayerSkinStore.WritePng(path, png, overwrite: true, _token), _token);
-        Notice = "皮肤已导出。";
+        Notice = _session.NotifyResult("皮肤已导出。");
     });
 
     private async Task RunAsync(string status, Func<Task> work)
@@ -372,7 +372,7 @@ internal sealed partial class PlayerSkinLibraryViewModel : ObservableObject, IDi
             Notice = Applying && _target?.IsOnline == true && error is (HttpRequestException or OperationCanceledException)
                 ? "未能确认同步结果，请先刷新账号资料，避免重复上传。"
                 : DescribeError(error);
-            if (Applying && _token.IsCancellationRequested) _session.NotifyTask(Notice, true);
+            _session.NotifyTask(Notice, true);
         }
         finally
         {

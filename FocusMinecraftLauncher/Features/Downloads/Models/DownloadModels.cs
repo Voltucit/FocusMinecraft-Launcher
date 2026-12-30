@@ -20,13 +20,15 @@ public sealed record GameVersionItem(string Id, string Number, string Kind, stri
     public string DateText => Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 }
 
+public sealed record ResourceGalleryImage(string PreviewUrl, string OriginalUrl);
+
 /// <summary>独立的本地资源元数据；空值表达未提供，不推断下载量或兼容性。</summary>
 public sealed record ResourceProject(string Id, DownloadSection Category, string Name, string[] Aliases,
     string Description, string[] Tags, string[]? GameVersions, string[]? Environments,
     string? Author, string? Source, long? Downloads, DateOnly? Updated, string? ImageKey)
 {
     public IReadOnlyList<ResourceFileItem> Files { get; set; } = [];
-    public string[] Gallery { get; init; } = [];
+    public ResourceGalleryImage[] Gallery { get; init; } = [];
     public string? Slug { get; init; }
     public string Body { get; init; } = "";
     /// <summary>CurseForge 项目没有独立的图标字段，这里保留原始图标地址供异步加载。</summary>
@@ -68,10 +70,15 @@ public sealed record ResourceDependency(string ProjectId, string Requirement, bo
 /// <summary>与来源无关的下载描述：CurseForge 文件用它携带地址与校验值，安装流程不需要认识具体来源的 DTO。</summary>
 public sealed record ResourceDownload(string FileName, string Url, long Size, string? Sha1);
 
+public enum ResourceReleaseType { Unknown, Release, Beta, Alpha }
+
 /// <summary>具体文件的版本、下载量和前置信息，与项目总下载量分别存储。</summary>
 public sealed record ResourceFileItem(string Id, string ResourceVersion, string FileName, string[] GameVersions,
     string? Environment, DateOnly Date, long? Bytes, long? Downloads, IReadOnlyList<ResourceDependency>? Dependencies)
 {
+    public ResourceReleaseType ReleaseType { get; init; }
+    public DateTimeOffset? PublishedAt { get; init; }
+    public bool IsPrerelease => ReleaseType is ResourceReleaseType.Beta or ResourceReleaseType.Alpha;
     public FMCore.ModsResources.ModrinthVersion? CoreVersion { get; init; }
     public FMCore.ModsResources.ModrinthFile? DownloadFile { get; init; }
     public string ProjectId { get; init; } = "";
@@ -93,8 +100,9 @@ public sealed record ResourceFileItem(string Id, string ResourceVersion, string 
     public string EnvironmentText => Environment ?? "";
     public string DateText => Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
     public string SizeText => Bytes is { } bytes ? ResourceText.Size(bytes) : "文件大小未提供";
-    public string DownloadsText => Downloads is { } count ? ResourceText.Count(count) + " 次文件下载" : "文件下载量未知";
-    public string FullDownloads => Downloads?.ToString("N0", CultureInfo.InvariantCulture) ?? "未知";
+    public string DownloadsText => CoreVersion is { } version
+        ? version.Downloads.ToString("N0", CultureInfo.InvariantCulture) + " 次版本下载"
+        : Downloads is { } count ? count.ToString("N0", CultureInfo.InvariantCulture) + " 次文件下载" : "文件下载量未知";
     public string DependencyText => EffectiveDependencies == null ? "前置信息未提供"
         : CoreVersion?.Dependencies.Any(item=>item.DependencyType is "required" or "optional" && item.ProjectId==null&&item.VersionId==null)==true
             ? EffectiveDependencies.Count+" 项已知前置资源，另有文件依赖待确认"

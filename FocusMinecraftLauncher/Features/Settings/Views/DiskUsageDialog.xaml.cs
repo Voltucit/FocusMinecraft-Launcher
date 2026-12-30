@@ -83,8 +83,9 @@ public partial class DiskUsageDialog : Window
             var result = await _session.CleanStorageAsync(preview, _affectedRoot);
             var skipped = result.Skipped > 0 ? $"已跳过 {result.Skipped} 项被保留、占用或已变化的文件。" : "";
             CleanupResult.Text = $"本次清理 {result.Count} 个文件，共 {RuntimeSupport.FormatSize(result.Bytes)}。{skipped}";
+            ResultNotice.ShowResult(CleanupResult.Text, false);
         }
-        catch (Exception error) { CleanupResult.Text = "清理失败。 " + RuntimeSupport.Error(error); }
+        catch (Exception error) { CleanupResult.Text = ResultNotice.ShowResult("清理失败。 " + RuntimeSupport.Error(error), true); }
         finally
         {
             _cleaning = false;
