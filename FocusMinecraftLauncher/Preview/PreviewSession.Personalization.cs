@@ -446,9 +446,7 @@ public sealed partial class PreviewSession
         if (projectPath.Length == 0) return values;
         try
         {
-            JsonObject appearance = LauncherConfiguration.Object(_configuration.ReadLauncher(), "appearance");
-            if (appearance["wallpaperProperties"] is JsonObject all
-                && all[projectPath] is JsonObject saved)
+            if (_configuration.ReadNode("appearance", "wallpaperProperties", projectPath) is JsonObject saved)
             {
                 foreach ((string key, JsonNode? node) in saved)
                 {

@@ -31,6 +31,18 @@ public sealed class LauncherConfiguration
     public string LauncherFile => Path.Combine(ConfigDirectory, "Launcher_config.json");
     public string AccountFile => Path.Combine(ConfigDirectory, "account_config.json");
     public const int DownloadLimit = FMCore.Downloads.FileDownloader.MaximumConcurrency;
+    public bool ShowModDependencyPrompt
+    {
+        get { lock (_gate) return Boolean(_launcher["downloads"]?["showModDependencyPrompt"], true); }
+        set => ChangeLauncher(root => Object(root, "downloads")["showModDependencyPrompt"] = value);
+    }
+
+    public bool AutoDownloadRequiredModDependencies
+    {
+        get { lock (_gate) return Boolean(_launcher["downloads"]?["autoDownloadRequiredModDependencies"], true); }
+        set => ChangeLauncher(root => Object(root, "downloads")["autoDownloadRequiredModDependencies"] = value);
+    }
+
     public bool AutomaticDownloadThreads
     {
         get
@@ -102,6 +114,42 @@ public sealed class LauncherConfiguration
         if (changed || !File.Exists(configuration.LauncherFile) || !File.Exists(configuration.AccountFile))
             await configuration.FlushAsync().ConfigureAwait(false);
         return configuration;
+    }
+
+    // 在锁内读取标量，集合只复制请求的分支。调用方不会持有可修改的内部节点。
+    internal string ReadText(string section, string key, string fallback = "")
+    {
+        lock (_gate) return Text((_launcher[section] as JsonObject)?[key], fallback);
+    }
+
+    internal bool ReadFlag(string section, string key, bool fallback = false)
+    {
+        lock (_gate) return Boolean((_launcher[section] as JsonObject)?[key], fallback);
+    }
+
+    internal JsonNode? ReadNode(string section, string? key = null, string? child = null)
+    {
+        lock (_gate)
+        {
+            var value = _launcher[section];
+            if (key != null) value = (value as JsonObject)?[key];
+            if (child != null) value = (value as JsonObject)?[child];
+            return value?.DeepClone();
+        }
+    }
+
+    internal StartupAnimationMode StartupAnimation
+    {
+        get { lock (_gate) return ReadStartupAnimation(_launcher["appearance"]); }
+    }
+
+    internal JsonObject ReadSections(params ReadOnlySpan<string> sections)
+    {
+        var snapshot = new JsonObject();
+        lock (_gate)
+            foreach (var section in sections)
+                snapshot[section] = _launcher[section]?.DeepClone();
+        return snapshot;
     }
 
     public JsonObject ReadLauncher() { lock (_gate) return (JsonObject)_launcher.DeepClone(); }

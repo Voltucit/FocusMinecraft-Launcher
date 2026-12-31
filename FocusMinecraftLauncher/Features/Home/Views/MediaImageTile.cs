@@ -76,18 +76,25 @@ internal sealed class MediaImageTile : TileWidget
     protected override void Pause()
     {
         _motion.Stop();
-        if (!IsLoaded || !IsVisible || !InViewport || !ThemeVisuals.GetWindowActive(this))
-        {
-            _image.Present(null);
-            _wallpaper = null;
-        }
+        ClearHiddenImage();
         _status.Text = "";
+    }
+
+    internal void ClearHiddenImage()
+    {
+        if (!IsLoaded || !IsVisible || !InViewport || !ThemeVisuals.GetWindowActive(this)) Release();
     }
 
     protected override void Release()
     {
         _image.Present(null);
         _wallpaper = null;
+    }
+
+    private static bool IsGif(ReadOnlySpan<char> path)
+    {
+        int end = path.IndexOfAny('?', '#');
+        return (end < 0 ? path : path[..end]).EndsWith(".gif", StringComparison.OrdinalIgnoreCase);
     }
 
     private async Task RenderAsync(CancellationToken token)
@@ -152,7 +159,7 @@ internal sealed class MediaImageTile : TileWidget
             if (pet && !Context.Preview && Motion &&
                 (Tile.Get("petAction", "呼吸") != "静止" || Tile.Int("petFrames", 1) > 1)) _motion.Start();
 
-            bool gif = Tile.Kind == HomeTileKind.Gif || path.Split('?', '#')[0].EndsWith(".gif", StringComparison.OrdinalIgnoreCase);
+            bool gif = Tile.Kind == HomeTileKind.Gif || IsGif(path);
             if (gif && !Context.Preview && Motion && !Tile.Flag("gifPause"))
             {
                 var bytes = await TileResources.ReadAsync(path, token);

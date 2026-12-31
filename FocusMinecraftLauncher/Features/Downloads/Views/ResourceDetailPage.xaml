@@ -38,7 +38,7 @@
                             </Style>
                         </TextBlock.Style>
                     </TextBlock>
-                    <Grid DataContext="{Binding Gallery}" Visibility="{Binding Converter={StaticResource ObjectVisibility}}">
+                    <Grid x:Name="GalleryPanel" DataContext="{Binding Gallery}" Visibility="{Binding Converter={StaticResource ObjectVisibility}}">
                         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
                         <Grid Margin="0,0,0,8">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">

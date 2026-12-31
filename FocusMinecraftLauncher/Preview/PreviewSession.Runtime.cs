@@ -90,18 +90,24 @@ public sealed partial class PreviewSession
         NotifyTask(message, error);
         return message;
     }
-    public IReadOnlyList<string> GameFolders => (_configuration.ReadLauncher()["gameFolders"] as JsonArray)?.Select(n => LauncherConfiguration.Text(n)).Where(s => s.Length > 0).ToArray() ?? [];
+    public IReadOnlyList<string> GameFolders => (_configuration.ReadNode("gameFolders") as JsonArray)?.Select(n => LauncherConfiguration.Text(n)).Where(s => s.Length > 0).ToArray() ?? [];
     public DownloadSource FileSource
     {
         get
         {
-            var selected = LauncherConfiguration.Text(_configuration.ReadLauncher()["downloads"]?["fileDownloadSource"]);
+            var selected = _configuration.ReadText("downloads", "fileDownloadSource");
             return selected is "" or "自动选择" ? DownloadSource.Automatic : IsMirrorSource(selected) ? DownloadSource.BmclApi : DownloadSource.Official;
         }
     }
     /// <summary>仅用于支持选源的加载器列表查询；原版列表暂沿用核心的官方源入口。</summary>
-    public DownloadSource MetadataSource => LauncherConfiguration.Text(_configuration.ReadLauncher()["downloads"]?["versionListSource"]) == "自动选择"
-        ? DownloadSource.Automatic : IsMirrorSource(LauncherConfiguration.Text(_configuration.ReadLauncher()["downloads"]?["versionListSource"])) ? DownloadSource.BmclApi : DownloadSource.Official;
+    public DownloadSource MetadataSource
+    {
+        get
+        {
+            var source = _configuration.ReadText("downloads", "versionListSource");
+            return source == "自动选择" ? DownloadSource.Automatic : IsMirrorSource(source) ? DownloadSource.BmclApi : DownloadSource.Official;
+        }
+    }
     private static bool IsMirrorSource(string value)=>value.Contains("BMCLAPI")||value.StartsWith("优先使用镜像");
     public int DownloadConcurrency => DownloadRecovery.BatchConcurrency;
 
@@ -164,7 +170,7 @@ public sealed partial class PreviewSession
     {
         if (string.IsNullOrWhiteSpace(root)) return "";
         root = InstanceStore.NormalizeRoot(root);
-        return LauncherConfiguration.Text(_configuration.ReadLauncher()["resourceLinks"]?[root]?[kind]).Trim();
+        return LauncherConfiguration.Text(_configuration.ReadNode("resourceLinks", root, kind)).Trim();
     }
 
     /// <summary>把分离的 assets/libraries 以目录联接挂到游戏根目录；已存在的目录不覆盖。</summary>
@@ -341,7 +347,7 @@ public sealed partial class PreviewSession
     /// <summary>恢复上次扫描到的 Java，重启后自动选择仍能使用全盘扫描结果。</summary>
     private void LoadJavaScanCache()
     {
-        if (_configuration.ReadLauncher()["global"]?["javaScanCache"] is not JsonArray values) return;
+        if (_configuration.ReadNode("global", "javaScanCache") is not JsonArray values) return;
         List<FMCore.Java.JavaInfo> javas = [];
         foreach (JsonNode? item in values)
         {
@@ -1183,8 +1189,9 @@ public sealed partial class PreviewSession
             IReadOnlyList<string> unknownPlaceholders = [];
             try
             {
-            // 自动内存按“可选用的内存”计算，先释放启动器占用再读取，读数才反映真实可用量。
-            if (settings.GlobalMemory ? global.OptimizeMemory : settings.OptimizeMemory) RuntimeSupport.ReleaseLauncherMemory();
+            // 自动分配仍以此刻实际可用的物理内存为准，不预估后台回收量。
+            if (settings.GlobalMemory ? global.OptimizeMemory : settings.OptimizeMemory)
+                await RuntimeSupport.ReclaimBeforeLaunchAsync(token);
             var selectedLauncher = await RuntimeSupport.SelectCheckedLauncherAsync(instance, RequireLaunchAccount(account), settings, global,
                 token, javaCandidates, async java =>
                 {

@@ -51,14 +51,14 @@ public sealed class EasyTierMultiplayerService(LauncherConfiguration configurati
     {
         get
         {
-            var count = LauncherConfiguration.Number(configuration.ReadLauncher()["multiplayer"]?["maxPlayers"], RoomInvitation.DefaultPlayers);
+            var count = LauncherConfiguration.Number(configuration.ReadNode("multiplayer", "maxPlayers"), RoomInvitation.DefaultPlayers);
             return count is >= RoomInvitation.MinimumPlayers and <= RoomInvitation.MaximumPlayers && count == Math.Truncate(count)
                 ? (int)count : RoomInvitation.DefaultPlayers;
         }
     }
-    public string SharedNode => LauncherConfiguration.Text(configuration.ReadLauncher()["multiplayer"]?["sharedNode"]).Trim();
-    public string SharedNodeNetworkName => LauncherConfiguration.Text(configuration.ReadLauncher()["multiplayer"]?["sharedNodeNetworkName"]).Trim();
-    public string SharedNodePassword => LauncherConfiguration.Text(configuration.ReadLauncher()["multiplayer"]?["sharedNodePassword"]);
+    public string SharedNode => configuration.ReadText("multiplayer", "sharedNode").Trim();
+    public string SharedNodeNetworkName => configuration.ReadText("multiplayer", "sharedNodeNetworkName").Trim();
+    public string SharedNodePassword => configuration.ReadText("multiplayer", "sharedNodePassword");
     public void PreventStart(bool value) { _preventStart = value; Publish(); }
 
     public Task InstallComponentsAsync()
@@ -181,7 +181,7 @@ public sealed class EasyTierMultiplayerService(LauncherConfiguration configurati
     public RoomInvitation ReadInvitation(string invitation)
     {
         var room = RoomInvitation.Parse(invitation);
-        if (configuration.ReadLauncher()["multiplayer"]?["dissolvedRooms"] is JsonArray rooms
+        if (configuration.ReadNode("multiplayer", "dissolvedRooms") is JsonArray rooms
             && rooms.Any(value => LauncherConfiguration.Text(value) == room.RoomId))
             throw new FormatException("这个房间已解散，请向房主获取新的邀请信息。");
         return room;

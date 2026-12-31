@@ -27,7 +27,7 @@ public static class CommunitySource
 
     public static void Apply(LauncherConfiguration configuration)
     {
-        var name = LauncherConfiguration.Text(configuration.ReadLauncher()["downloads"]?["communitySource"]);
+        var name = configuration.ReadText("downloads", "communitySource");
         Current = name switch { OfficialName => Official, MirrorName => Mirror, _ => Automatic };
     }
 

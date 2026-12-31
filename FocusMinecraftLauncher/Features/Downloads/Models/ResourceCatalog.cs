@@ -324,7 +324,7 @@ public sealed class ResourceCatalog : IDisposable
             {
                 // 前置卡片只读取项目资料和图标，打开详情后再读取文件列表。
                 var project = await LoadProjectAsync(key);
-                project.LoadedImage ??= await RemoteArtwork.LoadAsync(project.IconUrl);
+                project.LoadedImage ??= await RemoteArtwork.LoadAsync(project.IconUrl, 160);
             }
             catch (Exception error) when (error is HttpRequestException or InvalidDataException or IOException or System.Threading.Tasks.TaskCanceledException)
             {
@@ -349,7 +349,7 @@ public sealed class ResourceCatalog : IDisposable
             var id = dependency.ProjectId ?? version?.ProjectId;
             if (id is null) return null;
             var project = await LoadProjectAsync(id);
-            project.LoadedImage ??= await RemoteArtwork.LoadAsync(project.IconUrl);
+            project.LoadedImage ??= await RemoteArtwork.LoadAsync(project.IconUrl, 160);
             if (dependency.ProjectId is null && dependency.VersionId is { } alias) _projects[alias] = project;
             return new(id, version?.VersionNumber ?? "按目标游戏选择兼容版本", dependency.DependencyType == "required",
                 version?.GameVersions.ToArray() ?? project.GameVersions ?? [],
@@ -371,7 +371,7 @@ public static class RemoteArtwork
     static RemoteArtwork() => Client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", Infrastructure.Runtime.CommunitySource.UserAgent);
 
     private static readonly object CacheGate = new();
-    private static readonly Dictionary<string, Task<ImageSource?>> Pending = [];
+    private static readonly Dictionary<(int Width, string Address), Task<ImageSource?>> Pending = [];
 
     /// <summary>一页列表会同时出现几十张缩略图，单独限流，不跟接口请求抢同一条通道。</summary>
     private static readonly SemaphoreSlim Slots = new(6, 6);
@@ -380,8 +380,8 @@ public static class RemoteArtwork
         await LoadAsync(address, DefaultEdge, token);
     public static async Task<ImageSource?> LoadAsync(string? address, int width, CancellationToken token = default)
     {
-        if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) || uri.Scheme != "https") return null;
-        var key = width + "|" + address;
+        if (string.IsNullOrEmpty(address)) return null;
+        var key = (Width: width, Address: address);
         Task<ImageSource?> load;
         lock (CacheGate)
         {
@@ -390,7 +390,8 @@ public static class RemoteArtwork
             if (!token.CanBeCanceled && Pending.TryGetValue(key, out var pending)) load = pending;
             else
             {
-                load = ReadImageAsync(uri, key, width, token);
+                if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) || uri.Scheme != "https") return null;
+                load = ReadImageAsync(uri, key, token);
                 if (!token.CanBeCanceled) Pending.Add(key, load);
             }
         }
@@ -403,8 +404,9 @@ public static class RemoteArtwork
         }
     }
 
-    private static async Task<ImageSource?> ReadImageAsync(Uri uri, string key, int width, CancellationToken token)
+    private static async Task<ImageSource?> ReadImageAsync(Uri uri, (int Width, string Address) key, CancellationToken token)
     {
+        int width = key.Width;
         try
         {
             // 磁盘保存的是原始响应，预览大图可沿用缩略图的文件。内存仍按解码尺寸区分。

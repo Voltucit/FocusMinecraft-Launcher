@@ -143,6 +143,22 @@ public sealed partial class PreviewSession
         Log(instance.Id + $"：文件检查发现缺失 {check.MissingFiles} 项，内容不符 {check.InvalidFiles} 项，校验声明不足 {check.UnverifiableFiles} 项，交由核心补全并校验。");
         // MetadataMissing 不是损坏；在线补全器正常返回即完成校验，不用同一份不足的本地声明再次拦截。
         var source = FileSource;
+        // 同名索引切换时，客户端与依赖已查过。资源补全器仍会校验索引、日志、全部资源和旧版映射。
+        var indexDirectory = Path.GetFullPath(Path.Combine(instance.Root, "assets", "indexes"));
+        if (check.Issues.All(issue => issue.Kind == GameFileIssueKind.MetadataMissing ||
+            (issue.Name == "assetIndex" && string.Equals(Path.GetDirectoryName(issue.FilePath), indexDirectory,
+                StringComparison.OrdinalIgnoreCase))))
+        {
+            var resources = await DownloadRecovery.BatchAsync(DownloadConcurrency, threads =>
+                new GameResourceCompleter(instance.Id, instance.Root, threads)
+                { Source = source, GameDirectory = instance.GameDirectory }.CompleteAsync(
+                    p => Report(task, "补全并校验资源：" + p.Message, p.Download), token),
+                token, message => Report(task, message));
+            token.ThrowIfCancellationRequested();
+            Log(instance.Id + $"：资源索引与资源校验完成，共 {resources.TotalFiles} 个文件，下载 {resources.DownloadedFiles} 个，复用 {resources.ReusedFiles} 个。");
+            return;
+        }
+
         var completed = await DownloadRecovery.BatchAsync(DownloadConcurrency, threads =>
             new GameFileCompleter(instance.Id, instance.Root, threads, targetArchitecture: targetArchitecture)
             { Source = source, GameDirectory = instance.GameDirectory, ReuseIncompleteLegacyLibraries = true }.CompleteAsync(p =>

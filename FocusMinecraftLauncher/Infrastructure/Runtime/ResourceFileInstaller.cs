@@ -63,9 +63,10 @@ public static class ResourceFileInstaller
                 var temporary=Path.Combine(staging,staged.Count+".bin");staged[item.RelativePath]=temporary;
                 downloads.Add(client.CreateDownloadRequest(item.File, temporary));
             }
+            var downloadStage = downloads.Count > 1 ? "下载资源与必需前置" : "下载资源";
             Task<IReadOnlyList<DownloadResult>> DownloadAsync(CancellationToken ct) =>
                 DownloadRecovery.BatchAsync(concurrency, threads =>
-                    FileDownloader.DownloadManyAsync(downloads, threads, progress => report("下载资源与必需前置", progress), ct),
+                    FileDownloader.DownloadManyAsync(downloads, threads, progress => report(downloadStage, progress), ct),
                     ct, message => report(message, null));
             var results = task == null ? await DownloadAsync(token) : await task.RunResourceBatchAsync(DownloadAsync, token);
             foreach (var result in results) recordSource?.Invoke(result.SourceHost);

@@ -164,6 +164,13 @@ public partial class WallpaperBackground : UserControl
             VideoLayer.Close(); VideoLayer.Source = null; VideoLayer.Visibility = Visibility.Collapsed;
             if (string.IsNullOrWhiteSpace(source) || string.IsNullOrWhiteSpace(kind))
             { ImageLayer.Source = null; ImageLayer.Visibility = Visibility.Collapsed; return; }
+            if (IsBackgroundHidden)
+            {
+                _releasedForBackground = true;
+                ImageLayer.Source = null;
+                ImageLayer.Visibility = Visibility.Collapsed;
+                return;
+            }
             if (StaticMode)
             {
                 var frame = await ReadStaticFrameAsync(kind, source, preview, project, token);
@@ -211,7 +218,11 @@ public partial class WallpaperBackground : UserControl
         }
         finally
         {
-            if (ReferenceEquals(_load, cancellation)) _load = null;
+            if (ReferenceEquals(_load, cancellation))
+            {
+                _load = null;
+                if (revision == _revision) UpdateMemoryManagement();
+            }
             cancellation.Dispose();
         }
     }

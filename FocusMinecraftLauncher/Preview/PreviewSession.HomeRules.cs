@@ -47,7 +47,7 @@ public sealed partial class PreviewSession
     {
         try
         {
-            var saved = _configuration.ReadLauncher()["appearance"]?["homeSwitch"];
+            var saved = _configuration.ReadNode("appearance", "homeSwitch");
             HomeRulesEnabled = saved?["enabled"]?.GetValue<bool>() == true;
             if (saved?["rules"] is JsonArray list)
                 HomeRules = list.Take(64).Select(item=>item?.Deserialize<HomeRule>(JsonSerializerOptions.Web))

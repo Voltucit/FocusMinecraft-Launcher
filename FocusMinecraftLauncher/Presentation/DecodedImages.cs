@@ -8,20 +8,26 @@ internal enum ImageArea { Home, Community, LocalSkin, OnlineSkin, Wallpaper, Pac
 internal static class DecodedImages
 {
     private const long MiB = 1024 * 1024;
-    private sealed record Entry(object Value, long Bytes, long Expires, long Used);
-    private static readonly Dictionary<(ImageArea Area, object Key), Entry> Items = [];
+    private readonly record struct Entry((ImageArea Area, object Key) Key, object Image, long Bytes, long Expires);
+    private static readonly Dictionary<(ImageArea Area, object Key), LinkedListNode<Entry>> Items = [];
+    // 队首最久未使用，命中只移动原有节点。大幅缩减预算时无需反复扫描整个缓存。
+    private static readonly LinkedList<Entry> Recent = new();
     private static readonly SemaphoreSlim Slots = new(3);
     private static readonly SemaphoreSlim EconomySlot = new(1);
     private static volatile bool _economy;
     private static long _budget = 80 * MiB;
     private static long _bytes;
 
-    internal static void SetPolicy(bool lowPower, bool playing, bool hidden)
+    internal static void SetPolicy(bool lowPower, bool playing, bool hidden, long availableBytes, bool pressure)
     {
-        _economy = lowPower || playing || hidden;
+        _economy = lowPower || playing || hidden || pressure;
+        // 每 256 MiB 可用物理内存分配 4 MiB，按窗口状态再限制上限，避免微小波动反复淘汰。
+        var cap = hidden ? 4 : playing ? 12 : lowPower ? 32 : 80;
+        if (pressure) cap = Math.Min(cap, 12);
+        var budget = Math.Clamp(availableBytes / (256 * MiB) * 4, 4, cap) * MiB;
         lock (Items)
         {
-            _budget = (hidden ? 8 : playing ? 16 : lowPower ? 32 : 80) * MiB;
+            _budget = budget;
             TrimLocked();
         }
     }
@@ -44,15 +50,18 @@ internal static class DecodedImages
     {
         lock (Items)
         {
-            if (!Items.TryGetValue((area, key), out var item)) return null;
-            var now = Environment.TickCount64;
-            if (item.Expires <= now)
+            if (!Items.TryGetValue((area, key), out var node)) return null;
+            if (node.Value.Expires <= Environment.TickCount64)
             {
-                Remove((area, key));
+                Remove(node);
                 return null;
             }
-            Items[(area, key)] = item with { Used = now };
-            return item.Value as T;
+            if (node != Recent.Last)
+            {
+                Recent.Remove(node);
+                Recent.AddLast(node);
+            }
+            return node.Value.Image as T;
         }
     }
 
@@ -63,69 +72,62 @@ internal static class DecodedImages
         var size = (long)image.PixelWidth * image.PixelHeight * Math.Max(4, (image.Format.BitsPerPixel + 7) / 8) + extraBytes;
         lock (Items)
         {
-            Remove((area, key));
+            if (Items.TryGetValue((area, key), out var previous)) Remove(previous);
             if (size > _budget) return;
-            var now = Environment.TickCount64;
-            Items.Add((area, key), new(value ?? image, size, now + minutes * 60000L, now));
+            var entry = new Entry((area, key), value ?? image, size, Environment.TickCount64 + minutes * 60000L);
+            Items.Add(entry.Key, Recent.AddLast(entry));
             _bytes += size;
             TrimLocked();
         }
     }
 
-    private static void Remove((ImageArea Area, object Key) key)
+    private static void Remove(LinkedListNode<Entry> node)
     {
-        if (Items.Remove(key, out var entry)) _bytes -= entry.Bytes;
-    }
-
-    private static long EffectiveBudget()
-    {
-        var memory = GC.GetGCMemoryInfo();
-        var pressure = memory.HighMemoryLoadThresholdBytes > 0 &&
-            memory.MemoryLoadBytes >= memory.HighMemoryLoadThresholdBytes * .85;
-        return pressure ? Math.Min(12 * MiB, _budget) : _budget;
+        Items.Remove(node.Value.Key);
+        Recent.Remove(node);
+        _bytes -= node.Value.Bytes;
     }
 
     internal static (long Used, long Limit) Usage()
     {
-        lock (Items) return (_bytes, EffectiveBudget());
+        lock (Items) return (_bytes, _budget);
     }
 
     private static void TrimLocked()
     {
-        long limit = EffectiveBudget();
-        while (_bytes > limit || Items.Count > 512)
-            Remove(Items.MinBy(pair => pair.Value.Used).Key);
+        while ((_bytes > _budget || Items.Count > 512) && Recent.First is { } oldest)
+            Remove(oldest);
     }
 
-    internal static void Maintain()
-    {
-        lock (Items)
-        {
-            if (Items.Count == 0) return;
-            long now = Environment.TickCount64;
-            foreach (var key in Items.Where(pair => pair.Value.Expires <= now).Select(pair => pair.Key).ToArray())
-                Remove(key);
-            TrimLocked();
-        }
-    }
+    internal static void Maintain() => Trim(maximum: long.MaxValue);
 
     internal static void Trim(ImageArea? area = null, long maximum = 0)
     {
         lock (Items)
         {
             var now = Environment.TickCount64;
-            long kept = 0;
-            foreach (var pair in Items.Where(p => area == null || p.Key.Area == area)
-                         .OrderByDescending(p => p.Value.Used).ToArray())
+            for (var node = Recent.Last; node != null;)
             {
-                if (pair.Value.Expires <= now || kept + pair.Value.Bytes > maximum) Remove(pair.Key);
-                else kept += pair.Value.Bytes;
+                var previous = node.Previous;
+                var entry = node.Value;
+                if (area == null || entry.Key.Area == area)
+                {
+                    if (entry.Expires <= now || entry.Bytes > maximum) Remove(node);
+                    else maximum -= entry.Bytes;
+                }
+                node = previous;
             }
         }
     }
 
     internal static long Size(ImageArea area)
     {
-        lock (Items) return Items.Where(pair => pair.Key.Area == area).Sum(pair => pair.Value.Bytes);
+        lock (Items)
+        {
+            long bytes = 0;
+            foreach (var entry in Recent)
+                if (entry.Key.Area == area) bytes += entry.Bytes;
+            return bytes;
+        }
     }
 }

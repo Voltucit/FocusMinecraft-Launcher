@@ -46,7 +46,7 @@ public sealed class WallpaperChoiceViewModel : ObservableObject
         _previewPath = preview;
     }
 
-    private int _generation;
+    private volatile int _generation;
     private bool _idle;
 
     internal void SetIdle(bool idle)
@@ -67,12 +67,13 @@ public sealed class WallpaperChoiceViewModel : ObservableObject
         {
             var image = await DecodedImages.DecodeAsync(() =>
             {
+                if (generation != _generation) return null;
                 var info = new FileInfo(path);
                 var key = (path, info.LastWriteTimeUtc.Ticks, info.Length);
                 if (DecodedImages.Get<System.Windows.Media.Imaging.BitmapSource>(ImageArea.Wallpaper, key) is { } cached) return cached;
                 using var stream = File.OpenRead(path);
                 var result = BackgroundImageStore.Decode(stream, 256);
-                DecodedImages.Put(ImageArea.Wallpaper, key, result);
+                if (generation == _generation) DecodedImages.Put(ImageArea.Wallpaper, key, result);
                 return result;
             });
             if (generation != _generation) return;

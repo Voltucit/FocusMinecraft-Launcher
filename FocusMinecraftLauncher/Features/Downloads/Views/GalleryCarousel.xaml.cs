@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using FocusMinecraftLauncher.Features.Downloads.ViewModels;
+using FocusMinecraftLauncher.Presentation.Controls;
 
 namespace FocusMinecraftLauncher.Features.Downloads.Views;
 
@@ -19,7 +20,14 @@ public partial class GalleryCarousel : UserControl
         DataContextChanged += (_, _) => UpdateViewer();
     }
 
-    private void UpdateViewer() => SetViewer(IsLoaded && IsVisible ? DataContext as GalleryPreviewViewModel : null);
+    protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        if (e.Property == ThemeVisuals.WindowActiveProperty && IsLoaded) UpdateViewer();
+    }
+
+    private void UpdateViewer() => SetViewer(IsLoaded && IsVisible && ThemeVisuals.GetWindowActive(this)
+        ? DataContext as GalleryPreviewViewModel : null);
 
     private void SetViewer(GalleryPreviewViewModel? gallery)
     {

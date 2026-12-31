@@ -199,6 +199,16 @@ public static class RuntimeSupport
         };
         return value.ToString("0.##", CultureInfo.InvariantCulture) + " " + unit;
     }
+    // 定期维护和窗口状态变化时才采样，避免在每次图片命中或写入时查询系统。
+    internal static (long AvailableBytes, bool Pressure) MemoryPressure()
+    {
+        var state = new MemoryStatus { Length = (uint)Marshal.SizeOf<MemoryStatus>() };
+        if (GlobalMemoryStatusEx(ref state))
+            return ((long)state.AvailablePhysical, state.Load >= 85 || state.AvailablePhysical <= 1024UL * 1024 * 1024);
+        var gc = GC.GetGCMemoryInfo();
+        return (long.MaxValue, gc.HighMemoryLoadThresholdBytes > 0 && gc.MemoryLoadBytes >= gc.HighMemoryLoadThresholdBytes);
+    }
+
     public static (double Total, double Available) Memory()
     {
         var state = new MemoryStatus { Length = (uint)Marshal.SizeOf<MemoryStatus>() };
@@ -248,6 +258,20 @@ public static class RuntimeSupport
         }
         catch (Exception) { return false; }
     }
+    // 自动回收只在堆较大或物理内存紧张时请求一次，避免每次启动都等待终结器。
+    internal static Task ReclaimBeforeLaunchAsync(CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        const long mb = 1024 * 1024;
+        var heap = GC.GetTotalMemory(false);
+        if (heap < 64 * mb) return Task.CompletedTask;
+        var state = new MemoryStatus { Length = (uint)Marshal.SizeOf<MemoryStatus>() };
+        if (heap < 256 * mb && (!GlobalMemoryStatusEx(ref state) || state.Load < 80))
+            return Task.CompletedTask;
+
+        return Task.Run(() => GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, blocking: false), token);
+    }
+
     public static void ReleaseLauncherMemory() { GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); }
 
     /// <summary>仅在手动释放时请求 Windows 缩减当前进程的工作集。启动游戏前仍只做托管回收。</summary>

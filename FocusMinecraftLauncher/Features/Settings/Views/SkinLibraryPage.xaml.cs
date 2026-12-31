@@ -53,7 +53,7 @@ public partial class SkinLibraryPage : UserControl
         }
         if (_watcher != null) return;
         _favorites.Clear();
-        if (Configuration.ReadLauncher()["appearance"]?["favoriteSkins"] is JsonArray favorites)
+        if (Configuration.ReadNode("appearance", "favoriteSkins") is JsonArray favorites)
             foreach (var item in favorites)
                 if (LauncherConfiguration.Text(item) is { Length: > 0 } name) _favorites.Add(name);
         Reload();

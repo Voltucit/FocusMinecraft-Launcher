@@ -12,40 +12,38 @@ public partial class WallpaperBackground
     private bool _releasedForBackground;
     private bool IsBackgroundHidden => !IsVisible || _owner?.WindowState == WindowState.Minimized;
 
+    private bool CanReleaseBackground => IsLoaded && (IsBackgroundHidden
+        ? ImageLayer.Source != null || VideoLayer.Source != null || _web != null || _load != null
+        : GameRunning && !StaticMode && !_releasedForBackground && (VideoLayer.Source != null || _web != null));
+
     private void UpdateMemoryManagement()
     {
-        bool resume = !IsBackgroundHidden && (!GameRunning || (_releasedForBackground && ImageLayer.Source == null));
-        if (!IsLoaded || resume || StaticMode)
+        if (IsLoaded && !IsBackgroundHidden && _releasedForBackground &&
+            (!GameRunning || ImageLayer.Source == null || StaticMode))
         {
-            _backgroundReleaseTimer.Stop();
-            if (IsLoaded && resume && !StaticMode && _releasedForBackground)
-            {
-                _releasedForBackground = false;
-                _appliedKey = "";
-                QueueApply();
-            }
-            return;
+            _releasedForBackground = false;
+            _appliedKey = "";
+            QueueApply();
         }
-        if (!_releasedForBackground && !_backgroundReleaseTimer.IsEnabled
-            && (_web != null || VideoLayer.Source != null || _load != null))
-            _backgroundReleaseTimer.Start();
+        if (!CanReleaseBackground) _backgroundReleaseTimer.Stop();
+        else if (!_backgroundReleaseTimer.IsEnabled) _backgroundReleaseTimer.Start();
     }
 
-    /// <summary>短暂切换只暂停。持续隐藏或游戏运行时先准备静态画面，再释放播放器。</summary>
+    /// <summary>短暂切换只暂停。持续隐藏时不保留大图，游戏运行且窗口可见时保留静态画面。</summary>
     private async void ReleaseBackgroundPlayback(object? sender, EventArgs e)
     {
         _backgroundReleaseTimer.Stop();
-        if (!IsLoaded || (!IsBackgroundHidden && !GameRunning) || StaticMode || _releasedForBackground
-            || (_web == null && VideoLayer.Source == null && _load == null)) return;
+        if (!CanReleaseBackground) return;
         int revision = _revision;
         try
         {
-            var frame = await ReadStaticFrameAsync(Kind.Trim().ToLowerInvariant(), SourcePath, PreviewPath,
-                ProjectPath, CancellationToken.None);
-            if (!IsCurrent(revision, CancellationToken.None) || _releasedForBackground || StaticMode) return;
-            // 游戏仍在运行且窗口可见时，没有预览图就保留暂停的原画面。
-            if (!IsBackgroundHidden && (!GameRunning || frame == null)) return;
-            if (_web == null && VideoLayer.Source == null && _load == null) return;
+            // 托盘和最小化状态无需再为即将释放的壁纸解码一张预览图。
+            var frame = IsBackgroundHidden ? null :
+                await ReadStaticFrameAsync(Kind.Trim().ToLowerInvariant(), SourcePath, PreviewPath,
+                    ProjectPath, CancellationToken.None);
+            if (!IsCurrent(revision, CancellationToken.None) || !CanReleaseBackground) return;
+            if (IsBackgroundHidden) frame = null;
+            else if (frame == null) return;
 
             _releasedForBackground = true;
             ++_revision;

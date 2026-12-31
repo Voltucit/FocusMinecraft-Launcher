@@ -73,8 +73,7 @@ public partial class HomeTileLibrary : UserControl
     private void EnsureEntries()
     {
         if (_entries != null) return;
-        var appearance = Configuration?.ReadLauncher()["appearance"] as JsonObject;
-        var state = appearance?["homeEditor"] as JsonObject;
+        var state = Configuration?.ReadNode("appearance", "homeEditor") as JsonObject;
         IEnumerable<string> Read(string key) => (state?[key] as JsonArray ?? [])
             .Take(64).Select(n => LauncherConfiguration.Text(n)).Where(s => s.Length is > 0 and <= 32).Distinct();
         var starred = Read("favorites").ToHashSet(StringComparer.Ordinal);

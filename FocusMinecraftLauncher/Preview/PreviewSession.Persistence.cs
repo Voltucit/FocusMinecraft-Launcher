@@ -29,6 +29,7 @@ public sealed partial class PreviewSession
     private IReadOnlyList<HomeTile>? _homeTiles;
     private bool _showLauncherUpdates = true, _showGameUpdates = true;
     private static readonly JsonSerializerOptions AccountJson = new() { PropertyNameCaseInsensitive = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+    internal bool ShowModDependencyPrompt => _configuration.ShowModDependencyPrompt;
     public string ConfigurationMessage => _configuration.Status;
     public bool HasConfigurationMessage => ConfigurationMessage.Length > 0;
     public bool IsAuthenticating { get => _authenticating; private set => Set(ref _authenticating, value); }
@@ -157,14 +158,14 @@ public sealed partial class PreviewSession
     private static string ThemeLabel(string key) => key switch { "SoftUI" => UiTheme.SoftThemeName, "MinimalistFlat" => UiTheme.FlatThemeName, _ => UiTheme.GlassThemeName };
     private double ReadThemeTransparency(string theme)
     {
-        var root = _configuration.ReadLauncher();
-        return Math.Clamp(LauncherConfiguration.Number(root["appearance"]?["themes"]?[ThemeKey(theme)]?["glassTransparency"], 50), 0, 100);
+        var settings = _configuration.ReadNode("appearance", "themes", ThemeKey(theme));
+        return Math.Clamp(LauncherConfiguration.Number(settings?["glassTransparency"], 50), 0, 100);
     }
 
     /// <summary>主窗口构建前恢复配置；Microsoft 条目只恢复资料，认证成功后才标记为可用。</summary>
     private void RestoreConfiguration()
     {
-        var root = _configuration.ReadLauncher();
+        var root = _configuration.ReadSections("appearance", "global", "selection", "incompleteInstallations");
         _theme = ThemeLabel(LauncherConfiguration.Text(root["appearance"]?["theme"], "Glass"));
         _homeLayout = LauncherConfiguration.Text(root["appearance"]?["homeLayout"]) switch { "Minimal" => HomeLayout.Minimal, "Centered" => HomeLayout.Centered, "Custom" => HomeLayout.Custom, _ => HomeLayout.Classic };
         _homeAnimationFps = NormalizeFps((int)LauncherConfiguration.Number(root["appearance"]?["homeAnimationFps"], 30));
@@ -193,7 +194,7 @@ public sealed partial class PreviewSession
         _lowPowerMode = LauncherConfiguration.Boolean(root["appearance"]?["lowPowerMode"], false);
         _startupAnimation = LauncherConfiguration.ReadStartupAnimation(root["appearance"]);
         _hideBarBackgrounds = LauncherConfiguration.Boolean(root["appearance"]?["hideBarBackgrounds"], false);
-        _glassTransparency = ReadThemeTransparency(_theme);
+        _glassTransparency = Math.Clamp(LauncherConfiguration.Number(root["appearance"]?["themes"]?[ThemeKey(_theme)]?["glassTransparency"], 50), 0, 100);
         RestorePersonalization(root);
         RestoreFlatAppearance(root);
         RestoreSoftAppearance(root);

@@ -13,9 +13,17 @@ namespace FocusMinecraftLauncher.Preview;
 
 public sealed partial class PreviewSession
 {
-    /// <summary>确认目标、版本与必需依赖后下载；不会覆盖来源不明的现有文件。</summary>
+    internal bool ShouldDownloadDependencies(ResourceFileItem file) =>
+        file.IsModpack || file.Section != DownloadSection.Mods || _configuration.AutoDownloadRequiredModDependencies;
+
+    /// <summary>直接下载与二次确认共用此入口，入队时确定是否递归下载必需前置。</summary>
     public void DownloadResource(ResourceFileItem file, PreviewInstance? instance)
     {
+        if (file.IsCurseForge)
+        {
+            DownloadCurseForgeResource(file, instance);
+            return;
+        }
         if (file.DownloadFile == null || file.CoreVersion == null) throw new InvalidOperationException("这个文件没有可用下载信息。");
         var pack = file.IsModpack;
         if (!pack && instance == null) throw new InvalidOperationException("请先选择目标游戏。");
@@ -27,7 +35,7 @@ public sealed partial class PreviewSession
             return;
         }
         QueueModrinthResource(instance!, file.FileName, string.Join(" / ", file.GameVersions),
-            (_, _) => Task.FromResult((file.CoreVersion!, file.DownloadFile!)));
+            (_, _) => Task.FromResult((file.CoreVersion!, file.DownloadFile!)), ShouldDownloadDependencies(file));
     }
 
     private void EnsureResourceTargetIdle(PreviewInstance instance)
@@ -38,7 +46,8 @@ public sealed partial class PreviewSession
     }
 
     private PreviewTask QueueModrinthResource(PreviewInstance selected, string taskName, string detail,
-        Func<ModrinthClient, CancellationToken, Task<(ModrinthVersion Version, ModrinthFile File)>> selectFile)
+        Func<ModrinthClient, CancellationToken, Task<(ModrinthVersion Version, ModrinthFile File)>> selectFile,
+        bool includeRequiredDependencies = true)
     {
         EnsureResourceTargetIdle(selected);
         return Enqueue(PreviewTaskKind.Resource, taskName, detail, selected.Root, selected.Id, async (task, token) =>
@@ -72,7 +81,10 @@ public sealed partial class PreviewSession
                         && (incompatible.VersionId!=null?pair.Value.VersionId==incompatible.VersionId:pair.Value.ProjectId==incompatible.ProjectId));
                     if(conflict.Value!=null)throw new InvalidDataException(project.Title+" 与已安装资源 "+conflict.Value.Name+" 不兼容，请先在 Mod 管理中处理。");
                 }
-                foreach (var dependency in version.Dependencies.Where(d => d.DependencyType == "required"))
+                var required = includeRequiredDependencies
+                    ? version.Dependencies.Where(d => d.DependencyType == "required")
+                    : [];
+                foreach (var dependency in required)
                 {
                     ModrinthVersion dependencyVersion;
                     if (dependency.VersionId != null) dependencyVersion = await DownloadRecovery.ReadAsync(() => client.GetVersionAsync(dependency.VersionId, token), token);
@@ -120,11 +132,11 @@ public sealed partial class PreviewSession
                 datapackFolder = Path.Combine(dialog.FolderName, "datapacks");
             }
             var files=new List<ResourceInstallFile>();
+            var format = _configuration.ReadText("downloads", "fileNameFormat", "原文件名");
             foreach (var item in installs)
             {
                 var directory = item.Version.Loaders.Contains("datapack") || item.Project.ProjectType == "datapack" ? datapackFolder!
                     : Path.Combine(selected.GameDirectory, item.Project.ProjectType switch { "resourcepack" => "resourcepacks", "shader" => "shaderpacks", _ => "mods" });
-                var format = LauncherConfiguration.Text(_configuration.ReadLauncher()["downloads"]?["fileNameFormat"], "原文件名");
                 var name = format switch { "资源名称 + 版本号" => item.Project.Title + "-" + item.Version.VersionNumber + Path.GetExtension(item.File.Filename), "译名 + 原文件名" or "资源名称 + 原文件名" => "[" + item.Project.Title + "] " + item.File.Filename, _ => item.File.Filename };
                 name = string.Join("_", name.Split(Path.GetInvalidFileNameChars()));
                 _ = ModpackArchive.SafePath(selected.GameDirectory,Path.GetRelativePath(selected.GameDirectory,Path.Combine(directory,name)));
@@ -159,6 +171,7 @@ public sealed partial class PreviewSession
         if (file.Section == DownloadSection.Mods && file.Loaders.Length > 0 && !file.Loaders.Contains(instance.Loader, StringComparer.OrdinalIgnoreCase))
             throw new InvalidOperationException("所选文件不支持目标加载器，请选择其他文件。");
         EnsureResourceTargetIdle(instance);
+        var includeRequiredDependencies = ShouldDownloadDependencies(file);
         var root = instance.Root;
         var targetId = instance.Id;
         if(Tasks.Any(t=>t.IsActive&&t.Kind==PreviewTaskKind.Resource&&t.Name==file.FileName&&t.Root==root&&t.InstanceId==targetId))throw new InvalidOperationException("这个文件已加入下载列表。");
@@ -171,7 +184,7 @@ public sealed partial class PreviewSession
             var visited=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var downloads = new List<DownloadRequest>();
             var dependencyChoices = new Dictionary<long, CurseForgeFile>();
-            Report(task, "解析资源与必需前置");
+            Report(task, includeRequiredDependencies ? "解析资源与必需前置" : "解析资源");
             while(pending.Count>0)
             {
                 token.ThrowIfCancellationRequested();
@@ -181,6 +194,7 @@ public sealed partial class PreviewSession
                 var destination=ModpackArchive.SafePath(selected.GameDirectory,relative);
                 Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
                 downloads.Add(CurseForgeRequest(item, destination));
+                if (!includeRequiredDependencies) continue;
                 foreach(var dependency in item.CurseForgeDependencies?.Where(item=>item.Required)??[])
                 {
                     if (!dependencyChoices.TryGetValue(dependency.ModId, out var best))
@@ -193,9 +207,10 @@ public sealed partial class PreviewSession
                     pending.Enqueue(CurseForgeItem(dependency.ModId,best,item.Section));
                 }
             }
+            var downloadStage = downloads.Count > 1 ? "下载资源与必需前置" : "下载资源";
             var completedDownloads = await task.RunResourceBatchAsync(ct =>
                 DownloadRecovery.BatchAsync(DownloadConcurrency, threads =>
-                    FileDownloader.DownloadManyAsync(downloads, threads, p => Report(task, "下载资源与必需前置", p), ct),
+                    FileDownloader.DownloadManyAsync(downloads, threads, p => Report(task, downloadStage, p), ct),
                     ct, message => Report(task, message)), token);
             foreach (var result in completedDownloads) task.RecordDownloadHost(result.SourceHost);
         });

@@ -23,7 +23,7 @@ public sealed partial class PreviewSession
         if (_checkingSkinLoader || account.IsOnline || instance != CurrentInstance ||
             !instance.SupportsMods || string.IsNullOrWhiteSpace(instance.Version) ||
             string.IsNullOrWhiteSpace(instance.GameDirectory) || InstallingSkinLoader(instance)) return;
-        if (!manual && LauncherConfiguration.Boolean(_configuration.ReadLauncher()[SkipSkinLoaderPrompt])) return;
+        if (!manual && LauncherConfiguration.Boolean(_configuration.ReadNode(SkipSkinLoaderPrompt))) return;
 
         _checkingSkinLoader = true;
         var directory = instance.GameDirectory;

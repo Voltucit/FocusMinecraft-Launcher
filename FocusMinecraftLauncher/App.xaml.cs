@@ -35,12 +35,10 @@ public partial class App : Application
         {if(e.Args[index]=="--launch-instance")RequestedLaunchId=e.Args[++index];else if(e.Args[index]=="--launch-root")RequestedLaunchRoot=e.Args[++index];}
 
         Configuration = await LauncherConfiguration.OpenAsync();
-        var settings = Configuration.ReadLauncher();
-        var appearance = settings["appearance"];
-        var animation = LauncherConfiguration.ReadStartupAnimation(appearance);
+        var animation = Configuration.StartupAnimation;
         StartupWindow? startup = null;
         if (animation != StartupAnimationMode.Off && SystemParameters.ClientAreaAnimation
-            && LauncherConfiguration.Boolean(appearance?["animationsEnabled"], true))
+            && Configuration.ReadFlag("appearance", "animationsEnabled", true))
         {
             startup = new StartupWindow(animation);
             MainWindow = startup;
@@ -54,7 +52,7 @@ public partial class App : Application
         FMCore.Downloads.FileDownloader.UserAgent = Infrastructure.Runtime.CommunitySource.UserAgent;
         // 中文名默认开启，设置里关掉后本次启动不再请求 MC 百科。
         Infrastructure.Runtime.WikiNameService.Enabled =
-            LauncherConfiguration.Boolean(settings["downloads"]?["wikiNames"], true);
+            Configuration.ReadFlag("downloads", "wikiNames", true);
         if (updateError.Length > 0) Configuration.ReportNotice(updateError);
         Updates = new(Configuration);
         BackgroundImages = new BackgroundImageStore(Configuration.ConfigDirectory);

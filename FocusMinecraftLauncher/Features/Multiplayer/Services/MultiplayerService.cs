@@ -18,7 +18,7 @@ public sealed class MultiplayerService : ObservableObject, IDisposable
     public MultiplayerService(LauncherConfiguration configuration)
     {
         _configuration = configuration;
-        var settings = configuration.ReadLauncher()["multiplayer"] as System.Text.Json.Nodes.JsonObject;
+        var settings = configuration.ReadNode("multiplayer") as System.Text.Json.Nodes.JsonObject;
         Mode = LauncherConfiguration.Text(settings?["backend"]).Equals(EasyTierMode, StringComparison.OrdinalIgnoreCase)
             ? EasyTierMode : TerracottaMode;
         _terracotta = new();

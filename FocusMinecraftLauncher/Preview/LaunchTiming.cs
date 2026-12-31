@@ -41,8 +41,7 @@ public sealed partial class PreviewSession
 
     internal IReadOnlyList<LaunchTimingSample> GetLaunchTimings(PreviewInstance instance)
     {
-        if (_configuration.ReadLauncher()[LaunchTimingKey] is not JsonObject groups
-            || groups[InstanceStore.Key(instance.Root, instance.Id)] is not JsonArray samples)
+        if (_configuration.ReadNode(LaunchTimingKey, InstanceStore.Key(instance.Root, instance.Id)) is not JsonArray samples)
             return [];
 
         try

@@ -174,7 +174,7 @@ public sealed class InstanceContentViewModel : ObservableObject, IDisposable
                 if (!Directory.Exists(directory)) return (options, rows);
 
                 var displayStyle = kind == InstanceContentKind.Mod
-                    ? Infrastructure.Configuration.LauncherConfiguration.Text(configuration.ReadLauncher()["downloads"]?["modManagementStyle"])
+                    ? configuration.ReadText("downloads", "modManagementStyle")
                     : "";
                 var origins = options.ResourcesFor(Instance);
                 foreach (var file in new DirectoryInfo(directory).EnumerateFiles())

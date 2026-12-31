@@ -4,6 +4,7 @@ using FocusMinecraftLauncher.Features.Accounts.ViewModels;
 using FocusMinecraftLauncher.Features.Downloads.ViewModels;
 using FocusMinecraftLauncher.Features.Home.Models;
 using FocusMinecraftLauncher.Features.Home.Views;
+using FocusMinecraftLauncher.Infrastructure.Runtime;
 using FocusMinecraftLauncher.Navigation;
 using FocusMinecraftLauncher.Presentation;
 
@@ -16,6 +17,7 @@ public partial class MainWindow
     private readonly Dictionary<MainPage, long> _leftAt = [];
     private readonly Dictionary<MainPage, object> _retainedModels = [];
     private MainPage? _presentedPage;
+    private long _nextPressureCollection;
     private (bool LowPower, bool Playing, bool Hidden)? _resourcePolicy;
 
     private void WindowVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e) => UpdateResourcePolicy();
@@ -25,10 +27,29 @@ public partial class MainWindow
         var hidden = !IsVisible || WindowState == WindowState.Minimized;
         var policy = (Session.LowPowerMode, Session.GameRunning, hidden);
         if (_resourcePolicy == policy) return;
+        var enteringGame = policy.GameRunning && _resourcePolicy?.Playing != true;
         _resourcePolicy = policy;
-        DecodedImages.SetPolicy(Session.LowPowerMode, Session.GameRunning, hidden);
+        UpdateCacheBudget(hidden);
+        if (_presentedPage == MainPage.Settings && _settings != null)
+            foreach (var choice in _settings.VisibleWallpapers) choice.SetIdle(hidden);
         SystemSampler.SetPower(Session.LowPowerMode, Session.GameRunning);
         TilePulse.UpdateRate();
+        if (enteringGame)
+        {
+            // 等启动进度、主页切换和绑定更新完成后，再回收已离开的页面。
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (_maintenance.IsEnabled && Session.GameRunning) MaintainPages(null, EventArgs.Empty);
+            }, DispatcherPriority.ContextIdle);
+        }
+    }
+
+    private bool UpdateCacheBudget(bool hidden)
+    {
+        var (available, pressure) = RuntimeSupport.MemoryPressure();
+        DecodedImages.SetPolicy(Session.LowPowerMode, Session.GameRunning, hidden, available, pressure);
+        TileResources.SetEconomy(hidden || Session.GameRunning || Session.LowPowerMode || pressure);
+        return pressure;
     }
 
     private void TrackPage(MainPage next)
@@ -38,14 +59,29 @@ public partial class MainWindow
         _presentedPage = next;
         _leftAt.Remove(next);
         if (next == MainPage.Settings && _settings != null)
-            foreach (var choice in _settings.VisibleWallpapers) choice.SetIdle(false);
+            foreach (var choice in _settings.VisibleWallpapers) choice.SetIdle(_resourcePolicy?.Hidden == true);
     }
 
     private void MaintainPages(object? sender, EventArgs e)
     {
+        var hidden = !IsVisible || WindowState == WindowState.Minimized;
+        var pressure = UpdateCacheBudget(hidden);
         DecodedImages.Maintain();
-        if (_leftAt.Count == 0) return;
-        var cutoff = Environment.TickCount64 - (Session.LowPowerMode || Session.GameRunning ? 60_000 : 300_000);
+        var now = Environment.TickCount64;
+        var idleDelay = pressure || hidden || Session.GameRunning ? 0 : Session.LowPowerMode ? 60_000 : 300_000;
+        if (_leftAt.Count != 0) TrimIdlePages(now - idleDelay);
+
+        // 仅在后台或游戏运行且内存紧张时建议回收。空闲轮询不强制收集，也不等待终结器。
+        if (pressure && (hidden || Session.GameRunning) && now >= _nextPressureCollection
+            && GC.GetTotalMemory(false) >= 96L * 1024 * 1024)
+        {
+            _nextPressureCollection = now + 120_000;
+            _ = Task.Run(() => GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, blocking: false));
+        }
+    }
+
+    private void TrimIdlePages(long cutoff)
+    {
         foreach (var (key, left) in _leftAt.ToArray())
         {
             if (left > cutoff || key == _presentedPage || !_pages.TryGetValue(key, out var page)) continue;

@@ -49,7 +49,7 @@ public sealed class LauncherUpdateViewModel : ObservableObject, IDisposable
     public event EventHandler? PromptAvailable;
     public UpdateRelease? PendingPrompt => _prompt;
     /// <summary>记下用户已选择“稍后”的版本，同一版本不再打扰，换版本后重新提醒。</summary>
-    private string DismissedVersion => LauncherConfiguration.Text(_configuration.ReadLauncher()["updates"]?["dismissedVersion"]);
+    private string DismissedVersion => _configuration.ReadText("updates", "dismissedVersion");
     public void DismissPrompt()
     {
         _prompt = null;
@@ -59,12 +59,12 @@ public sealed class LauncherUpdateViewModel : ObservableObject, IDisposable
     }
     public bool AutoCheck
     {
-        get => LauncherConfiguration.Boolean(_configuration.ReadLauncher()["updates"]?["autoCheck"], true);
+        get => _configuration.ReadFlag("updates", "autoCheck", true);
         set { _configuration.ChangeLauncher(root => LauncherConfiguration.Object(root, "updates")["autoCheck"] = value); Changed(); }
     }
     public bool AutoDownload
     {
-        get => LauncherConfiguration.Boolean(_configuration.ReadLauncher()["updates"]?["autoDownload"], false);
+        get => _configuration.ReadFlag("updates", "autoDownload");
         set { _configuration.ChangeLauncher(root => LauncherConfiguration.Object(root, "updates")["autoDownload"] = value); Changed(); }
     }
     public LauncherUpdateViewModel(LauncherConfiguration configuration)
@@ -101,7 +101,7 @@ public sealed class LauncherUpdateViewModel : ObservableObject, IDisposable
             await UpdateBootstrap.CompleteStartupAsync(_lifetime.Token);
             if (UpdateBootstrap.StartupJob.Length > 0) { _session?.EndLauncherUpdate(); _working = false; Publish(); }
             if (UpdateBootstrap.StartupNotice.Length > 0) _session?.NotifyTask(UpdateBootstrap.StartupNotice, UpdateBootstrap.IsRollbackNotice);
-            var id = LauncherConfiguration.Text(_configuration.ReadLauncher()["updates"]?["preparedJob"]);
+            var id = _configuration.ReadText("updates", "preparedJob");
             if (id.Length > 0)
             {
                 _working = true; _status = "正在读取更新状态"; Publish();
@@ -114,7 +114,7 @@ public sealed class LauncherUpdateViewModel : ObservableObject, IDisposable
                 catch (Exception error) when (error is not OperationCanceledException) { SavePrepared(""); _session?.Log("恢复更新缓存：" + error.Message); }
                 finally { _working = false; Publish(); }
             }
-            var last = LauncherConfiguration.Text(_configuration.ReadLauncher()["updates"]?["lastCheckUtc"]);
+            var last = _configuration.ReadText("updates", "lastCheckUtc");
             if (AutoCheck && (!DateTimeOffset.TryParse(last, out var checkedAt) || DateTimeOffset.UtcNow - checkedAt > TimeSpan.FromHours(7))) await CheckAsync(true);
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }

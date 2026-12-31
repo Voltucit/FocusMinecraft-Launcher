@@ -30,6 +30,18 @@ internal static class TileResources
     // 不可见时只留少量最近使用的图像，活动控件仍持有的图像不受缓存淘汰影响。
     private static IDisposable? _load;
     private static long _nextTrim;
+    private static bool _economy;
+
+    internal static void SetEconomy(bool economy)
+    {
+        lock (Cache)
+        {
+            if (_economy == economy) return;
+            _economy = economy;
+            if (economy) Cache.Clear();
+        }
+    }
+
     public static void BeginSurface(PreviewSession session)
     {
         if (++_activeSurfaces != 1) return;
@@ -131,6 +143,8 @@ internal static class TileResources
                     {
                         lock (Cache)
                         {
+                            // 窗口可能在请求期间进入后台，避免已清空的原始资源缓存被迟到的响应重新填满。
+                            if (_economy || _activeSurfaces == 0) return data;
                             Cache.Remove(source);
                             while (Cache.Count >= 40 || Cache.Values.Sum(v => v.Data.Length) + data.Length > 32 * 1024 * 1024)
                                 Cache.Remove(Cache.MinBy(p => p.Value.Expiry).Key);

@@ -76,6 +76,26 @@ public sealed class OtherSettingsViewModel : ObservableObject
         get => _fileNameFormat;
         set { if (Set(ref _fileNameFormat, value)) { Changed(nameof(FileNamePreview)); Persist(); } }
     }
+    public bool ShowModDependencyPrompt
+    {
+        get => _configuration.ShowModDependencyPrompt;
+        set
+        {
+            if (value == ShowModDependencyPrompt) return;
+            _configuration.ShowModDependencyPrompt = value;
+            Changed();
+        }
+    }
+    public bool AutoDownloadRequiredModDependencies
+    {
+        get => _configuration.AutoDownloadRequiredModDependencies;
+        set
+        {
+            if (value == AutoDownloadRequiredModDependencies) return;
+            _configuration.AutoDownloadRequiredModDependencies = value;
+            Changed();
+        }
+    }
     public string ModManagementStyle { get => _modManagementStyle; set => SaveChange(() => Set(ref _modManagementStyle, value)); }
     /// <summary>从 MC 百科补全中文名；关掉后列表只显示项目原名。</summary>
     public bool WikiNames
@@ -216,7 +236,7 @@ public sealed class OtherSettingsViewModel : ObservableObject
         InstallNetwork = new(async _ => await ChangeComponentsAsync(session, install: true), _ => Network.CanInstallComponents);
         CancelNetworkInstall = new(_ => Network.CancelComponentInstallation(), _ => Network.CanCancelComponentInstallation);
         UninstallNetwork = new(async _ => await ChangeComponentsAsync(session, install: false), _ => Network.CanUninstall);
-        var data = _configuration.ReadLauncher()["downloads"];
+        var data = _configuration.ReadNode("downloads");
         _fileDownloadSource = NormalizeSource(FocusMinecraftLauncher.Infrastructure.Configuration.LauncherConfiguration.Text(data?["fileDownloadSource"], AutomaticSource));
         _versionListSource = NormalizeSource(FocusMinecraftLauncher.Infrastructure.Configuration.LauncherConfiguration.Text(data?["versionListSource"], PreferOfficial));
         _maximumThreads = _configuration.MaximumDownloadThreads;

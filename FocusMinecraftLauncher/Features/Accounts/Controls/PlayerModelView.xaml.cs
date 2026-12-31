@@ -55,9 +55,7 @@ public partial class PlayerModelView : UserControl
             if (e.OldValue is PreviewAccount previous) previous.PropertyChanged -= view.AppearanceChanged;
             if (e.NewValue is PreviewAccount current) current.PropertyChanged += view.AppearanceChanged;
         }
-        view.StopDragging();
-        view._model?.SetWalking(false);
-        view._model = null;
+        view.ReleaseModel();
         view.RefreshModel();
     }
 
@@ -88,8 +86,21 @@ public partial class PlayerModelView : UserControl
             SystemParameters.StaticPropertyChanged -= SystemPreferenceChanged;
             _subscribed = false;
         }
+        ReleaseModel();
+    }
+
+    private void ReleaseModel()
+    {
         StopDragging();
-        _model?.SetWalking(false);
+        if (_model != null)
+        {
+            _yaw = _model.Yaw.Angle;
+            _pitch = _model.Pitch.Angle;
+            _model.SetWalking(false);
+            _model = null;
+        }
+        _skin = _cape = null;
+        if (PlayerVisual != null) PlayerVisual.Content = null;
     }
 
     private void AppearanceChanged(object? sender, PropertyChangedEventArgs e)
@@ -100,18 +111,14 @@ public partial class PlayerModelView : UserControl
 
     private void RefreshModel()
     {
-        if (PlayerVisual == null || !IsLoaded) return;
-        if (TryOn && !IsVisible) return;
+        if (PlayerVisual == null || !IsLoaded || !IsVisible || !ThemeVisuals.GetWindowActive(this)) return;
         if (_model != null) { _yaw = _model.Yaw.Angle; _pitch = _model.Pitch.Angle; }
         CompareToggle.IsEnabled = Account != null && PreviewSkin != null;
         if (!CompareToggle.IsEnabled) CompareToggle.IsChecked = false;
         var preview = CompareToggle.IsChecked == true ? null : PreviewSkin;
         if (Account == null && preview == null)
         {
-            _model?.SetWalking(false);
-            _model = null;
-            _skin = _cape = null;
-            PlayerVisual.Content = null;
+            ReleaseModel();
             return;
         }
         var skin = preview?.Png ?? Account?.SkinPng;
@@ -135,16 +142,21 @@ public partial class PlayerModelView : UserControl
         UpdateWalking();
     }
 
-    private static void MotionPreferenceChanged(DependencyObject sender, DependencyPropertyChangedEventArgs e) => ((PlayerModelView)sender).UpdateWalking();
+    private static void MotionPreferenceChanged(DependencyObject sender, DependencyPropertyChangedEventArgs e)
+    {
+        var view = (PlayerModelView)sender;
+        if (e.Property == ThemeVisuals.WindowActiveProperty) view.UpdateVisibility();
+        else view.UpdateWalking();
+    }
     private void SystemPreferenceChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(SystemParameters.ClientAreaAnimation)) Dispatcher.InvokeAsync(UpdateWalking);
     }
-    private void ViewVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
+    private void ViewVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e) => UpdateVisibility();
+    private void UpdateVisibility()
     {
-        if (!IsVisible) StopDragging();
-        else if (TryOn) RefreshModel();
-        UpdateWalking();
+        if (!IsLoaded || !IsVisible || !ThemeVisuals.GetWindowActive(this)) ReleaseModel();
+        else RefreshModel();
     }
     private void WalkChanged(object sender, RoutedEventArgs e) => UpdateWalking();
     private void UpdateWalking()

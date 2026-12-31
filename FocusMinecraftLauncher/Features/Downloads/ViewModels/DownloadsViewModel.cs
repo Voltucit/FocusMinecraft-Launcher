@@ -25,6 +25,7 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
     private bool _isTargetPickerOpen;
     private IReadOnlyList<PreviewInstance> _targetChoices = [];
     private PreviewInstance? _selectedTarget;
+    private string? _directDownloadFileName;
     private TaskCompletionSource<PreviewInstance?>? _targetSelection;
     public PreviewSession Session { get; }
     private VanillaCatalogViewModel? _vanilla;
@@ -51,6 +52,12 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
     public bool IsTargetPickerOpen { get => _isTargetPickerOpen; private set { if(Set(ref _isTargetPickerOpen,value)) OverlayChanged(); } }
     public IReadOnlyList<PreviewInstance> TargetChoices { get => _targetChoices; private set => Set(ref _targetChoices,value); }
     public PreviewInstance? SelectedTarget { get => _selectedTarget; set { if(Set(ref _selectedTarget,value)) System.Windows.Input.CommandManager.InvalidateRequerySuggested(); } }
+    public string? DirectDownloadFileName
+    {
+        get => _directDownloadFileName;
+        private set { if (Set(ref _directDownloadFileName, value)) Changed(nameof(ConfirmTargetText)); }
+    }
+    public string ConfirmTargetText => DirectDownloadFileName is null ? "使用此游戏" : "确认下载";
     public bool CanInteract => !IsOverlayOpen;
     public DownloadPreviewViewModel? Preview { get => _preview; private set { if(Set(ref _preview,value)) OverlayChanged(); } }
     public GalleryPreviewViewModel? ImagePreview
@@ -248,30 +255,49 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
         _entries[id]=existing;
         return existing;
     }
-    /// <summary>确认框等待当前文件的前置资料读取结束，不使用上一个版本或尚未完成的资料快照。</summary>
+    /// <summary>关闭 Mod 二次确认时，在目标选择框中确认下载。前置下载由独立设置控制。</summary>
     private async Task OpenDownloadConfirmationAsync(ResourceEntryViewModel entry,ResourceFileItem file)
     {
         var revision=_navigationRevision;
         try
         {
             PreviewInstance? target = null;
+            var skipConfirmation = !file.IsModpack && file.Section == DownloadSection.Mods && !Session.ShowModDependencyPrompt;
             if (!file.IsModpack)
             {
-                target = await ChooseTargetAsync(entry.Project, file);
+                target = await ChooseTargetAsync(entry.Project, file, skipConfirmation);
                 if (target == null || _disposed || revision != _navigationRevision) return;
-                await _catalog.EnsureDependenciesAsync(file);
+                if (!skipConfirmation)
+                {
+                    // 仅下载所选 Mod 时，前置列表供查阅，资料查询失败也可以继续。
+                    if (Session.ShouldDownloadDependencies(file)) await _catalog.EnsureDependenciesAsync(file);
+                    else await entry.ResolveDependenciesAsync();
+                }
             }
             // 补齐分页可能重建同一文件对象，用平台文件标识核对用户选择。
             if (_disposed || revision != _navigationRevision || entry.SelectedFile?.Id != file.Id) return;
-            Preview=DownloadPreviewViewModel.Resource(entry.Project,file,target,Session,_catalog,OpenResource,()=>ClosePreviewAndNavigate(entry.Project.Category));
+            if (skipConfirmation)
+            {
+                try { Session.DownloadResource(file, target); }
+                catch (Exception error)
+                {
+                    Session.NotifyResult(Infrastructure.Runtime.RuntimeSupport.Error(error), true);
+                    return;
+                }
+                ClosePreviewAndNavigate(entry.Project.Category);
+                return;
+            }
+            Preview = DownloadPreviewViewModel.Resource(entry.Project, file, target, Session, _catalog,
+                OpenResource, () => ClosePreviewAndNavigate(entry.Project.Category));
         }
         catch(Exception error){if(!_disposed&&revision==_navigationRevision)await Session.ReportErrorAsync(error,"准备资源下载","读取前置与下载确认");}
     }
     /// <summary>缩放弹入的目标选择框只列出当前已安装且与文件兼容的实例。</summary>
-    private async Task<PreviewInstance?> ChooseTargetAsync(ResourceProject project,ResourceFileItem file)
+    private async Task<PreviewInstance?> ChooseTargetAsync(ResourceProject project, ResourceFileItem file, bool skipConfirmation)
     {
         var choices=Session.Instances.Where(item=>DownloadPreviewViewModel.Compatible(file,project.Category,item)).ToArray();
         if(choices.Length==0){Session.NotifyTask("没有与这个文件兼容的已安装游戏实例。",true);return null;}
+        DirectDownloadFileName = skipConfirmation ? file.FileName : null;
         TargetChoices=choices;
         SelectedTarget=(Session.CurrentInstance is { } current&&choices.Contains(current))?current:choices[0];
         var completion=new TaskCompletionSource<PreviewInstance?>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -282,6 +308,7 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
         {
             IsTargetPickerOpen=false;
             _targetSelection=null;
+            DirectDownloadFileName = null;
             TargetChoices=[];
             SelectedTarget=null;
         }
@@ -372,10 +399,13 @@ public sealed class DownloadPreviewViewModel : ObservableObject
     public PreviewInstance? SelectedInstance { get => _instance; set { if(Set(ref _instance,value)) { Changed(nameof(InstanceText)); Changed(nameof(TargetPath)); } } }
     public string InstanceText => SelectedInstance?.Name ?? (SelectInstance ? "未选择游戏" : "整合包将导入为新实例");
     public string TargetPath => SelectedInstance?.GameDirectory ?? "";
-    private DownloadPreviewViewModel(string title,string summary,string message,PreviewSession session,ResourceFileItem? file,PreviewInstance? target,ResourceCatalog? catalog,Action<string,bool>? open,Action? completed)
+    private DownloadPreviewViewModel(string title,string summary,PreviewSession session,ResourceFileItem? file,PreviewInstance? target,ResourceCatalog? catalog,Action<string,bool>? open,Action? completed)
     {
-        Title = title; Summary = summary; Message = message; Session = session; SelectInstance = file is { IsModpack: false };
+        Title = title; Summary = summary; Session = session; SelectInstance = file is { IsModpack: false };
         _instance = target; _completed = completed;
+        Message = file != null && !session.ShouldDownloadDependencies(file)
+            ? "仅下载所选 Mod。请自行安装缺少的必需前置。"
+            : "必需前置资源会一同下载，可选资源请按需另行选择。";
         DependencyStatus = file?.DependencyText ?? "";
         Dependencies = file?.EffectiveDependencies?.Select(dependency => catalog?.Find(dependency.ProjectId) is { } project ? new DependencyViewModel(project,dependency,open!) : null).OfType<DependencyViewModel>().ToArray() ?? [];
         Confirm=new(_=>
@@ -383,8 +413,7 @@ public sealed class DownloadPreviewViewModel : ObservableObject
             try
             {
                 if (file == null) return;
-                if (file.IsCurseForge) session.DownloadCurseForgeResource(file, SelectedInstance);
-                else session.DownloadResource(file, SelectedInstance);
+                session.DownloadResource(file, SelectedInstance);
                 _submitted = true;
                 System.Windows.Input.CommandManager.InvalidateRequerySuggested();
                 Message = "已加入下载列表";
@@ -394,7 +423,11 @@ public sealed class DownloadPreviewViewModel : ObservableObject
             catch(Exception error){Message=session.NotifyResult(Infrastructure.Runtime.RuntimeSupport.Error(error), true);Changed(nameof(Message));}
         },_=>!_submitted&&file!=null&&(!SelectInstance||SelectedInstance!=null));
     }
-    public static DownloadPreviewViewModel Resource(ResourceProject project,ResourceFileItem file,PreviewInstance? target,PreviewSession session,ResourceCatalog catalog,Action<string,bool> open,Action? completed) => new("确认下载",project.Name+"\n"+file.FileName+"\n"+file.CompatibilityText+(file.Environment == null ? "" : " / "+file.Environment)+"\n"+file.SizeText,"必需前置资源会一同下载，可选资源请按需另行选择。",session,file,target,catalog,open,completed);
+    public static DownloadPreviewViewModel Resource(ResourceProject project, ResourceFileItem file, PreviewInstance? target,
+        PreviewSession session, ResourceCatalog catalog, Action<string, bool> open, Action? completed)
+        => new("确认下载", project.Name + "\n" + file.FileName + "\n" + file.CompatibilityText
+            + (file.Environment == null ? "" : " / " + file.Environment) + "\n" + file.SizeText,
+            session, file, target, catalog, open, completed);
     internal static bool Compatible(ResourceFileItem? file,DownloadSection category,PreviewInstance instance)
     {
         if(file is null)return true;

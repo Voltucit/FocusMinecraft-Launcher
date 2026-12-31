@@ -110,6 +110,15 @@
                                        AutomationProperties.Name="文件名示例"/>
                         </StackPanel>
                     </ui:SettingRow>
+                    <ui:SettingRow Title="Mod 前置" Description="缺少必需前置可能导致游戏无法启动">
+                        <WrapPanel>
+                            <CheckBox Content="显示下载前置的二次确认框" IsChecked="{Binding ShowModDependencyPrompt, Mode=TwoWay}"
+                                      AutomationProperties.Name="显示下载前置的二次确认框" Margin="0,0,24,0"
+                                      ToolTip="关闭后，可在选择目标游戏时直接确认下载"/>
+                            <CheckBox Content="自动下载必需前置" IsChecked="{Binding AutoDownloadRequiredModDependencies, Mode=TwoWay}"
+                                      AutomationProperties.Name="自动下载 Mod 的必需前置" ToolTip="关闭后只下载所选 Mod"/>
+                        </WrapPanel>
+                    </ui:SettingRow>
                     <ui:SettingRow Title="Mod 管理样式">
                         <ui:AnimatedComboBox ItemsSource="{Binding ModManagementStyles}"
                                              SelectedItem="{Binding ModManagementStyle, Mode=TwoWay}"

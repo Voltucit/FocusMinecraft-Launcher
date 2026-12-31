@@ -13,6 +13,14 @@ public sealed class GalleryImageViewModel(ResourceGalleryImage source, int index
     public ImageSource? Thumbnail { get; private set; }
     public string Status { get; private set; } = "加载中";
 
+    internal void ClearThumbnail()
+    {
+        Thumbnail = null;
+        Status = "加载中";
+        Changed(nameof(Thumbnail));
+        Changed(nameof(Status));
+    }
+
     internal async Task LoadThumbnailAsync(CancellationToken token)
     {
         var image = await RemoteArtwork.LoadAsync(Source.PreviewUrl, token);
@@ -29,7 +37,7 @@ public sealed class GalleryPreviewViewModel : ObservableObject, IDisposable
 {
     private const int PreviewEdge = 2560;
     private CancellationTokenSource? _thumbnails, _request;
-    private int _index, _viewers;
+    private int _index, _viewers, _thumbnailViewers;
     private bool _showCards, _disposed;
 
     public string Title { get; }
@@ -82,9 +90,7 @@ public sealed class GalleryPreviewViewModel : ObservableObject, IDisposable
         if (_disposed || ++_viewers != 1) return;
         // 首张原图先于缩略图排队，放大时复用页内已加载的图片。
         _ = LoadAsync();
-        if (_thumbnails != null) return;
-        _thumbnails = new();
-        foreach (var item in Items) _ = item.LoadThumbnailAsync(_thumbnails.Token);
+        AttachThumbnails();
     }
 
     internal void Detach()
@@ -92,6 +98,38 @@ public sealed class GalleryPreviewViewModel : ObservableObject, IDisposable
         if (_disposed || --_viewers != 0) return;
         _request?.Cancel();
         SetImage(null, "");
+        DetachThumbnails();
+    }
+
+    // 卡片、轮播和放大层共享缩略图。最后一个可见视图离开后保留选图位置，释放图片引用。
+    internal void AttachThumbnails()
+    {
+        if (_disposed || ++_thumbnailViewers != 1) return;
+        _thumbnails = new();
+        int first = Index;
+        const int workers = 3;
+        for (int offset = 0; offset < Math.Min(workers, Items.Count); offset++)
+            _ = LoadStripAsync(offset, _thumbnails.Token);
+
+        async Task LoadStripAsync(int offset, CancellationToken token)
+        {
+            for (int i = offset; i < Items.Count && !token.IsCancellationRequested; i += workers)
+                await Items[(first + i) % Items.Count].LoadThumbnailAsync(token);
+        }
+    }
+
+    internal void DetachThumbnails()
+    {
+        if (!_disposed && --_thumbnailViewers == 0) ReleaseThumbnails();
+    }
+
+    private void ReleaseThumbnails()
+    {
+        if (_thumbnails == null) return;
+        _thumbnails.Cancel();
+        _thumbnails.Dispose();
+        _thumbnails = null;
+        foreach (var item in Items) item.ClearThumbnail();
     }
 
     private async Task LoadAsync()
@@ -130,7 +168,7 @@ public sealed class GalleryPreviewViewModel : ObservableObject, IDisposable
     {
         _disposed = true;
         _request?.Cancel();
-        _thumbnails?.Cancel();
-        _thumbnails?.Dispose();
+        SetImage(null, "");
+        ReleaseThumbnails();
     }
 }

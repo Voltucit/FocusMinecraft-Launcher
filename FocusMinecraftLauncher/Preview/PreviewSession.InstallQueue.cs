@@ -80,7 +80,7 @@ public sealed partial class PreviewSession
             }
         }, item => item is PreviewTask { CanForgetInstallation: true } task && !_operations.ContainsKey(task));
 
-        if (_configuration.ReadLauncher()[InstallationQueueKey] is not JsonArray records) return;
+        if (_configuration.ReadNode(InstallationQueueKey) is not JsonArray records) return;
         foreach (var record in records)
         {
             try

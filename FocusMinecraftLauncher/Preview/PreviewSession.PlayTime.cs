@@ -20,7 +20,7 @@ public sealed partial class PreviewSession
     // 同一轮刷新只取一次配置快照。旧版有启动耗时记录但没有游戏时长，两者不能相互替代。
     internal IEnumerable<PlayedGame> GetPlayHistory()
     {
-        var config = _configuration.ReadLauncher();
+        var config = _configuration.ReadSections(LaunchTimingKey, PlayTimeKey, DailyPlayTimeKey);
         var timings = config[LaunchTimingKey] as JsonObject;
         var durations = config[PlayTimeKey] as JsonObject;
         var daily = config[DailyPlayTimeKey] as JsonObject;

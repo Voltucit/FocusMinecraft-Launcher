@@ -190,7 +190,12 @@ internal abstract class TileWidget : Grid, IDisposable, ISampleFaultTarget
 
     private void Stop()
     {
-        if (_lifetime is not { } lifetime) return;
+        if (_lifetime is not { } lifetime)
+        {
+            // 游戏运行时已暂停的图片仍可作为静态画面显示，之后离开主页才释放它。
+            if (this is MediaImageTile image) image.ClearHiddenImage();
+            return;
+        }
         _lifetime = null;
         try { lifetime.Cancel(); }
         catch (Exception ex) { System.Diagnostics.Trace.TraceWarning("{0}", ex.Message); }

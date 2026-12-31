@@ -81,7 +81,12 @@
             </Border>
             <Border x:Name="TargetPickerBorder" Background="{DynamicResource PopupSurface}" CornerRadius="{DynamicResource CardCornerRadius}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="{DynamicResource OutlineThickness}" Margin="16" Padding="24" MaxWidth="520" MaxHeight="620" Visibility="{Binding IsTargetPickerOpen, Converter={StaticResource BoolVisibility}}" IsVisibleChanged="TargetPickerVisibilityChanged" KeyboardNavigation.TabNavigation="Cycle">
                 <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                    <TextBlock Text="选择目标游戏" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,16"/>
+                    <StackPanel Margin="0,0,0,16">
+                        <TextBlock Text="选择目标游戏" FontSize="16" FontWeight="SemiBold"/>
+                        <TextBlock Text="{Binding DirectDownloadFileName}" ToolTip="{Binding DirectDownloadFileName}"
+                                   Visibility="{Binding DirectDownloadFileName, Converter={StaticResource TextVisibility}}"
+                                   Style="{StaticResource DownloadMeta}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Margin="0,6,0,0"/>
+                    </StackPanel>
                     <ListBox x:Name="TargetPickerList" Grid.Row="1" ItemsSource="{Binding TargetChoices}" SelectedItem="{Binding SelectedTarget, Mode=TwoWay}" MaxHeight="360" FocusVisualStyle="{x:Null}" AutomationProperties.Name="兼容的游戏实例">
                         <ListBox.ItemTemplate><DataTemplate>
                             <Grid Margin="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="40"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -90,7 +95,7 @@
                             </Grid>
                         </DataTemplate></ListBox.ItemTemplate>
                     </ListBox>
-                    <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right"><fluent:Button Content="取消" Command="{Binding CancelTarget}" Margin="0,16,12,0"/><fluent:Button x:Name="ConfirmTargetButton" Content="使用此游戏" Command="{Binding ConfirmTarget}" Style="{StaticResource PrimaryButton}" Margin="0,16,0,0"/></StackPanel>
+                    <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right"><fluent:Button Content="取消" Command="{Binding CancelTarget}" Margin="0,16,12,0"/><fluent:Button x:Name="ConfirmTargetButton" Content="{Binding ConfirmTargetText}" Command="{Binding ConfirmTarget}" Style="{StaticResource PrimaryButton}" Margin="0,16,0,0"/></StackPanel>
                 </Grid>
             </Border>
         </Grid>
