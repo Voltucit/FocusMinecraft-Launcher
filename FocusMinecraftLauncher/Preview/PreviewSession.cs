@@ -20,22 +20,9 @@ public sealed partial class PreviewSession : ObservableObject, IDisposable
     private double _glassTransparency = 50;
     private int _tab;
     public ObservableCollection<PreviewAccount> Accounts { get; } = [];
-    private readonly InstanceCollection _instances = [];
+    private readonly BatchCollection<PreviewInstance> _instances = [];
     public ObservableCollection<PreviewInstance> Instances => _instances;
 
-    private sealed class InstanceCollection : ObservableCollection<PreviewInstance>
-    {
-        public void Replace(IReadOnlyList<PreviewInstance> items)
-        {
-            if (Items.SequenceEqual(items)) return;
-            CheckReentrancy();
-            Items.Clear();
-            foreach (var item in items) Items.Add(item);
-            OnPropertyChanged(new(nameof(Count)));
-            OnPropertyChanged(new("Item[]"));
-            OnCollectionChanged(new(System.Collections.Specialized.NotifyCollectionChangedAction.Reset));
-        }
-    }
     public ObservableCollection<PreviewVersion> Versions { get; } = [];
     public ObservableCollection<PreviewTask> Tasks { get; } = [];
     public ObservableCollection<string> Logs => _logs;
@@ -53,10 +40,11 @@ public sealed partial class PreviewSession : ObservableObject, IDisposable
             if (value != null)
             {
                 value.IsCurrent = true;
+                if (!_restoringConfiguration && value.IsRestoring) ResumeOtherAccounts();
                 _microsoftMode = value.IsOnline;
                 if (value.IsOnline) _lastMicrosoftAccount = value; else _lastOfflineAccount = value;
             }
-            Signal(); SaveAccountSelection();
+            SignalAccounts(); SaveAccountSelection();
         }
     }
     /// <summary>默认账号排在列表最前，启动器打开时优先进选它。</summary>
@@ -67,7 +55,7 @@ public sealed partial class PreviewSession : ObservableObject, IDisposable
         _defaultAccount = account;
         foreach (var item in Accounts) item.IsDefault = ReferenceEquals(item, account);
         if (account != null && Accounts.IndexOf(account) > 0) Accounts.Move(Accounts.IndexOf(account), 0);
-        SaveAccountSelection(); Signal();
+        SaveAccountSelection(); SignalAccounts();
     }
     /// <summary>保存身份来源和各来源选择，不转换或重新创建账号。</summary>
     public bool MicrosoftMode
@@ -80,11 +68,11 @@ public sealed partial class PreviewSession : ObservableObject, IDisposable
             var remembered = value ? _lastMicrosoftAccount : _lastOfflineAccount;
             CurrentAccount = remembered != null && Accounts.Contains(remembered)
                 ? remembered : Accounts.FirstOrDefault(a => a.IsOnline == value);
-            Signal(); SaveAccountSelection();
+            SignalAccounts(); SaveAccountSelection();
         }
     }
     public bool OfflineMode { get => !MicrosoftMode; set { if (value) MicrosoftMode = false; } }
-    public PreviewInstance? CurrentInstance { get => _instance; set { if (Set(ref _instance, value)) { if (!IsLaunching) _launch = null; Signal(); SaveSelectedInstance(); } } }
+    public PreviewInstance? CurrentInstance { get => _instance; set { if (Set(ref _instance, value)) { if (!IsLaunching) _launch = null; SignalInstances(); SaveSelectedInstance(); } } }
     public PreviewTask? ActiveTask => Tasks.FirstOrDefault(task=>task.IsActive) ?? _active;
     public PreviewTask? LaunchTask => _launch;
     public bool HasTask => Tasks.Count > 0;
@@ -132,7 +120,10 @@ public sealed partial class PreviewSession : ObservableObject, IDisposable
             _theme = value; _glassTransparency = ReadThemeTransparency(value);
             SelectThemeBackground();
             Changed(); Changed(nameof(GlassTransparency));
-            Presentation.UiTheme.Apply(value, GlassTransparency, HasCustomBackgroundImage || HasWallpaper); Signal(); SaveAppearance();
+            Changed(nameof(IsBlurTheme)); Changed(nameof(IsFlatTheme)); Changed(nameof(IsSoftTheme));
+            Changed(nameof(DynamicBlurEnabled)); Changed(nameof(DynamicBlurActive));
+            RefreshPersonalization();
+            SaveAppearance();
         }
     }
     /// <summary>保存当前主题的玻璃透明度，其他主题的定制值分别保留。</summary>
@@ -267,7 +258,66 @@ public sealed partial class PreviewSession : ObservableObject, IDisposable
                 System.Collections.Specialized.NotifyCollectionChangedAction.Reset));
         }
     }
-    public void Signal() { Refresh(); CommandManager.InvalidateRequerySuggested(); }
+    // 选择、导航和进度直接通知。只合并同一轮 UI 操作产生的派生状态，避免触发整棵绑定树。
+    [Flags]
+    private enum PendingChanges { Accounts = 1, Instances = 2, Tasks = 4, Settings = 8, Availability = 16 }
+    private readonly Dispatcher _uiDispatcher = Dispatcher.CurrentDispatcher;
+    private PendingChanges _pendingChanges;
+    private PreviewTask? _reportedLaunch;
+    private bool _reportedBusy, _reportedBlocked, _reportedLaunching, _reportedRunning, _reportedCanLaunch;
+
+    internal void SignalAccounts() => QueueChanges(PendingChanges.Accounts);
+    internal void SignalInstances() => QueueChanges(PendingChanges.Instances);
+    private void SignalTasks() => QueueChanges(PendingChanges.Tasks);
+
+    private void QueueChanges(PendingChanges changes)
+    {
+        if (_lifetime.IsCancellationRequested) return;
+        if (!_uiDispatcher.CheckAccess())
+        {
+            _uiDispatcher.InvokeAsync(() => QueueChanges(changes));
+            return;
+        }
+        if (_pendingChanges == 0) _uiDispatcher.InvokeAsync(NotifyChanges, DispatcherPriority.Render);
+        _pendingChanges |= changes;
+    }
+
+    private void NotifyChanges()
+    {
+        var changes = _pendingChanges;
+        _pendingChanges = 0;
+        if (_lifetime.IsCancellationRequested) return;
+
+        if ((changes & PendingChanges.Accounts) != 0)
+        {
+            Changed(nameof(Accounts)); Changed(nameof(HasAccounts)); Changed(nameof(DefaultAccount));
+            Changed(nameof(MicrosoftMode)); Changed(nameof(OfflineMode));
+        }
+        if ((changes & PendingChanges.Instances) != 0)
+        {
+            Changed(nameof(DisplayInstance)); Changed(nameof(HasInstances));
+        }
+        if ((changes & PendingChanges.Settings) != 0) Changed(nameof(SavedSettings));
+        if ((changes & PendingChanges.Tasks) != 0)
+        {
+            Changed(nameof(ActiveTask)); Changed(nameof(HasTask));
+        }
+        if (!ReferenceEquals(_reportedLaunch, LaunchTask))
+        {
+            _reportedLaunch = LaunchTask;
+            Changed(nameof(LaunchTask));
+        }
+        Set(ref _reportedBusy, IsBusy, nameof(IsBusy));
+        Set(ref _reportedBlocked, IsEditingBlocked, nameof(IsEditingBlocked));
+        Set(ref _reportedLaunching, IsLaunching, nameof(IsLaunching));
+        if (Set(ref _reportedRunning, GameRunning, nameof(GameRunning)))
+        {
+            Changed(nameof(DynamicBlurActive));
+            Changed(nameof(DynamicBlurHint));
+        }
+        Set(ref _reportedCanLaunch, CanLaunch, nameof(CanLaunch));
+        CommandManager.InvalidateRequerySuggested();
+    }
     public void Dispose() { StopHomeRules(); _instanceWatcher?.Dispose(); DisposePersistence(); foreach (var operation in _operations.Where(pair=>!pair.Key.IsRunningGame)) operation.Value.Cancel(); }
 }
 public sealed class PreviewSettings

@@ -9,9 +9,7 @@
         FontFamily="Segoe UI Variable Text, Microsoft YaHei UI" FontSize="14" Foreground="{DynamicResource AppText}"
         UseLayoutRounding="True" SnapsToDevicePixels="True" KeyboardNavigation.TabNavigation="Cycle"
         ui:ThemeVisuals.IsSoft="{DynamicResource SoftEnabled}" ui:ThemeVisuals.IsFlat="{DynamicResource FlatEnabled}">
-    <Border Margin="20" Padding="22" Background="{DynamicResource AppBackground}" CornerRadius="{DynamicResource CardCornerRadius}"
-            BorderBrush="{DynamicResource SubtleBorder}" BorderThickness="{DynamicResource OutlineThickness}"
-            Style="{StaticResource ThemePopupSurface}">
+    <Border Style="{StaticResource DialogSurface}">
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
@@ -19,8 +17,10 @@
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
-            <TextBlock FontSize="20" FontWeight="SemiBold" Text="{Binding Title, RelativeSource={RelativeSource AncestorType=Window}}"
-                       MouseLeftButtonDown="MoveDialog" Margin="0,0,0,14"/>
+            <DockPanel Margin="0,0,0,16" MouseLeftButtonDown="MoveDialog" Background="Transparent">
+                <fluent:SymbolIcon Symbol="WindowApps24" Style="{StaticResource DialogSymbol}"/>
+                <TextBlock Text="{Binding Title, RelativeSource={RelativeSource AncestorType=Window}}" Style="{StaticResource DialogTitleText}"/>
+            </DockPanel>
             <ScrollViewer x:Name="Body" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel>
                     <StackPanel x:Name="Library">
@@ -91,18 +91,21 @@
             </ScrollViewer>
             <TextBlock x:Name="Status" Grid.Row="2" TextWrapping="Wrap" Margin="0,8,0,0"
                        Foreground="{DynamicResource MutedText}" AutomationProperties.LiveSetting="Polite"/>
-            <DockPanel x:Name="Actions" Grid.Row="3" Margin="0,12,0,0">
-                <fluent:Button x:Name="Accept" DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}"
-                               Content="应用所选" MinWidth="88" Margin="10,0,0,0" Click="ApplyOrExport" IsEnabled="False"/>
-                <fluent:Button DockPanel.Dock="Right" Content="取消" IsCancel="True" MinWidth="72"/>
-                <fluent:Button x:Name="Folder" Content="打开皮肤包目录" Style="{StaticResource QuietButton}"
-                               HorizontalAlignment="Left" Click="OpenSkinFolder"/>
-            </DockPanel>
-            <StackPanel ui:UiMotion.Reveal="True" x:Name="Confirmation" Grid.Row="3" Visibility="Collapsed" Margin="0,12,0,0"
-                        Orientation="Horizontal" HorizontalAlignment="Right">
-                <fluent:Button x:Name="Abort" Content="取消" Click="CancelConfirmation"/>
-                <fluent:Button x:Name="Confirm" Margin="8,0,0,0" Style="{StaticResource DangerOutlineButton}" Click="ConfirmAction"/>
-            </StackPanel>
+            <Border Grid.Row="3" Style="{StaticResource DialogFooter}">
+                <Grid>
+                    <ui:DialogActionsPanel x:Name="Actions">
+                        <fluent:Button x:Name="Folder" Content="打开皮肤包目录" Style="{StaticResource DialogSecondaryButton}"
+                                       Click="OpenSkinFolder"/>
+                        <fluent:Button Content="取消" Style="{StaticResource DialogSecondaryButton}" IsCancel="True"/>
+                        <fluent:Button x:Name="Accept" Style="{StaticResource DialogPrimaryButton}" Content="应用所选"
+                                       Click="ApplyOrExport" IsEnabled="False"/>
+                    </ui:DialogActionsPanel>
+                    <ui:DialogActionsPanel ui:UiMotion.Reveal="True" x:Name="Confirmation" Visibility="Collapsed">
+                        <fluent:Button x:Name="Abort" Content="取消" Style="{StaticResource DialogSecondaryButton}" Click="CancelConfirmation"/>
+                        <fluent:Button x:Name="Confirm" Style="{StaticResource DialogDangerButton}" Click="ConfirmAction"/>
+                    </ui:DialogActionsPanel>
+                </Grid>
+            </Border>
             <notice:DownloadNotificationView x:Name="ResultNotice" Grid.RowSpan="4" Panel.ZIndex="10"/>
         </Grid>
     </Border>

@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using FocusMinecraftLauncher.Features.Home.Models;
 using FocusMinecraftLauncher.Features.Home.ViewModels;
 using FocusMinecraftLauncher.Presentation.Controls;
@@ -120,12 +121,14 @@ public partial class CustomHomeView : UserControl
     private void LayoutChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (IsEditing || e.PropertyName is not ("HomeTiles" or "AutomaticHomePlan")) return;
-        try { ShowSavedPlan(); }
-        catch (Exception error) { Home.FallbackHome(error); }
+        QueueBoardLayout(false);
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        _boardLayout?.Abort();
+        _boardLayout = null;
+        _boardResized = false;
         if (DataContext is HomeViewModel vm) vm.Session.PropertyChanged -= LayoutChanged;
         EndPreview();
         FinishInlineText(true);
@@ -133,20 +136,37 @@ public partial class CustomHomeView : UserControl
         if (_draftTimer.IsEnabled) SaveDraft(null, EventArgs.Empty);
     }
 
-    private void BoardResized(object sender, SizeChangedEventArgs e)
+    private DispatcherOperation? _boardLayout;
+    private bool _boardResized;
+    private void BoardResized(object sender, SizeChangedEventArgs e) => QueueBoardLayout(true);
+
+    private void QueueBoardLayout(bool resized)
     {
+        _boardResized |= resized;
+        _boardLayout ??= Dispatcher.InvokeAsync(ApplyBoardLayout, DispatcherPriority.Render);
+    }
+
+    private void ApplyBoardLayout()
+    {
+        _boardLayout = null;
+        var resized = _boardResized;
+        _boardResized = false;
+        if (!IsLoaded || DataContext is not HomeViewModel) return;
         try
         {
-            if (!IsEditing && !_editOnLoad && IsLoaded && DataContext is HomeViewModel) ShowSavedPlan();
-            foreach (var frame in Frames) Position(frame, (HomeTile)frame.Tag);
+            // 切换响应式布局时 Render 已为所有磁贴定位。
+            var rendered = !IsEditing && !_editOnLoad && ShowSavedPlan();
+            if (!resized) return;
+            if (!rendered)
+                for (var i = 0; i < Frames.Count; i++) Position(Frames[i], (HomeTile)Frames[i].Tag, i);
             PositionPreview();
         }
-        catch (Exception error) when (DataContext is HomeViewModel) { Home.FallbackHome(error); }
+        catch (Exception error) { Home.FallbackHome(error); }
     }
 
     private Rect Bounds(HomeTile t) => new(t.X*UnitX, t.Y*UnitY, t.W*UnitX, t.H*UnitY);
 
-    private void Position(FrameworkElement element, HomeTile tile)
+    private void Position(FrameworkElement element, HomeTile tile, int? frameIndex = null)
     {
         var rect = Bounds(tile);
         string anchor = tile.Get("anchor","跟随网格");
@@ -167,9 +187,9 @@ public partial class CustomHomeView : UserControl
         Canvas.SetTop(element,inset.Top);
         if (element is ContentControl item)
         {
-            int index = item == Sample
+            int index = frameIndex ?? (item == Sample
                 ? (_editingFrame == null ? Frames.Count : Frames.IndexOf(_editingFrame))
-                : Frames.IndexOf(item);
+                : Frames.IndexOf(item));
             SetFrameLayer(item,index);
             if (item != Sample) QueueViewportCheck();
         }

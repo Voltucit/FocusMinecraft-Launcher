@@ -26,6 +26,8 @@ public partial class BlurImageBackground : UserControl
     private readonly BitmapCache _lowCache = new() { EnableClearType = false };
     private readonly BitmapCache _highCache = new() { EnableClearType = false };
     private Window? _owner;
+    private System.Windows.Threading.DispatcherOperation? _update;
+    private readonly BitmapCache _stillCache = new() { EnableClearType = false };
 
     public BlurImageBackground()
     {
@@ -51,6 +53,9 @@ public partial class BlurImageBackground : UserControl
     {
         if (_owner != null) _owner.StateChanged -= OwnerStateChanged;
         _owner = null;
+        _update?.Abort();
+        _update = null;
+        StillHost.CacheMode = null;
         StopDynamic();
         Picture.Effect = null;
     }
@@ -60,39 +65,54 @@ public partial class BlurImageBackground : UserControl
     protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
     { base.OnDpiChanged(oldDpi, newDpi); UpdateBlur(); }
 
-    /// <summary>基准为零时关闭全部效果与缓存；只有动态模式启用两份固定模糊缓存。</summary>
     private void UpdateBlur()
     {
-        if (Picture == null) return;
-        StopDynamic();
+        if (Picture == null || !IsLoaded) return;
+        _update ??= Dispatcher.InvokeAsync(ApplyBlur, System.Windows.Threading.DispatcherPriority.Render);
+    }
+
+    private void ApplyBlur()
+    {
+        _update = null;
         var radius = Math.Clamp(double.IsFinite(BlurRadius) ? BlurRadius : 0, 0, 50);
-        _blur.Radius = radius;
-        if (!IsLoaded || !IsVisible || radius == 0)
+        if (!IsLoaded || !IsVisible || radius == 0 || _owner?.WindowState == WindowState.Minimized)
         {
+            StopDynamic();
+            StillHost.CacheMode = null;
             Picture.Effect = null;
             return;
         }
-        Picture.Effect = _blur;
-        if (!IsDynamicBlurEnabled || !MotionAllowed || !SystemParameters.ClientAreaAnimation
-            || SystemParameters.HighContrast || _owner?.WindowState == WindowState.Minimized) return;
-
-        // 以滑块为基准小幅变化；两端缩小振幅，0 与 100 不越界、不伪装为非零模糊。
         var amplitude = Math.Min(3, Math.Min(radius, 50 - radius));
-        if (amplitude <= 0) return;
 
         // 仅保留两份背景缓存，并限制缓存尺寸；字体、导航与其他控件不进入缓存。
         var dpi = VisualTreeHelper.GetDpi(this);
         var longestEdge = Math.Max((ActualWidth + 120) * dpi.DpiScaleX, (ActualHeight + 120) * dpi.DpiScaleY);
+        if (amplitude <= 0 || !IsDynamicBlurEnabled || !MotionAllowed ||
+            !SystemParameters.ClientAreaAnimation || SystemParameters.HighContrast)
+        {
+            StopDynamic();
+            if (_blur.Radius != radius) _blur.Radius = radius;
+            Picture.Effect = _blur;
+            // 只缓存明显模糊的静态底图。原图和轻微模糊保持原始采样精度。
+            _stillCache.RenderAtScale = Math.Min(1, 1536d / longestEdge);
+            StillHost.CacheMode = radius >= 6 ? _stillCache : null;
+            return;
+        }
+
+        StillHost.CacheMode = null;
         var cacheScale = Math.Min(1, 1024d / longestEdge);
-        _lowCache.RenderAtScale = _highCache.RenderAtScale = cacheScale;
-        _lowBlur.Radius = radius - amplitude;
-        _highBlur.Radius = radius + amplitude;
+        if (_lowCache.RenderAtScale != cacheScale)
+            _lowCache.RenderAtScale = _highCache.RenderAtScale = cacheScale;
+        if (_lowBlur.Radius != radius - amplitude) _lowBlur.Radius = radius - amplitude;
+        if (_highBlur.Radius != radius + amplitude) _highBlur.Radius = radius + amplitude;
         LowPicture.Effect = _lowBlur.Radius > 0 ? _lowBlur : null;
+        // 窗口缩放与滑块更新不重建动画时钟，也不重新挂载缓存。
+        if (DynamicLayers.Visibility == Visibility.Visible) return;
         HighPicture.Effect = _highBlur;
         LowCacheHost.CacheMode = _lowCache;
         HighCacheHost.CacheMode = _highCache;
         Picture.Effect = null;
-        Picture.Visibility = Visibility.Collapsed;
+        StillHost.Visibility = Visibility.Collapsed;
         DynamicLayers.Visibility = Visibility.Visible;
 
         var animation = new DoubleAnimationUsingKeyFrames
@@ -110,12 +130,13 @@ public partial class BlurImageBackground : UserControl
     /// <summary>最小化、隐藏、切换到静态或卸载时停止循环并释放两个缓存宿主。</summary>
     private void StopDynamic()
     {
+        if (DynamicLayers.Visibility != Visibility.Visible) return;
         HighBlend.BeginAnimation(OpacityProperty, null);
         HighBlend.Opacity = 0.5;
         DynamicLayers.Visibility = Visibility.Collapsed;
         LowCacheHost.CacheMode = HighCacheHost.CacheMode = null;
         LowPicture.Effect = HighPicture.Effect = null;
-        Picture.Visibility = Visibility.Visible;
+        StillHost.Visibility = Visibility.Visible;
     }
 
     private static EasingDoubleKeyFrame Frame(double opacity, int seconds) => new(opacity, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(seconds)))

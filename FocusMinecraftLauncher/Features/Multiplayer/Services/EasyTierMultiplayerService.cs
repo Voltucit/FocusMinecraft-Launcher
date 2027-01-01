@@ -96,7 +96,7 @@ public sealed class EasyTierMultiplayerService(LauncherConfiguration configurati
         if (await EasyTierComponents.VerifyAsync(token)) return true;
         token.ThrowIfCancellationRequested();
         var nextStep = connectAfter ? "下载完成后将请求 Windows 管理员授权以建立虚拟网络。" : "本次只准备组件，不建立联机连接。";
-        if (!MessageDialog.Confirm("安装联机组件？", "需要从 EasyTier 官方 GitHub 下载独立联机组件（约 31 MB）。\n\n" + nextStep, "下载并安装", "取消")) return false;
+        if (!MessageDialog.Confirm("安装联机组件？", "需要从 EasyTier 官方 GitHub 下载独立联机组件（约 31 MB）。\n\n" + nextStep, "下载并安装", "取消", warning: false)) return false;
         _componentState = "正在下载联机组件"; Publish();
         var throttle = Stopwatch.StartNew();
         var reporting = true;

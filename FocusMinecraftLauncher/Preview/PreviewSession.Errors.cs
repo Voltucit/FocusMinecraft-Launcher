@@ -101,10 +101,10 @@ public sealed partial class PreviewSession
         task.Stage = "失败于：" + report.Stage;
         task.Error = report.Summary;
         task.Failure = null;
-        task.Refresh(); Signal();
+        task.Refresh(); SignalTasks();
         await report.SaveAsync();
         task.Failure = report;
-        task.Refresh(); Signal();
+        task.Refresh(); SignalTasks();
         Log(report.BuildText());
         if (notify) NotifyError(report, task);
     }

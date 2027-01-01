@@ -221,8 +221,9 @@ public sealed class AccountsViewModel : ObservableObject, IDisposable
     }
     private void SessionChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (Selected == null || !Session.Accounts.Contains(Selected)) Selected = Session.CurrentAccount ?? Session.Accounts.FirstOrDefault();
-        Refresh();
+        if (e.PropertyName is nameof(PreviewSession.Accounts) or nameof(PreviewSession.CurrentAccount)
+            && (Selected == null || !Session.Accounts.Contains(Selected)))
+            Selected = Session.CurrentAccount ?? Session.Accounts.FirstOrDefault();
     }
     public void Dispose() => Session.PropertyChanged -= SessionChanged;
 }

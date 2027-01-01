@@ -148,7 +148,9 @@ public sealed partial class PreviewSession
             if(plan.Replacements.Count>0)
             {
                 var names=string.Join("\n",plan.Replacements.Take(10).Select(item=>Path.GetFileName(item.RelativePath)));
-                if(MessageBox.Show($"将替换 {plan.Replacements.Count} 个旧资源文件，旧文件会保留备份。\n\n{names}\n\n是否继续？","更换资源版本",MessageBoxButton.OKCancel,MessageBoxImage.Question)!=MessageBoxResult.OK)
+                if (!MessageDialog.Confirm("更换资源版本",
+                        $"将替换 {plan.Replacements.Count} 个旧资源文件，旧文件会保留备份。\n\n{names}\n\n是否继续？",
+                        "确认替换", "取消", warning: false))
                 {Cancel(task);token.ThrowIfCancellationRequested();}
             }
             await ResourceFileInstaller.ApplyAsync(selected,plan,client,_configuration.ConfigDirectory,

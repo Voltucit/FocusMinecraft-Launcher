@@ -95,9 +95,23 @@ public partial class WallpaperBackground : UserControl
     private static void SettingsChanged(DependencyObject sender, DependencyPropertyChangedEventArgs e)
     {
         var control = (WallpaperBackground)sender;
-        if (e.Property == BlurPercentProperty) control.ApplyBlur();
+        if (e.Property == BlurPercentProperty || e.Property == PropertiesJsonProperty)
+        {
+            if (control.IsLoaded)
+                control._visualUpdate ??= control.Dispatcher.InvokeAsync(control.ApplyVisualSettings, DispatcherPriority.Render);
+            return;
+        }
         control.UpdatePlayback();
     }
+    private DispatcherOperation? _visualUpdate;
+    private void ApplyVisualSettings()
+    {
+        _visualUpdate = null;
+        if (!IsLoaded) return;
+        ApplyBlur();
+        if (_webReady && _web is { } web && !IsBackgroundHidden) _ = SyncWebAsync(web);
+    }
+
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         _owner = Window.GetWindow(this);
@@ -112,6 +126,8 @@ public partial class WallpaperBackground : UserControl
     }
     private async void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        _visualUpdate?.Abort();
+        _visualUpdate = null;
         if (_owner != null)
         {
             _owner.StateChanged -= OwnerStateChanged;
@@ -357,8 +373,10 @@ public partial class WallpaperBackground : UserControl
     private void ApplyBlur()
     {
         double radius = Math.Clamp(BlurPercent, 0, 100) / 2;
-        ImageLayer.Effect = radius > 0 ? new BlurEffect { Radius = radius } : null;
-        VideoLayer.Effect = radius > 0 ? new BlurEffect { Radius = radius } : null;
+        if (ImageLayer.Effect is BlurEffect previous && previous.Radius == radius) return;
+        var effect = radius > 0 ? new BlurEffect { Radius = radius, RenderingBias = RenderingBias.Performance } : null;
+        effect?.Freeze();
+        ImageLayer.Effect = VideoLayer.Effect = effect;
     }
     private void UpdatePlayback()
     {

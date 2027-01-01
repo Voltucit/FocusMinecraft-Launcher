@@ -11,33 +11,21 @@
         Foreground="{DynamicResource AppText}" UseLayoutRounding="True"
         visual:ThemeVisuals.IsSoft="{DynamicResource SoftEnabled}"
         visual:ThemeVisuals.IsFlat="{DynamicResource FlatEnabled}">
-    <Window.Resources>
-        <Style x:Key="ErrorSurface" TargetType="Border">
-            <Setter Property="Background" Value="{DynamicResource AppBackground}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource SubtleBorder}"/>
-            <Setter Property="BorderThickness" Value="{DynamicResource OutlineThickness}"/>
-            <Setter Property="CornerRadius" Value="{DynamicResource CardCornerRadius}"/>
-            <Style.Triggers>
-                <DataTrigger Binding="{Binding Path=(visual:ThemeVisuals.IsSoft), RelativeSource={RelativeSource Self}}" Value="True">
-                    <Setter Property="BorderThickness" Value="0"/>
-                    <Setter Property="Effect" Value="{DynamicResource SoftPopupShadow}"/>
-                </DataTrigger>
-            </Style.Triggers>
-        </Style>
-    </Window.Resources>
-    <Border Style="{StaticResource ErrorSurface}" Margin="20">
-        <Grid Margin="28,24">
+    <Border Style="{StaticResource DialogSurface}">
+        <Grid>
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-            <TextBlock x:Name="DialogHeading" Text="错误详情" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,16"
-                       MouseLeftButtonDown="DragWindow"/>
+            <DockPanel Margin="0,0,0,16" Background="Transparent" MouseLeftButtonDown="DragWindow">
+                <fluent:SymbolIcon x:Name="ReportIcon" Symbol="ErrorCircle24" Style="{StaticResource DialogSymbol}"/>
+                <TextBlock x:Name="DialogHeading" Text="错误详情" Style="{StaticResource DialogTitleText}"/>
+            </DockPanel>
             <ScrollViewer visual:UiMotion.Reveal="True" x:Name="ReportScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel>
                     <TextBlock Text="{Binding Action}" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                    <TextBlock Text="{Binding Location}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                    <TextBlock Text="{Binding Location}" Style="{StaticResource DialogBody}" Margin="0,4,0,0"/>
                     <TextBlock Text="{Binding Reason}" Foreground="{DynamicResource ErrorText}" TextWrapping="Wrap" Margin="0,16,0,0"/>
                     <TextBlock Text="{Binding RelatedInformation}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,8,0,0" Visibility="{Binding RelatedInformation, Converter={StaticResource TextVisibility}}"/>
                     <TextBlock Text="处理建议" FontWeight="SemiBold" Margin="0,20,0,8"/>
-                    <TextBlock Text="{Binding Advice}" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding Advice}" TextWrapping="Wrap" LineHeight="22"/>
                     <WrapPanel x:Name="RecoveryButtons" Margin="0,10,0,0" Visibility="Collapsed"/>
                     <Expander Header="技术详情" Margin="0,20,0,0">
                         <TextBox x:Name="DetailsText" IsReadOnly="True" AcceptsReturn="True" Height="220" FontFamily="Consolas, Microsoft YaHei UI" FontSize="12"
@@ -65,18 +53,28 @@
                          TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                          FontFamily="Consolas, Microsoft YaHei UI" FontSize="12" AutomationProperties.Name="脱敏后的诊断文件内容"/>
             </Grid>
-            <WrapPanel x:Name="ReportActions" Grid.Row="2" HorizontalAlignment="Right" Margin="0,16,0,0">
-                <fluent:Button Content="复制错误信息" Click="CopyReport" Margin="0,0,8,8"/>
-                <fluent:Button x:Name="PreviewBundleButton" Content="预览诊断包" Click="PreviewBundle" Margin="0,0,8,8"/>
-                <fluent:Button x:Name="OpenReportButton" Content="打开报告目录" Click="OpenReport" Margin="0,0,8,8"/>
-                <fluent:Button Content="关闭" Style="{StaticResource PrimaryButton}" IsDefault="True" IsCancel="True" Click="CloseDialog" MinWidth="80" Margin="0,0,0,8"/>
-            </WrapPanel>
-            <WrapPanel x:Name="BundleActions" Grid.Row="2" HorizontalAlignment="Right" Margin="0,16,0,0" Visibility="Collapsed">
-                <fluent:Button x:Name="BackToReportButton" Content="返回错误详情" Click="BackToReport" Margin="0,0,8,8"/>
-                <fluent:Button Content="关闭" Click="CloseDialog" IsCancel="True" Margin="0,0,8,8"/>
-                <fluent:Button x:Name="SaveBundleButton" Content="保存诊断包" Click="SaveBundle"
-                               Style="{StaticResource PrimaryButton}" IsEnabled="False" Margin="0,0,0,8"/>
-            </WrapPanel>
+            <Border Grid.Row="2" Style="{StaticResource DialogFooter}">
+                <Grid>
+                    <visual:DialogActionsPanel x:Name="ReportActions">
+                        <fluent:Button Content="复制错误信息" Style="{StaticResource DialogSecondaryButton}"
+                                       Click="CopyReport"/>
+                        <fluent:Button x:Name="PreviewBundleButton" Content="预览诊断包" Style="{StaticResource DialogSecondaryButton}"
+                                       Click="PreviewBundle"/>
+                        <fluent:Button x:Name="OpenReportButton" Content="打开报告目录" Style="{StaticResource DialogSecondaryButton}"
+                                       Click="OpenReport"/>
+                        <fluent:Button Content="关闭" Style="{StaticResource DialogPrimaryButton}"
+                                       IsDefault="True" IsCancel="True" Click="CloseDialog"/>
+                    </visual:DialogActionsPanel>
+                    <visual:DialogActionsPanel x:Name="BundleActions" Visibility="Collapsed">
+                        <fluent:Button x:Name="BackToReportButton" Content="返回错误详情" Style="{StaticResource DialogSecondaryButton}"
+                                       Click="BackToReport"/>
+                        <fluent:Button Content="关闭" Style="{StaticResource DialogSecondaryButton}"
+                                       Click="CloseDialog" IsCancel="True"/>
+                        <fluent:Button x:Name="SaveBundleButton" Content="保存诊断包" Style="{StaticResource DialogPrimaryButton}"
+                                       Click="SaveBundle" IsEnabled="False"/>
+                    </visual:DialogActionsPanel>
+                </Grid>
+            </Border>
             <notice:DownloadNotificationView x:Name="ResultNotice" Grid.RowSpan="3" Panel.ZIndex="10"/>
         </Grid>
     </Border>

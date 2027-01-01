@@ -113,6 +113,7 @@ public partial class ErrorDetailsDialog : Window
     private void SetPreviewVisible(bool show)
     {
         DialogHeading.Text = Title = show ? "诊断包预览" : "错误详情";
+        ReportIcon.Symbol = show ? Wpf.Ui.Controls.SymbolRegular.DocumentSearch24 : Wpf.Ui.Controls.SymbolRegular.ErrorCircle24;
         ReportScroll.Visibility = ReportActions.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
         BundlePreview.Visibility = BundleActions.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         if (show) BackToReportButton.Focus();

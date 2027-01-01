@@ -138,7 +138,7 @@ public sealed partial class PreviewSession
         {
             target.ApplySkin(skin.Head, skin.Png, skin.IsSlim, cape);
             target.SetSkinState(false, "");
-            Signal();
+            SignalAccounts();
         }
         return $"已为 {name} 写入 {saved} 个游戏目录。{capeStatus}";
     }
@@ -158,10 +158,14 @@ public sealed partial class PreviewSession
     private async Task RestoreSkinCacheAsync()
     {
         if (CurrentAccount is { IsOnline: false } current) await RefreshLocalSkinAsync(current);
-        foreach (var account in Accounts.Where(account => account.IsMicrosoft || account.IsYggdrasil).ToArray())
+        foreach (var account in Accounts.Where(account => account.IsMicrosoft || account.IsYggdrasil)
+                     .OrderByDescending(account => account == CurrentAccount).ToArray())
         {
             try
             {
+                if (account != CurrentAccount && !_otherAccountsReady.Task.IsCompleted)
+                    await _otherAccountsReady.Task.WaitAsync(_lifetime.Token);
+                if (!Accounts.Contains(account) || account.SkinPng != null) continue;
                 var cached = await Skins.ReadCacheAsync(account.Uuid, _lifetime.Token);
                 // 登录与缓存并行，晚到的旧头像不能覆盖本次会话新取回的皮肤。
                 if (cached != null && account.SkinPng == null && Accounts.Contains(account))
@@ -221,7 +225,7 @@ public sealed partial class PreviewSession
         {
             if (_skinRequests.TryGetValue(account.Id, out var current) && ReferenceEquals(current, cancellation))
             { _skinRequests.Remove(account.Id); account.SetSkinState(false, account.SkinMessage); }
-            Signal();
+            SignalAccounts();
         }
     }
     private void CancelSkinRequest(Guid id)
@@ -298,7 +302,7 @@ public sealed partial class PreviewSession
             catch (Exception error) when (IsSkinError(error))
             { Trace.TraceWarning("外置账号资料刷新失败：{0}", error.GetType().Name); account.MarkUnverified("暂时无法校验登录"); return false; }
             finally
-            { _profileRefreshes.Remove(account.Id); account.SetRestoring(false); Signal(); }
+            { _profileRefreshes.Remove(account.Id); account.SetRestoring(false); SignalAccounts(); }
         }
         if (!account.IsMicrosoft || !Accounts.Contains(account) || !_profileRefreshes.Add(account.Id)) return false;
         try
@@ -321,7 +325,7 @@ public sealed partial class PreviewSession
         {
             _profileRefreshes.Remove(account.Id);
             account.SetRestoring(false);
-            Signal();
+            SignalAccounts();
         }
     }
     private static bool IsSkinError(Exception error) => error is IOException or InvalidDataException or UnauthorizedAccessException

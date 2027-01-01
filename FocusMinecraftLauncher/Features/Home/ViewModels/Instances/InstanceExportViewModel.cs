@@ -75,7 +75,6 @@ public sealed class InstanceExportViewModel : ObservableObject, IDisposable
         LoadConfiguration=new(async _=>await ConfigurationAsync(false),_=>!IsBusy&&!_loading);
         SaveConfiguration=new(async _=>await ConfigurationAsync(true),_=>!IsBusy&&!_loading);
         Guide=new(_=>System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://support.modrinth.com/en/articles/8802351-modrinth-modpack-format-mrpack"){UseShellExecute=true}));
-        session.PropertyChanged+=TaskStateChanged;
     }
     public Task RefreshFilesAsync()
     {
@@ -240,9 +239,11 @@ public sealed class InstanceExportViewModel : ObservableObject, IDisposable
         IncludesError=InvalidRule(Includes)?"包含规则必须为游戏内相对路径。":"";ExcludesError=InvalidRule(Excludes)?"排除规则必须为游戏内相对路径。":"";
         UpdateConflicts();if(NameError.Length+VersionError.Length+RulesError.Length>0||HasConflicts){AdvancedExpanded=HasConflicts||RulesError.Length>0;return;}
         var files=ResolveSelection();
-        if(PrivacyWarning.Length>0&&MessageBox.Show(PrivacyWarning,"导出整合包",MessageBoxButton.OKCancel,MessageBoxImage.Warning)!=MessageBoxResult.OK)return;
+        if (PrivacyWarning is { Length: > 0 } warning &&
+            !Presentation.Dialogs.MessageDialog.Confirm("导出整合包", warning, "继续导出", "取消")) return;
         var dialog=new SaveFileDialog{Title="导出整合包",Filter=IsPclZip?"压缩文件|*.zip":"Modrinth 整合包|*.mrpack",DefaultExt=IsPclZip?".zip":".mrpack",AddExtension=true,OverwritePrompt=true,FileName=string.Join("_",(Name+"-"+Version).Split(Path.GetInvalidFileNameChars()))};
         if(dialog.ShowDialog(Application.Current.MainWindow)!=true)return;
+        if (_exportTask != null) _exportTask.PropertyChanged -= TaskStateChanged;
         DestinationPath=dialog.FileName;_exportTask=null;_completed=false;IsBusy=true;Notice="";Changed(nameof(HasResult));CommandManager.InvalidateRequerySuggested();
         try
         {
@@ -261,6 +262,7 @@ public sealed class InstanceExportViewModel : ObservableObject, IDisposable
                 await Task.Run(()=>ModpackArchive.ExportAsync(Instance,destination,name,version,summary,files,bundle,onlyModrinth,value=>{last=value;((IProgress<PackExportProgress>)progress).Report(value);},token),token);
                 if(last!=null)ApplyProgress(last);
             });
+            _exportTask.PropertyChanged += TaskStateChanged;
             await _session.WaitForTaskAsync(_exportTask);
             _completed=_exportTask.State=="已完成";
             Stage=_completed?"导出完成":_exportTask.Error.Length>0?_exportTask.Error:_exportTask.State;
@@ -297,7 +299,7 @@ public sealed class InstanceExportViewModel : ObservableObject, IDisposable
     }
     private void TaskStateChanged(object? sender,PropertyChangedEventArgs e)
     {
-        if(_exportTask==null)return;
+        if (_exportTask == null || e.PropertyName is not (null or "" or nameof(PreviewTask.State))) return;
         IsBusy=_exportTask.IsActive;
         Changed(nameof(ProgressPercent));Changed(nameof(IsProgressIndeterminate));Changed(nameof(ProgressText));
         if(!IsBusy)
@@ -308,5 +310,5 @@ public sealed class InstanceExportViewModel : ObservableObject, IDisposable
         }
         Changed(nameof(HasResult));
     }
-    public void Dispose(){_disposed=true;_session.PropertyChanged-=TaskStateChanged;if(_exportTask?.IsActive==true)_session.CancelTask.Execute(_exportTask);foreach(var node in Content.SelectMany(n=>n.Walk()))node.PropertyChanged-=NodeChanged;}
+    public void Dispose(){_disposed=true;if (_exportTask != null) _exportTask.PropertyChanged -= TaskStateChanged;if(_exportTask?.IsActive==true)_session.CancelTask.Execute(_exportTask);foreach(var node in Content.SelectMany(n=>n.Walk()))node.PropertyChanged-=NodeChanged;}
 }

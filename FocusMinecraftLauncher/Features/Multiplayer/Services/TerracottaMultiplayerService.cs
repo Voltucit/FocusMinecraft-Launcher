@@ -202,7 +202,7 @@ public sealed class TerracottaMultiplayerService : ObservableObject, IDisposable
         if (!MessageDialog.Confirm("安装陶瓦联机组件？",
                 "需要从 Terracotta 官方 GitHub 下载 Windows 联机组件（约 8 MB）。\n\n" +
                 (connectAfter ? "下载完成后启动陶瓦联机，可能请求 Windows 管理员授权。" : "本次只准备联机组件。"),
-                "下载并安装", "取消")) return false;
+                "下载并安装", "取消", warning: false)) return false;
         _componentState = "正在下载陶瓦联机组件"; Publish();
         var throttle = Stopwatch.StartNew();
         var progress = new Progress<(long Received, long? Total)>(value =>

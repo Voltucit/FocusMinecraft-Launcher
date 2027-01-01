@@ -42,18 +42,27 @@
         </Grid>
         <!-- 同一内容区内的预览层，不创建新窗口，不提供执行下载按钮。 -->
         <Grid Visibility="{Binding IsOverlayOpen, Converter={StaticResource BoolVisibility}}" Background="#66000000">
-            <Border Background="{DynamicResource PopupSurface}" CornerRadius="{DynamicResource CardCornerRadius}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="{DynamicResource OutlineThickness}" Margin="16" MaxWidth="800" MaxHeight="650" Padding="24" Visibility="{Binding IsPreviewOpen, Converter={StaticResource BoolVisibility}}" IsVisibleChanged="OverlayVisibilityChanged" KeyboardNavigation.TabNavigation="Cycle">
-                <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions><TextBlock Text="{Binding Preview.Title}" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,16"/>
+            <Border Style="{StaticResource DialogSurface}" Margin="16" MaxWidth="800" MaxHeight="650" VerticalAlignment="Center"
+                    Visibility="{Binding IsPreviewOpen, Converter={StaticResource BoolVisibility}}"
+                    IsVisibleChanged="OverlayVisibilityChanged" KeyboardNavigation.TabNavigation="Cycle">
+                <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <DockPanel Margin="0,0,0,16">
+                        <fluent:SymbolIcon Symbol="ArrowDownload24" Style="{StaticResource DialogSymbol}"/>
+                        <TextBlock Text="{Binding Preview.Title}" Style="{StaticResource DialogTitleText}"/>
+                    </DockPanel>
                     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel DataContext="{Binding Preview}"><TextBlock Text="{Binding Summary}" TextWrapping="Wrap" LineHeight="22"/>
                         <StackPanel Margin="0,20,0,0" Visibility="{Binding SelectInstance, Converter={StaticResource BoolVisibility}}"><TextBlock Text="目标游戏" Style="{StaticResource FieldLabel}"/><TextBlock Text="{Binding InstanceText}" Style="{StaticResource ResourceBody}" Margin="0,6,0,0"/><TextBlock Text="{Binding TargetPath}" Style="{StaticResource DownloadMeta}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding TargetPath}"/><TextBlock Text="{Binding DependencyStatus}" Margin="0,16,0,8" TextWrapping="Wrap"/><Expander Header="前置资源" IsExpanded="True" Visibility="{Binding HasDependencies, Converter={StaticResource BoolVisibility}}"><ItemsControl ItemsSource="{Binding Dependencies}" ItemTemplate="{StaticResource DependencyRow}"/></Expander></StackPanel>
                         <TextBlock Text="{Binding Message}" TextWrapping="Wrap" FontWeight="Medium" Margin="0,20,0,0"/>
                     </StackPanel></ScrollViewer>
-                    <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right"><fluent:Button Content="确认下载" Command="{Binding Preview.Confirm}" Style="{StaticResource PrimaryButton}" Margin="0,16,12,0"/><fluent:Button x:Name="ClosePreviewButton" Content="关闭" Command="{Binding CloseOverlay}" HorizontalAlignment="Right" Margin="0,16,0,0"/></StackPanel>
+                    <Border Grid.Row="2" Style="{StaticResource DialogFooter}">
+                        <visual:DialogActionsPanel>
+                            <fluent:Button x:Name="ClosePreviewButton" Content="关闭" Command="{Binding CloseOverlay}" Style="{StaticResource DialogSecondaryButton}"/>
+                            <fluent:Button Content="确认下载" Command="{Binding Preview.Confirm}" Style="{StaticResource DialogPrimaryButton}"/>
+                        </visual:DialogActionsPanel>
+                    </Border>
                 </Grid>
             </Border>
-            <Border Background="{DynamicResource PopupSurface}" CornerRadius="{DynamicResource CardCornerRadius}"
-                    BorderBrush="{DynamicResource BorderBrush}" BorderThickness="{DynamicResource OutlineThickness}"
-                    Margin="16" Padding="16" MaxWidth="1280" MaxHeight="900"
+            <Border Style="{StaticResource DialogSurface}" Margin="16" Padding="16" MaxWidth="1280" MaxHeight="900"
                     Visibility="{Binding IsImageOpen, Converter={StaticResource BoolVisibility}}"
                     IsVisibleChanged="OverlayVisibilityChanged"
                     KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Contained">
@@ -63,7 +72,10 @@
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="{Binding ImagePreview.Title}" Style="{StaticResource ResourceTitle}" VerticalAlignment="Center"/>
+                        <DockPanel VerticalAlignment="Center">
+                            <fluent:SymbolIcon Symbol="ImageMultiple24" Style="{StaticResource DialogSymbol}"/>
+                            <TextBlock Text="{Binding ImagePreview.Title}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding ImagePreview.Title}" Style="{StaticResource DialogTitleText}"/>
+                        </DockPanel>
                         <TextBlock Grid.Column="1" Text="{Binding ImagePreview.Position}" Style="{StaticResource ResourceBody}"
                                    Typography.NumeralAlignment="Tabular" Margin="16,0" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
                         <fluent:Button x:Name="CloseImageButton" Grid.Column="2" Command="{Binding CloseOverlay}"
@@ -79,23 +91,53 @@
                     <local:GalleryCarousel Grid.Row="1" DataContext="{Binding ImagePreview}"/>
                 </Grid>
             </Border>
-            <Border x:Name="TargetPickerBorder" Background="{DynamicResource PopupSurface}" CornerRadius="{DynamicResource CardCornerRadius}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="{DynamicResource OutlineThickness}" Margin="16" Padding="24" MaxWidth="520" MaxHeight="620" Visibility="{Binding IsTargetPickerOpen, Converter={StaticResource BoolVisibility}}" IsVisibleChanged="TargetPickerVisibilityChanged" KeyboardNavigation.TabNavigation="Cycle">
+            <Border x:Name="TargetPickerBorder" Style="{StaticResource DialogSurface}" Margin="16" MaxWidth="454" MaxHeight="620" VerticalAlignment="Center"
+                    Visibility="{Binding IsTargetPickerOpen, Converter={StaticResource BoolVisibility}}"
+                    IsVisibleChanged="TargetPickerVisibilityChanged" KeyboardNavigation.TabNavigation="Cycle">
                 <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                    <StackPanel Margin="0,0,0,16">
-                        <TextBlock Text="选择目标游戏" FontSize="16" FontWeight="SemiBold"/>
+                    <StackPanel Margin="0,0,0,20">
+                        <DockPanel>
+                            <fluent:SymbolIcon Symbol="Games24" Style="{StaticResource DialogSymbol}"/>
+                            <TextBlock Text="选择目标游戏" Style="{StaticResource DialogTitleText}"/>
+                        </DockPanel>
                         <TextBlock Text="{Binding DirectDownloadFileName}" ToolTip="{Binding DirectDownloadFileName}"
                                    Visibility="{Binding DirectDownloadFileName, Converter={StaticResource TextVisibility}}"
-                                   Style="{StaticResource DownloadMeta}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Margin="0,6,0,0"/>
+                                   Style="{StaticResource DialogBody}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Margin="0,10,0,0"/>
                     </StackPanel>
-                    <ListBox x:Name="TargetPickerList" Grid.Row="1" ItemsSource="{Binding TargetChoices}" SelectedItem="{Binding SelectedTarget, Mode=TwoWay}" MaxHeight="360" FocusVisualStyle="{x:Null}" AutomationProperties.Name="兼容的游戏实例">
-                        <ListBox.ItemTemplate><DataTemplate>
-                            <Grid Margin="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="40"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                <Image Source="{Binding DefaultIcon}" Width="32" Height="32" Stretch="Uniform" HorizontalAlignment="Left" VerticalAlignment="Top" RenderOptions.BitmapScalingMode="HighQuality" IsHitTestVisible="False"/>
-                                <StackPanel Grid.Column="1"><TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/><TextBlock Style="{StaticResource DownloadMeta}" Margin="0,3,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"><Run Text="{Binding VersionText, Mode=OneWay}"/><Run Text="  "/><Run Text="{Binding Loader, Mode=OneWay}"/></TextBlock></StackPanel>
-                            </Grid>
-                        </DataTemplate></ListBox.ItemTemplate>
+                    <ListBox x:Name="TargetPickerList" Grid.Row="1" ItemsSource="{Binding TargetChoices}"
+                             SelectedItem="{Binding SelectedTarget, Mode=TwoWay}" ItemContainerStyle="{StaticResource DialogChoiceItem}"
+                             MaxHeight="360" FocusVisualStyle="{x:Null}" AutomationProperties.Name="兼容的游戏实例">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <DockPanel>
+                                    <Image Source="{Binding DisplayIcon}" Width="34" Height="34" Stretch="Uniform" Margin="0,0,12,0"
+                                           RenderOptions.BitmapScalingMode="HighQuality" IsHitTestVisible="False"/>
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Name}" ToolTip="{Binding Name}" FontSize="15" FontWeight="SemiBold"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                        <Grid Margin="0,3,0,0" TextElement.FontSize="13" TextElement.Foreground="{DynamicResource MutedText}">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{Binding VersionText}" TextTrimming="CharacterEllipsis" MaxWidth="170"/>
+                                            <Border Grid.Column="1" Width="1" Margin="9,3" Background="{DynamicResource BorderBrush}"
+                                                    Visibility="{Binding Loader, Converter={StaticResource TextVisibility}}"/>
+                                            <TextBlock Grid.Column="2" Text="{Binding Loader}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Loader}"/>
+                                        </Grid>
+                                    </StackPanel>
+                                </DockPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
                     </ListBox>
-                    <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right"><fluent:Button Content="取消" Command="{Binding CancelTarget}" Margin="0,16,12,0"/><fluent:Button x:Name="ConfirmTargetButton" Content="{Binding ConfirmTargetText}" Command="{Binding ConfirmTarget}" Style="{StaticResource PrimaryButton}" Margin="0,16,0,0"/></StackPanel>
+                    <Border Grid.Row="2" Style="{StaticResource DialogFooter}">
+                        <visual:DialogActionsPanel>
+                            <fluent:Button Content="取消" Command="{Binding CancelTarget}" Style="{StaticResource DialogSecondaryButton}"/>
+                            <fluent:Button x:Name="ConfirmTargetButton" Content="{Binding ConfirmTargetText}" Command="{Binding ConfirmTarget}"
+                                           Style="{StaticResource DialogPrimaryButton}"/>
+                        </visual:DialogActionsPanel>
+                    </Border>
                 </Grid>
             </Border>
         </Grid>

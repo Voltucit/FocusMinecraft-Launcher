@@ -20,7 +20,7 @@ namespace FocusMinecraftLauncher;
 public partial class MainWindow : FluentWindow
 {
     private readonly NavigationViewModel _navigation;
-    private readonly Task _runtimeReady;
+    private readonly Task<string> _runtimeReady;
     private readonly Dictionary<MainPage, UserControl> _pages = [];
     private Features.Settings.ViewModels.SettingsViewModel? _settings;
     private Features.Settings.ViewModels.JavaDetectionViewModel? _javaDetection;
@@ -37,7 +37,7 @@ public partial class MainWindow : FluentWindow
 
     public Preview.PreviewSession Session => _navigation.Session;
 
-    internal MainWindow(NavigationViewModel navigation, Task runtimeReady)
+    internal MainWindow(NavigationViewModel navigation, Task<string> runtimeReady)
     {
         _navigation = navigation;
         _runtimeReady = runtimeReady;
@@ -170,41 +170,23 @@ public partial class MainWindow : FluentWindow
         if (_backendInitializationStarted) return;
         _backendInitializationStarted = true;
         _ = InitializeBackendAsync();
-        Dispatcher.InvokeAsync(() =>
-        {
-            if (Session.Lifetime.IsCancellationRequested) return;
-            _ = Session.StartBackgroundLoadingAsync();
-            if (_pages[MainPage.Home].DataContext is Features.Home.ViewModels.HomeViewModel home)
-                home.StartContentLoading();
-        }, System.Windows.Threading.DispatcherPriority.Background);
-        _ = WarmCommunityAsync(Session.Lifetime);
-    }
-
-    private static async Task WarmCommunityAsync(CancellationToken token)
-    {
-        try
-        {
-            await Task.Delay(TimeSpan.FromSeconds(2), token);
-            await Features.Downloads.ViewModels.CommunityCatalogViewModel.PrefetchAsync(token);
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-        catch (Exception error) { System.Diagnostics.Trace.TraceWarning("社区资源预热失败：{0}", error.Message); }
+        _ = ScheduleStartupAsync(Session.Lifetime);
     }
 
     private async Task InitializeBackendAsync()
     {
         try
         {
-            await _runtimeReady;
+            var startupRoot = await _runtimeReady;
             if (Session.Lifetime.IsCancellationRequested) return;
-            _ = JavaDetection.DetectOnceAsync();
-            if(((App)Application.Current).RequestedLaunchId is {Length:>0} id)
+            JavaDetection.Initialize(Session.Lifetime);
+            var app = (App)Application.Current;
+            if (app.RequestedLaunchId.Length > 0)
             {
-                var root=((App)Application.Current).RequestedLaunchRoot;
-                if(root.Length>0)await _navigation.Session.SelectRootAsync(root);
-                _navigation.Session.CurrentInstance=_navigation.Session.Instances.FirstOrDefault(i=>i.Id==id);
-                if(_navigation.Session.CanLaunch)_navigation.Session.Launch.Execute(null);
-                else _navigation.Session.NotifyTask("无法启动指定版本，请检查账号与游戏。",true);
+                var sameRoot = string.Equals(Session.SelectedRoot, startupRoot, StringComparison.OrdinalIgnoreCase);
+                if (sameRoot && Session.CurrentInstance?.Id == app.RequestedLaunchId && Session.CanLaunch)
+                    Session.Launch.Execute(null);
+                else Session.NotifyTask("无法启动指定版本，请检查账号与游戏。", true);
             }
         }
         catch (OperationCanceledException) when (Session.Lifetime.IsCancellationRequested) { }
@@ -495,6 +477,7 @@ public partial class MainWindow : FluentWindow
 
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
+        _lastInteraction = Environment.TickCount64;
         if (_isExiting) e.Handled = true;
         base.OnPreviewKeyDown(e);
     }

@@ -71,7 +71,7 @@ public sealed class AccountActionsViewModel : ObservableObject
             var removed = LocalSkinStore.Remove(LocalSkinTargets(), account.Name);
             await session.RefreshLocalSkinAsync(account);
             session.NotifyTask(removed > 0 ? "本地皮肤已移除" : "没有可移除的本地皮肤", removed == 0);
-            session.Signal();
+            session.SignalAccounts();
         }, _ => !account.IsYggdrasil && CanManage && account.Name.Length > 0);
         RefreshCapes = new(async _ => await LoadCapesAsync(manual: true), _ => CanEditCapes);
         SetCape = new(async p => await ChangeCapeAsync((CapeChoice)p!), p =>
@@ -197,7 +197,7 @@ public sealed class AccountActionsViewModel : ObservableObject
                 if (!CanManage) return;
                 var saved = await LocalSkinStore.SaveAsync(LocalSkinTargets().ToArray(), account.Name, png, CancellationToken.None);
                 _session.NotifyTask($"本地皮肤已保存到 {saved} 个游戏目录", false);
-                _session.Signal();
+                _session.SignalAccounts();
                 return;
             }
             var path = dialog.FileName;

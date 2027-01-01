@@ -265,7 +265,7 @@ internal sealed class GameAccountTile : GameWidget
 
     private void Refresh(object? sender, PropertyChangedEventArgs e)
     {
-        if (sender == Home && !string.IsNullOrEmpty(e.PropertyName)) return;
+        if (sender == Home && e.PropertyName is not (null or "" or nameof(Home.PlayerName))) return;
         string name = Tile.Flag("playerName", true) ? Home.PlayerName : "";
         string detail = Tile.Flag("accountKind", true) ? Home.Session.CurrentAccount?.Kind ?? "" : "";
         if (Home.AccountState.Length > 0) detail = Home.AccountState;
@@ -348,10 +348,20 @@ internal sealed class GameLaunchTile : GameWidget
         if (_observed != null) _observed.PropertyChanged += Refresh;
     }
 
+    private System.Windows.Threading.DispatcherOperation? _refresh;
     private void Refresh(object? sender, PropertyChangedEventArgs e)
     {
-        if (sender == Home && !string.IsNullOrEmpty(e.PropertyName) && e.PropertyName != nameof(Home.PrimaryText)) return;
+        if (sender == Home && e.PropertyName is not (null or "" or nameof(Home.PrimaryText) or nameof(Home.LaunchHint))) return;
+        if (sender == null) RefreshButton();
+        else _refresh ??= Dispatcher.InvokeAsync(RefreshButton, System.Windows.Threading.DispatcherPriority.Render);
+    }
+
+    private void RefreshButton()
+    {
+        _refresh = null;
+        if (!Active) return;
         var game = Target;
+        bool missing = game == null && (!_play || Tile.Get("gameId") != "");
         Observe(game);
         _icon.Source = _customIcon ?? game?.DisplayIcon;
         bool starting = Home.ShowTask && ReferenceEquals(game, Home.Session.CurrentInstance);
@@ -363,7 +373,7 @@ internal sealed class GameLaunchTile : GameWidget
             title = starting ? Home.PrimaryText : Tile.Get("gameName") is { Length: > 0 } custom ? custom : game.Name;
             info = Tile.Flag("showVersion", true) ? (game.VersionText + " " + game.ComponentsText).Trim() : "";
         }
-        if (Missing)
+        if (missing)
         {
             title = Home.Session.IsLoading ? "正在读取实例" : "请重新选择实例";
             info = Tile.Get("gameId");
@@ -371,10 +381,10 @@ internal sealed class GameLaunchTile : GameWidget
         _label.Update(Tile, title, info);
         if (Children[0] is FluentButton button)
         {
-            string hint = Missing ? title : game == null ? title : title + "  " + game.Name;
+            string hint = missing || game == null ? title : title + "  " + game.Name;
             button.ToolTip = hint;
             AutomationProperties.SetName(button, hint);
-            button.IsEnabled = !Missing && Home.CanChangeIdentity && (Home.Primary.CanExecute(null) || !Home.HasInstance);
+            button.IsEnabled = !missing && Home.CanChangeIdentity && (Home.Primary.CanExecute(null) || !Home.HasInstance);
         }
         if (!Context.Preview && starting && !_wasStarting && _play && Tile.Flag("motion",true) && Tile.Flag("launchMotion", true) && UiMotion.Allowed(this))
             AnimateStart();
@@ -403,6 +413,8 @@ internal sealed class GameLaunchTile : GameWidget
 
     protected override void Pause()
     {
+        _refresh?.Abort();
+        _refresh = null;
         Observe(null);
         Home.PropertyChanged -= Refresh;
         _icon.Source = _customIcon = null;

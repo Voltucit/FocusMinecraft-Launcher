@@ -233,7 +233,8 @@ public sealed class HomeViewModel : ObservableObject, IDisposable
 
     private void SessionChanged(object? sender, PropertyChangedEventArgs e)
     {
-        ObserveLaunch();
+        if (e.PropertyName is nameof(PreviewSession.ShowLauncherUpdates) or nameof(PreviewSession.ShowGameUpdates))
+            Changed(nameof(ShowHomeUpdates));
         if (e.PropertyName is nameof(PreviewSession.ShowLauncherUpdates) or nameof(PreviewSession.ShowGameUpdates)
             or nameof(PreviewSession.HomeLayout) or nameof(PreviewSession.HomeTiles) or nameof(PreviewSession.AutomaticHomePlan)) LoadSelectedUpdates();
         if (e.PropertyName == nameof(PreviewSession.CurrentAccount)) UpdateAccountActions();
@@ -246,7 +247,46 @@ public sealed class HomeViewModel : ObservableObject, IDisposable
             IsSelectingInstance = false;
             IsManagingInstance = false;
         }
-        UpdateAccountMenu(); Refresh();
+        switch (e.PropertyName)
+        {
+            case nameof(PreviewSession.HomeLayout):
+                HomeVisibilityChanged();
+                break;
+            case nameof(PreviewSession.Accounts):
+                UpdateAccountMenu();
+                Changed(nameof(HasCurrentAccount)); Changed(nameof(NeedsLogin)); Changed(nameof(PlayerName));
+                Changed(nameof(WelcomeText)); Changed(nameof(AccountState)); Changed(nameof(AddAccountText));
+                Changed(nameof(LocalSkinStatus)); Changed(nameof(SkinStatus));
+                Changed(nameof(ShowAddAccountGuide)); Changed(nameof(LaunchHint));
+                Changed(nameof(PrimaryText)); Changed(nameof(LaunchButtonName));
+                break;
+            case nameof(PreviewSession.DisplayInstances):
+            case nameof(PreviewSession.DisplayInstance):
+                Changed(nameof(DisplayInstance)); Changed(nameof(HasInstance)); Changed(nameof(InstanceName));
+                Changed(nameof(InstanceVersion)); Changed(nameof(InstanceLoader)); Changed(nameof(InstanceSettingsHint));
+                Changed(nameof(TargetVersion)); Changed(nameof(LaunchSubtitle)); Changed(nameof(LaunchButtonHint));
+                Changed(nameof(PrimaryText)); Changed(nameof(LaunchButtonName)); Changed(nameof(LaunchHint));
+                Changed(nameof(ShowAddAccountGuide)); Changed(nameof(CanOpenInstanceSettings)); Changed(nameof(CanBrowseInstances));
+                break;
+            case nameof(PreviewSession.LaunchTask):
+                ObserveLaunch();
+                Changed(nameof(LaunchStage)); Changed(nameof(LaunchError));
+                break;
+            case nameof(PreviewSession.IsLaunching):
+                Changed(nameof(ShowTask)); Changed(nameof(AvatarSize)); Changed(nameof(LaunchError));
+                Changed(nameof(PrimaryText)); Changed(nameof(LaunchButtonName)); Changed(nameof(LaunchHint));
+                break;
+            case nameof(PreviewSession.IsEditingBlocked):
+            case nameof(PreviewSession.IsLoading):
+            case nameof(PreviewSession.IsAuthenticating):
+                Changed(nameof(CanChangeIdentity)); Changed(nameof(CanBrowseInstances));
+                Changed(nameof(CanOpenInstanceSettings)); Changed(nameof(ShowAddAccountGuide)); Changed(nameof(LaunchHint));
+                break;
+            case nameof(PreviewSession.IsBusy):
+            case nameof(PreviewSession.InstanceError):
+                Changed(nameof(LaunchHint));
+                break;
+        }
     }
     private void HomeVisibilityChanged()
     {
@@ -255,8 +295,15 @@ public sealed class HomeViewModel : ObservableObject, IDisposable
     /// <summary>只在来源或账号列表改变时重建菜单，任务进度通知不会打断菜单键盘选择。</summary>
     private void UpdateAccountMenu()
     {
+        if (AccountMenu.Count > 0 && _menuMode == Session.MicrosoftMode && _menuAccounts.Length == Session.Accounts.Count)
+        {
+            var unchanged = true;
+            for (var i = 0; i < _menuAccounts.Length; i++)
+                if (_menuAccounts[i] != Session.Accounts[i] || _menuAccountNames[i] != Session.Accounts[i].Name)
+                { unchanged = false; break; }
+            if (unchanged) return;
+        }
         var accounts = Session.Accounts.ToArray();
-        if (AccountMenu.Count > 0 && _menuMode == Session.MicrosoftMode && _menuAccounts.SequenceEqual(accounts)&&_menuAccountNames.SequenceEqual(accounts.Select(account=>account.Name))) return;
         _menuMode = Session.MicrosoftMode; _menuAccounts = accounts;
         _menuAccountNames=accounts.Select(account=>account.Name).ToArray();
         AccountMenu.Clear();

@@ -187,7 +187,9 @@ public sealed class TrayViewModel : ObservableObject, IDisposable
     private void SessionChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (!ReferenceEquals(_observedGame, CurrentGame) || !ReferenceEquals(_observedAccount, Session.CurrentAccount)) RefreshState();
-        else if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName is nameof(PreviewSession.IsLoading) or nameof(PreviewSession.InstanceError))
+        else if (e.PropertyName is nameof(PreviewSession.IsLoading) or nameof(PreviewSession.InstanceError)
+            or nameof(PreviewSession.IsEditingBlocked) or nameof(PreviewSession.IsBusy) or nameof(PreviewSession.IsLaunching)
+            or nameof(PreviewSession.IsAuthenticating) or nameof(PreviewSession.Accounts))
         {
             // 任务进度由 TaskChanged 直接处理，只有状态切换需要更新操作区。
             Changed(nameof(RuntimeStatus));

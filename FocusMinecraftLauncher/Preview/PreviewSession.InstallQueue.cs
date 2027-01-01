@@ -56,7 +56,7 @@ public sealed partial class PreviewSession
             if (item is not PreviewTask { CanForgetInstallation: true } task || _operations.ContainsKey(task)) return;
             task.ForgettingInstallation = true;
             task.Refresh();
-            Signal();
+            SignalTasks();
             try
             {
                 await SaveInstallationQueueAsync();
@@ -76,7 +76,7 @@ public sealed partial class PreviewSession
             {
                 task.ForgettingInstallation = false;
                 task.Refresh();
-                Signal();
+                SignalTasks();
             }
         }, item => item is PreviewTask { CanForgetInstallation: true } task && !_operations.ContainsKey(task));
 

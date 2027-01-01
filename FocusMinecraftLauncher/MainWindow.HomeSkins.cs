@@ -22,7 +22,7 @@ public partial class MainWindow
         {
             if (!preview && Session.HomeEditorActive)
             {
-                MessageDialog.Show("主页正在编辑", "请先在主页完成或取消编辑，再切换皮肤。");
+                MessageDialog.Show("主页正在编辑", "请先在主页完成或取消编辑，再切换皮肤。", warning: false);
                 return;
             }
             if (path != null)

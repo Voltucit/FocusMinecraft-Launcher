@@ -1,4 +1,6 @@
 using System.Windows;
+using System.Windows.Threading;
+using FocusMinecraftLauncher.Infrastructure.Content;
 using FocusMinecraftLauncher.Presentation;
 using FocusMinecraftLauncher.Infrastructure.Configuration;
 using FocusMinecraftLauncher.Features.ExtraPages.Views;
@@ -59,7 +61,7 @@ public partial class App : Application
 
         // 用启动动画的时间核对实例和恢复登录。主窗口与快捷启动复用同一个会话。
         var navigation = new Navigation.NavigationViewModel();
-        var runtimeReady = navigation.Session.InitializeRuntimeAsync();
+        var runtimeReady = navigation.Session.InitializeRuntimeAsync(RequestedLaunchId, RequestedLaunchRoot);
         _ = navigation.Session.RestoreAccountsAsync();
         if (startup != null)
         {
@@ -96,9 +98,43 @@ public partial class App : Application
 
     private async void MainWindowReady(object? sender, EventArgs e)
     {
-        if (sender is Window window) window.ContentRendered -= MainWindowReady;
-        Updates.PromptAvailable += UpdatePromptAvailable;
-        await Updates.OnMainWindowReadyAsync();
+        if (sender is not MainWindow window) return;
+        window.ContentRendered -= MainWindowReady;
+
+        // 更新器握手与本地恢复立即执行，只有联网检查等待启动调度。
+        var updateStartup = Updates.OnMainWindowReadyAsync(window.UpdateCheckSlot);
+        if (RequestedLaunchId.Length == 0)
+            await ShowDeveloperMessageAsync(window);
+
+        if (window.IsLoaded && !Dispatcher.HasShutdownStarted)
+        {
+            Updates.PromptAvailable += UpdatePromptAvailable;
+            if (Updates.PendingPrompt != null) UpdatePromptAvailable(Updates, EventArgs.Empty);
+        }
+        await updateStartup;
+    }
+
+    private async Task ShowDeveloperMessageAsync(Window owner)
+    {
+        var message = DeveloperMessage.Current;
+        if (!message.Enabled || string.IsNullOrWhiteSpace(message.Text)) return;
+
+        var version = Updates.Version;
+        if (Configuration.ReadFlag("developerMessagesRead", version)) return;
+
+        // 等启动画面淡出后再打开对话框，避免抢占启动动画或其他窗口的焦点。
+        await Dispatcher.Yield(DispatcherPriority.Loaded);
+        if (owner.OwnedWindows.OfType<StartupWindow>().FirstOrDefault(w => w.IsVisible) is { } splash)
+        {
+            var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            splash.Closed += (_, _) => closed.TrySetResult();
+            await closed.Task;
+        }
+        if (!owner.IsLoaded || !owner.IsVisible || owner.WindowState == WindowState.Minimized ||
+            owner.OwnedWindows.OfType<Window>().Any(w => w.IsVisible)) return;
+
+        if (Presentation.Dialogs.MessageDialog.ShowDeveloperMessage(owner, message.Text.Trim()))
+            Configuration.ChangeLauncher(root => LauncherConfiguration.Object(root, "developerMessagesRead")[version] = true);
     }
 
     /// <summary>自动检查发现新版本后用主题卡片提示一次；用户选“稍后”后同一版本不再弹出。</summary>

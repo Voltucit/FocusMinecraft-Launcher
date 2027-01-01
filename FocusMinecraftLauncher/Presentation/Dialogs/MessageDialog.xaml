@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:fluent="http://schemas.lepo.co/wpfui/2022/xaml"
         xmlns:visual="clr-namespace:FocusMinecraftLauncher.Presentation.Controls"
-        Width="460" SizeToContent="Height"
+        Width="476" SizeToContent="Height" MaxHeight="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Height}"
         WindowStyle="None" ResizeMode="NoResize" AllowsTransparency="True" Background="Transparent"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False" ShowActivated="True"
         FontFamily="Segoe UI Variable Text, Microsoft YaHei UI" FontSize="14"
@@ -12,70 +12,58 @@
         visual:ThemeVisuals.IsSoft="{DynamicResource SoftEnabled}"
         visual:ThemeVisuals.IsFlat="{DynamicResource FlatEnabled}">
     <Window.Resources>
-        <!-- 与整合包确认卡片共用主题表面：Soft 去描边补阴影，Flat 保留 1px 直角描边。 -->
-        <Style x:Key="DialogSurface" TargetType="Border">
-            <Setter Property="Background" Value="{DynamicResource AppBackground}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource SubtleBorder}"/>
-            <Setter Property="BorderThickness" Value="{DynamicResource OutlineThickness}"/>
-            <Setter Property="CornerRadius" Value="{DynamicResource CardCornerRadius}"/>
+        <Style x:Key="NoticeSurface" TargetType="Border" BasedOn="{StaticResource DialogSurface}">
+            <Setter Property="Padding" Value="24,24,24,22"/>
+            <Setter Property="CornerRadius" Value="21"/>
             <Style.Triggers>
-                <DataTrigger Binding="{Binding Path=(visual:ThemeVisuals.IsSoft), RelativeSource={RelativeSource Self}}" Value="True">
-                    <Setter Property="BorderThickness" Value="0"/>
-                    <Setter Property="Effect" Value="{DynamicResource SoftPopupShadow}"/>
+                <DataTrigger Binding="{Binding Path=(visual:ThemeVisuals.IsFlat), RelativeSource={RelativeSource Self}}" Value="True">
+                    <Setter Property="CornerRadius" Value="0"/>
                 </DataTrigger>
             </Style.Triggers>
         </Style>
-        <Style x:Key="IconTile" TargetType="Border">
-            <Setter Property="Background" Value="{DynamicResource ControlHover}"/>
-            <Setter Property="CornerRadius" Value="{DynamicResource Radius12}"/>
-            <Style.Triggers>
-                <DataTrigger Binding="{Binding Path=(visual:ThemeVisuals.IsSoft), RelativeSource={RelativeSource Self}}" Value="True">
-                    <Setter Property="Background" Value="{DynamicResource SoftIconBackground}"/>
-                </DataTrigger>
-            </Style.Triggers>
+        <Style x:Key="NoticeIcon" TargetType="fluent:SymbolIcon" BasedOn="{StaticResource DialogSymbol}">
+            <Setter Property="FontSize" Value="26"/>
+            <Setter Property="Width" Value="26"/>
+            <Setter Property="Margin" Value="0"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="NoticeFooter" TargetType="Border">
+            <Setter Property="Margin" Value="0,22,0,0"/>
         </Style>
     </Window.Resources>
-    <Border x:Name="Frame" Style="{StaticResource DialogSurface}" Margin="20" MouseLeftButtonDown="DragWindow">
-        <Border Background="{DynamicResource Surface}" CornerRadius="{DynamicResource CardCornerRadius}"
-                Margin="{DynamicResource OutlineThickness}" Padding="28,24">
-            <Grid>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                </Grid.RowDefinitions>
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="*"/>
-                    </Grid.ColumnDefinitions>
-                    <Border Style="{StaticResource IconTile}" Width="44" Height="44" VerticalAlignment="Top">
-                        <Path x:Name="MessageIcon" Width="22" Height="22" Stretch="Uniform"
-                              HorizontalAlignment="Center" VerticalAlignment="Center"
-                              Stroke="{DynamicResource ErrorText}" StrokeThickness="1.5"
-                              StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                              Data="M12 4 L3.5 19 H20.5 Z M12 9.5 V13.5 M12 16.5 V16.6"/>
-                    </Border>
-                    <TextBlock x:Name="Headline" Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center"
-                               FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap"/>
+    <Border x:Name="Frame" Style="{StaticResource DialogSurface}" MouseLeftButtonDown="DragWindow">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <DockPanel>
+                <Grid x:Name="IconHost" HorizontalAlignment="Center">
+                    <Ellipse x:Name="NoticeHalo" Width="46" Height="46" Opacity="0.15" Visibility="Collapsed"
+                             Fill="{Binding Foreground, ElementName=MessageIcon}"/>
+                    <fluent:SymbolIcon x:Name="MessageIcon" Symbol="Warning24" Style="{StaticResource DialogSymbol}"/>
                 </Grid>
-                <StackPanel Grid.Row="1" Margin="0,16,0,0">
-                    <TextBlock x:Name="Body" TextWrapping="Wrap" LineHeight="22" Foreground="{DynamicResource MutedText}"/>
-                    <CheckBox x:Name="DontAsk" Visibility="Collapsed" Content="不再提示" Margin="0,12,0,0"/>
-                </StackPanel>
-                <Border Grid.Row="2" BorderBrush="{DynamicResource SubtleBorder}" BorderThickness="0,1,0,0" Margin="0,20,0,0"/>
-                <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
-                    <fluent:Button x:Name="CopyButton" Visibility="Collapsed" MinWidth="96" Margin="0,0,12,0"/>
-                    <fluent:Button x:Name="CancelButton" Content="取消" MinWidth="96" Margin="0,0,12,0"
+                <TextBlock x:Name="Headline" Style="{StaticResource DialogTitleText}"/>
+            </DockPanel>
+            <ScrollViewer x:Name="BodyScroll" Grid.Row="1" Margin="0,16,0,0" MaxHeight="360"
+                          VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <TextBlock x:Name="Body" Style="{StaticResource DialogBody}"/>
+            </ScrollViewer>
+            <CheckBox x:Name="DontAsk" Grid.Row="2" Visibility="Collapsed" Content="不再提示" Margin="0,12,0,0"/>
+            <Border x:Name="Footer" Grid.Row="3" Style="{StaticResource DialogFooter}">
+                <visual:DialogActionsPanel>
+                    <fluent:Button x:Name="CopyButton" Style="{StaticResource DialogSecondaryButton}"
+                                   Visibility="Collapsed"/>
+                    <fluent:Button x:Name="CancelButton" Content="取消" Style="{StaticResource DialogSecondaryButton}"
                                    Visibility="Collapsed" Click="Decline"/>
-                    <fluent:Button x:Name="MinimizeButton" Content="最小化" MinWidth="96" Margin="0,0,12,0"
+                    <fluent:Button x:Name="MinimizeButton" Content="最小化" Style="{StaticResource DialogSecondaryButton}"
                                    Visibility="Collapsed" Click="Minimize" AutomationProperties.Name="最小化到系统托盘"/>
-                    <fluent:Button x:Name="ConfirmButton" Content="知道了" Style="{StaticResource PrimaryButton}"
-                                   MinWidth="96" IsDefault="True" IsCancel="True" Click="Accept"
-                                   AutomationProperties.Name="关闭提示"/>
-                </StackPanel>
-            </Grid>
-        </Border>
+                    <fluent:Button x:Name="ConfirmButton" Content="知道了" Style="{StaticResource DialogPrimaryButton}"
+                                   IsDefault="True" IsCancel="True" Click="Accept" AutomationProperties.Name="关闭提示"/>
+                </visual:DialogActionsPanel>
+            </Border>
+        </Grid>
     </Border>
 </Window>

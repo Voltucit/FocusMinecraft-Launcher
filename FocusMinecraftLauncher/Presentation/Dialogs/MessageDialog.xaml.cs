@@ -22,26 +22,55 @@ public partial class MessageDialog : Window
     }
 
     /// <summary>在主窗口之上显示一条提示；可在任意线程调用，取消或缺少主窗口时静默略过。</summary>
-    public static void Show(string headline, string body)
+    public static void Show(string headline, string body, bool warning = true)
     {
         var application = Application.Current;
         if (application == null) return;
         if (!application.Dispatcher.CheckAccess())
         {
-            application.Dispatcher.Invoke(() => Show(headline, body));
+            application.Dispatcher.Invoke(() => Show(headline, body, warning));
             return;
         }
         if (application.MainWindow is not { IsLoaded: true } owner) return;
-        var dialog = new MessageDialog(headline, body) { Owner = owner };
+        // 只有单一确认动作的常规提示使用居中布局，带选择、复制或阅读任务的对话框保留分层操作栏。
+        var dialog = new MessageDialog(headline, body) { Owner = owner, Width = 414 };
+        dialog.Frame.SetResourceReference(StyleProperty, "NoticeSurface");
+        dialog.Footer.SetResourceReference(StyleProperty, "NoticeFooter");
+        dialog.Headline.TextAlignment = TextAlignment.Center;
+        dialog.Headline.FontSize = 18;
+        System.Windows.Controls.DockPanel.SetDock(dialog.IconHost, System.Windows.Controls.Dock.Bottom);
+        dialog.IconHost.Margin = new Thickness(0, 18, 0, 0);
+        dialog.NoticeHalo.Visibility = Visibility.Visible;
+        dialog.MessageIcon.SetResourceReference(StyleProperty, "NoticeIcon");
+        if (!warning) dialog.MessageIcon.Symbol = Wpf.Ui.Controls.SymbolRegular.Info24;
+        // 多段说明和较长的故障信息保持左对齐，方便逐行阅读。
+        if (body.Length <= 80 && !body.Contains('\n')) dialog.Body.TextAlignment = TextAlignment.Center;
         dialog.ShowDialog();
+    }
+
+    internal static bool ShowDeveloperMessage(Window owner, string body)
+    {
+        var dialog = new MessageDialog("开发者的话", body) { Owner = owner, Width = 540 };
+        dialog.MessageIcon.Symbol = Wpf.Ui.Controls.SymbolRegular.Mail24;
+        dialog.Body.SetResourceReference(ForegroundProperty, "AppText");
+        dialog.BodyScroll.MaxHeight = Math.Clamp(owner.ActualHeight * .5, 160, 420);
+        dialog.ConfirmButton.Content = "确定";
+        dialog.ConfirmButton.IsCancel = false;
+        System.Windows.Automation.AutomationProperties.SetName(dialog.ConfirmButton, "确定");
+        dialog.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Escape) return;
+            e.Handled = true;
+            dialog.DialogResult = false;
+        };
+        return dialog.ShowDialog() == true;
     }
 
     internal static bool ShowCopyable(string headline, string value, string body, string copyLabel, string? action = null)
     {
         if (Application.Current?.MainWindow is not { IsLoaded: true } owner) return false;
         var dialog = new MessageDialog(headline, "") { Owner = owner };
-        dialog.MessageIcon.Data = System.Windows.Media.Geometry.Parse("M12 2 A10 10 0 1 1 12 22 A10 10 0 1 1 12 2 M12 11 V17 M12 7 V7.5");
-        dialog.MessageIcon.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "AccentText");
+        dialog.MessageIcon.Symbol = Wpf.Ui.Controls.SymbolRegular.Info24;
         var title = new System.Windows.Documents.Run(value) { FontWeight = FontWeights.SemiBold };
         title.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "AppText");
         dialog.Body.Inlines.Add(title);
@@ -73,18 +102,19 @@ public partial class MessageDialog : Window
     }
 
     /// <summary>显示需要明确同意的确认卡片；默认聚焦保留现状的按钮，Esc 或窗口关闭均不执行操作。</summary>
-    public static bool Confirm(string headline, string body, string confirmText, string cancelText)
+    public static bool Confirm(string headline, string body, string confirmText, string cancelText, bool warning = true)
     {
         var application = Application.Current;
         if (application == null) return false;
         if (!application.Dispatcher.CheckAccess())
-            return application.Dispatcher.Invoke(() => Confirm(headline, body, confirmText, cancelText));
+            return application.Dispatcher.Invoke(() => Confirm(headline, body, confirmText, cancelText, warning));
         if (application.MainWindow is not { IsLoaded: true } owner) return false;
         var dialog = new MessageDialog(headline, body) { Owner = owner };
         dialog.ConfirmButton.Content = confirmText;
         dialog.ConfirmButton.IsDefault = false;
         dialog.ConfirmButton.IsCancel = false;
-        dialog.ConfirmButton.SetResourceReference(StyleProperty, "DangerButton");
+        if (warning) dialog.ConfirmButton.SetResourceReference(StyleProperty, "DialogDangerButton");
+        else dialog.MessageIcon.Symbol = Wpf.Ui.Controls.SymbolRegular.Info24;
         System.Windows.Automation.AutomationProperties.SetName(dialog.ConfirmButton, confirmText);
         dialog.CancelButton.Content = cancelText;
         dialog.CancelButton.IsDefault = true;
@@ -99,8 +129,7 @@ public partial class MessageDialog : Window
     {
         if (Application.Current?.MainWindow is not { IsLoaded: true, IsVisible: true } owner) return default;
         var dialog = new MessageDialog(headline, body) { Owner = owner };
-        dialog.MessageIcon.Data = System.Windows.Media.Geometry.Parse("M12 2 A10 10 0 1 1 12 22 A10 10 0 1 1 12 2 M12 11 V17 M12 7 V7.5");
-        dialog.MessageIcon.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "AccentText");
+        dialog.MessageIcon.Symbol = Wpf.Ui.Controls.SymbolRegular.Info24;
         dialog.ConfirmButton.Content = action;
         dialog.ConfirmButton.IsDefault = false;
         dialog.ConfirmButton.IsCancel = false;
@@ -121,13 +150,15 @@ public partial class MessageDialog : Window
             return application.Dispatcher.Invoke(() => ChooseWindowClose(body));
         if (application.MainWindow is not { IsLoaded: true } owner) return CloseChoice.Cancel;
         var dialog = new MessageDialog("关闭启动器", body) { Owner = owner };
+        dialog.MessageIcon.Symbol = Wpf.Ui.Controls.SymbolRegular.Power24;
         dialog.ConfirmButton.Content = "关闭启动器";
         dialog.ConfirmButton.IsDefault = false;
         dialog.ConfirmButton.IsCancel = false;
-        dialog.ConfirmButton.SetResourceReference(StyleProperty, "DangerButton");
+        dialog.ConfirmButton.SetResourceReference(StyleProperty, "DialogDangerButton");
         System.Windows.Automation.AutomationProperties.SetName(dialog.ConfirmButton, "关闭启动器");
         dialog.CancelButton.Visibility = Visibility.Visible;
         dialog.CancelButton.IsCancel = true;
+        dialog.MinimizeButton.SetResourceReference(StyleProperty, "DialogPrimaryButton");
         dialog.MinimizeButton.Visibility = Visibility.Visible;
         dialog.MinimizeButton.IsDefault = true;
         return dialog.ShowDialog() == true ? dialog._closeChoice : CloseChoice.Cancel;

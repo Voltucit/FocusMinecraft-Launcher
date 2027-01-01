@@ -103,7 +103,7 @@ public partial class CustomHomeView
         EditHint.Text = "按主页可用宽度切换，低于 760 使用小窗，达到 1100 使用大窗。未单独设置时沿用标准布局";
     }
 
-    private void ShowSavedPlan(bool force = false)
+    private bool ShowSavedPlan(bool force = false)
     {
         var session = Home.Session;
         var plan = session.AutomaticHomePlan;
@@ -111,7 +111,9 @@ public partial class CustomHomeView
         var variant = width is > 0 and < NarrowAt ? (plan == null ? session.SmallHome : plan.Small)
             : width >= WideAt ? (plan == null ? session.LargeHome : plan.Large) : null;
         var tiles = variant?.Tiles ?? plan?.Tiles ?? session.HomeTiles;
-        if (force || !Tiles.SequenceEqual(tiles)) Render(tiles);
+        if (!force && Tiles.SequenceEqual(tiles)) return false;
+        Render(tiles);
+        return true;
     }
 
     private void PositionResponsive(FrameworkElement element, HomeTile tile, ref Rect rect)

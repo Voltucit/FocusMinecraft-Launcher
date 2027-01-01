@@ -22,12 +22,13 @@ public partial class YggdrasilProfileDialog : Window
             var button = new RadioButton
             {
                 GroupName = "Profile",
-                Style = (Style)FindResource("ProfileOption"),
+                Style = (Style)FindResource("DialogRadioOption"),
                 IsChecked = index == 0,
                 Content = new TextBlock
                 {
                     Text = profile.Name,
-                    FontWeight = index == 0 ? FontWeights.SemiBold : FontWeights.Normal
+                    FontWeight = FontWeights.Medium,
+                    TextWrapping = TextWrapping.Wrap
                 },
                 Tag = profile.Uuid
             };

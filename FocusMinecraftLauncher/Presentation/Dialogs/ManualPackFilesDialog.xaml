@@ -10,9 +10,7 @@
         UseLayoutRounding="True" SnapsToDevicePixels="True" KeyboardNavigation.TabNavigation="Cycle"
         visual:ThemeVisuals.IsSoft="{DynamicResource SoftEnabled}" visual:ThemeVisuals.IsFlat="{DynamicResource FlatEnabled}"
         AutomationProperties.Name="手动补齐整合包资源" KeyDown="WindowKeyDown">
-    <Border Background="{DynamicResource PopupSurface}" CornerRadius="{DynamicResource CardCornerRadius}"
-            BorderBrush="{DynamicResource SubtleBorder}" BorderThickness="{DynamicResource OutlineThickness}"
-            Margin="20" Padding="24">
+    <Border Style="{StaticResource DialogSurface}">
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/>
@@ -20,11 +18,14 @@
             </Grid.RowDefinitions>
             <Grid MouseLeftButtonDown="DragWindow" Background="Transparent">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <TextBlock Text="补齐整合包资源" FontSize="20" FontWeight="SemiBold"/>
+                <DockPanel>
+                    <fluent:SymbolIcon Symbol="PuzzlePiece24" Style="{StaticResource DialogSymbol}"/>
+                    <TextBlock Text="补齐整合包资源" Style="{StaticResource DialogTitleText}"/>
+                </DockPanel>
                 <TextBlock Grid.Column="1" Text="{Binding Summary}" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="12,0,0,0" AutomationProperties.LiveSetting="Polite"/>
             </Grid>
             <TextBlock Grid.Row="1" Text="以下文件无法自动下载。请从官网获取指定版本，再选择下载的文件。"
-                       TextWrapping="Wrap" Foreground="{DynamicResource MutedText}" Margin="0,12,0,16"/>
+                       Style="{StaticResource DialogBody}" Margin="0,10,0,16"/>
             <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <ItemsControl ItemsSource="{Binding Rows}">
                     <ItemsControl.ItemTemplate>
@@ -58,14 +59,15 @@
             </ScrollViewer>
             <TextBlock Grid.Row="3" Text="{Binding Notice}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,12,0,0"
                        Visibility="{Binding Notice, Converter={StaticResource TextVisibility}}" AutomationProperties.LiveSetting="Polite"/>
-            <Grid Grid.Row="4" Margin="0,20,0,0">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <fluent:Button Content="批量选择文件" Style="{StaticResource QuietButton}" HorizontalAlignment="Left" Command="{Binding SelectMany}" AutomationProperties.Name="批量选择已下载资源"/>
-                <StackPanel Grid.Column="1" Orientation="Horizontal">
-                    <fluent:Button Content="取消" Style="{StaticResource QuietButton}" MinWidth="80" Click="Cancel" AutomationProperties.Name="取消导入"/>
-                    <fluent:Button Content="继续安装" Style="{StaticResource PrimaryButton}" MinWidth="96" Margin="8,0,0,0" IsEnabled="{Binding CanContinue}" Click="Continue" IsDefault="True" AutomationProperties.Name="校验完成后继续安装"/>
-                </StackPanel>
-            </Grid>
+            <Border Grid.Row="4" Style="{StaticResource DialogFooter}">
+                <visual:DialogActionsPanel>
+                    <fluent:Button Content="批量选择文件" Style="{StaticResource DialogSecondaryButton}"
+                                   Command="{Binding SelectMany}" AutomationProperties.Name="批量选择已下载资源"/>
+                    <fluent:Button Content="取消" Style="{StaticResource DialogSecondaryButton}" Click="Cancel" AutomationProperties.Name="取消导入"/>
+                    <fluent:Button Content="继续安装" Style="{StaticResource DialogPrimaryButton}" IsEnabled="{Binding CanContinue}"
+                                   Click="Continue" IsDefault="True" AutomationProperties.Name="校验完成后继续安装"/>
+                </visual:DialogActionsPanel>
+            </Border>
         </Grid>
     </Border>
 </Window>

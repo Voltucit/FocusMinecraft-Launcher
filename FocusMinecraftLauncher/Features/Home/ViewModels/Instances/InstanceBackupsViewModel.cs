@@ -122,7 +122,7 @@ public sealed class InstanceBackupsViewModel : ObservableObject, IDisposable
                 GameBackupService.Prune(Instance, keep);
             }, token);
             await LoadListAsync();
-            Notice=_session.NotifyResult("已还原：" + row.Backup.Name);_session.Signal();
+            Notice=_session.NotifyResult("已还原：" + row.Backup.Name);_session.SignalInstances();
         }
         catch (OperationCanceledException) when (_cancel.IsCancellationRequested) { Notice = "操作已取消。"; }
         catch(Exception error){Notice=_session.NotifyResult(RuntimeSupport.Error(error), true);}

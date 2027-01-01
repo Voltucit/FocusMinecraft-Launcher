@@ -10,16 +10,17 @@
         FontFamily="Segoe UI Variable Text, Microsoft YaHei UI" UseLayoutRounding="True"
         visual:ThemeVisuals.IsSoft="{DynamicResource SoftEnabled}"
         visual:ThemeVisuals.IsFlat="{DynamicResource FlatEnabled}">
-    <Border Margin="20" Background="{DynamicResource AppBackground}" BorderBrush="{DynamicResource SubtleBorder}"
-            BorderThickness="{DynamicResource OutlineThickness}" CornerRadius="{DynamicResource CardCornerRadius}">
-        <Grid Margin="24">
+    <Border Style="{StaticResource DialogSurface}">
+        <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
-            <TextBlock Text="磁盘占用与缓存清理" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,16"
-                       MouseLeftButtonDown="DragWindow"/>
+            <DockPanel Margin="0,0,0,16" MouseLeftButtonDown="DragWindow" Background="Transparent">
+                <fluent:SymbolIcon Symbol="HardDrive24" Style="{StaticResource DialogSymbol}"/>
+                <TextBlock Text="磁盘占用与缓存清理" Style="{StaticResource DialogTitleText}"/>
+            </DockPanel>
             <ScrollViewer x:Name="UsageScroll" Grid.Row="1" MaxHeight="440" VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled">
                 <StackPanel Margin="0,0,8,0">
@@ -66,12 +67,14 @@
                                AutomationProperties.LiveSetting="Polite"/>
                 </StackPanel>
             </ScrollViewer>
-            <WrapPanel Grid.Row="2" HorizontalAlignment="Right" Margin="0,16,0,0">
-                <fluent:Button x:Name="RefreshButton" Content="重新统计" Click="RefreshUsage" Margin="0,0,8,0"/>
-                <fluent:Button x:Name="CleanupButton" Content="清理预览中的缓存" Style="{StaticResource PrimaryButton}"
-                               Click="CleanUsage" IsEnabled="False" Margin="0,0,8,0"/>
-                <fluent:Button x:Name="CloseButton" Content="关闭" IsCancel="True" Click="CloseDialog"/>
-            </WrapPanel>
+            <Border Grid.Row="2" Style="{StaticResource DialogFooter}">
+                <visual:DialogActionsPanel>
+                    <fluent:Button x:Name="RefreshButton" Content="重新统计" Style="{StaticResource DialogSecondaryButton}" Click="RefreshUsage"/>
+                    <fluent:Button x:Name="CloseButton" Content="关闭" Style="{StaticResource DialogSecondaryButton}" IsCancel="True" Click="CloseDialog"/>
+                    <fluent:Button x:Name="CleanupButton" Content="清理预览中的缓存" Style="{StaticResource DialogPrimaryButton}"
+                                   Click="CleanUsage" IsEnabled="False"/>
+                </visual:DialogActionsPanel>
+            </Border>
             <notice:DownloadNotificationView x:Name="ResultNotice" Grid.RowSpan="3" Panel.ZIndex="10"/>
         </Grid>
     </Border>

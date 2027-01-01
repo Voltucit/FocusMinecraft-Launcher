@@ -263,7 +263,7 @@ public sealed partial class PreviewSession
                 state.Error = error is UnauthorizedAccessException ? "无法保存背景图片，请检查程序目录的写入权限。"
                     : error is IOException ? "图片读取或保存失败，请检查文件和程序目录。"
                     : "无法读取这张图片，请选择有效的 PNG、JPEG 或 BMP 图片。";
-                if (ThemeKey(Theme) == key) Signal();
+                if (ThemeKey(Theme) == key) { Changed(nameof(BackgroundError)); Changed(nameof(CanResetBackground)); }
                 if (notify) NotifyTask(state.Error, true);
             }
             Trace.TraceWarning("背景图片导入失败：{0}", error.GetType().Name);
@@ -495,7 +495,13 @@ public sealed partial class PreviewSession
     private void RefreshPersonalization()
     {
         Changed(nameof(CanAdjustBackgroundBlur)); Changed(nameof(BackgroundBlurHint)); Changed(nameof(ShowImageBackground));
-        UiTheme.Apply(Theme, GlassTransparency, HasCustomBackgroundImage || HasWallpaper); Signal();
+        UiTheme.Apply(Theme, GlassTransparency, HasCustomBackgroundImage || HasWallpaper);
+        Changed(nameof(CustomBackgroundImage)); Changed(nameof(HasCustomBackgroundImage)); Changed(nameof(ShowCustomBackgroundImage));
+        Changed(nameof(HasBackgroundSelection)); Changed(nameof(CanResetBackground)); Changed(nameof(BackgroundImageName));
+        Changed(nameof(BackgroundError)); Changed(nameof(BackgroundImageMode)); Changed(nameof(BackgroundImageZoom));
+        Changed(nameof(BackgroundImageScale)); Changed(nameof(BackgroundBlur)); Changed(nameof(BackgroundBlurRadius));
+        Changed(nameof(DynamicBlurHint));
+        System.Windows.Input.CommandManager.InvalidateRequerySuggested();
     }
     internal static bool IsBackgroundError(Exception error) => error is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException or FormatException;
 }

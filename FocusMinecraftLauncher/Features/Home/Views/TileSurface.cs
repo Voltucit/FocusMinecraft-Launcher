@@ -136,7 +136,6 @@ internal sealed partial class TileSurface : TileWidget
         _plate.Background = null;
         _edge.BorderThickness = new Thickness(0);
         _edge.BorderBrush = null;
-        _panel.Effect = null;
         if (t.Get("bg") != "图片" || SystemParameters.HighContrast)
         {
             _images.RemoveAll(item => item.Image.Parent == _plate);
@@ -204,10 +203,20 @@ internal sealed partial class TileSurface : TileWidget
         if (t.Get("shadow") is "阴影" or "发光")
         {
             var c = TileResources.Color(t.Get("shadowColor","#99000000"),Colors.Black);
-            _panel.Effect = new DropShadowEffect { Color = c, Opacity = c.A / 255d,
-                BlurRadius = t.Num("shadowBlur",16,0,64), Direction = t.Num("shadowDirection",270,0,360),
-                ShadowDepth = t.Get("shadow") == "发光" ? 0 : t.Num("shadowDepth",4,0,48) };
+            var blur = t.Num("shadowBlur",16,0,64);
+            var direction = t.Num("shadowDirection",270,0,360);
+            var depth = t.Get("shadow") == "发光" ? 0 : t.Num("shadowDepth",4,0,48);
+            if (c.A == 0) _panel.Effect = null;
+            else if (_panel.Effect is not DropShadowEffect current || current.Color != c ||
+                current.BlurRadius != blur || current.Direction != direction || current.ShadowDepth != depth)
+            {
+                var shadow = new DropShadowEffect { Color = c, Opacity = c.A / 255d,
+                    BlurRadius = blur, Direction = direction, ShadowDepth = depth };
+                shadow.Freeze();
+                _panel.Effect = shadow;
+            }
         }
+        else _panel.Effect = null;
     }
 
     private void ClipCorners()

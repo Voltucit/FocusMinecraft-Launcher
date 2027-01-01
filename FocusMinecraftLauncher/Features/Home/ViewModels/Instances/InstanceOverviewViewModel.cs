@@ -108,7 +108,7 @@ public sealed class InstanceOverviewViewModel : ObservableObject
             });
             Instance.Name=options.Name;Instance.Description=options.Description;Instance.Category=options.Category;Instance.IsFavorite=options.Favorite;
             Infrastructure.Runtime.InstanceStore.RefreshIcons(Instance,options);Icon=Instance.IconImage;
-            Instance.Options=options;_session.Signal();Notice=_session.NotifyResult("已保存个性化设置。");
+            Instance.Options=options;_session.SignalInstances();Notice=_session.NotifyResult("已保存个性化设置。");
         }
         catch(Exception error){Notice=_session.NotifyResult(Infrastructure.Runtime.RuntimeSupport.Error(error), true);}
     }

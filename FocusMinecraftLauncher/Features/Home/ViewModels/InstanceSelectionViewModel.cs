@@ -172,6 +172,9 @@ public sealed class InstanceSelectionViewModel : ObservableObject, IDisposable
 
     private void SessionChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName is not (nameof(PreviewSession.DisplayInstances) or nameof(PreviewSession.SelectedRoot)
+            or nameof(PreviewSession.IsLoading) or nameof(PreviewSession.InstanceError) or nameof(PreviewSession.IsEditingBlocked)
+            or nameof(PreviewSession.IsAuthenticating))) return;
         if (e.PropertyName == nameof(PreviewSession.DisplayInstances))
         {
             var previous = Groups;

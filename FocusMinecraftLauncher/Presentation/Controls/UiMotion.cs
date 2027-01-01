@@ -5,6 +5,7 @@ using System.Windows.Input;
 using System.Windows.Data;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Threading;
 
 namespace FocusMinecraftLauncher.Presentation.Controls;
 
@@ -67,31 +68,77 @@ public static class UiMotion
         else Arrive(panel, 5, vertical: true);
     }
 
+    private static readonly DependencyProperty RouteMotionProperty = DependencyProperty.RegisterAttached(
+        "RouteMotion", typeof(RouteMotion), typeof(UiMotion));
+
     private static void RouteChanged(DependencyObject sender, DependencyPropertyChangedEventArgs e)
     {
         if (sender is not FrameworkElement { IsLoaded: true, IsVisible: true } host ||
-            e.OldValue == null || e.NewValue == null || Equals(e.OldValue, e.NewValue)) return;
-        double direction = (e.OldValue, e.NewValue) switch
+            e.OldValue == null || Equals(e.OldValue, e.NewValue) || !Allowed(host)) return;
+        if (host.GetValue(RouteMotionProperty) is not RouteMotion motion)
         {
-            (int before, int after) => Math.Sign(after - before),
-            (_, true) => -1,
-            _ => 1
-        };
-        // 纵向菜单驱动内容区，横向标签驱动选项卡的内容呈现器。
-        Arrive(host, 8 * direction, vertical: host is System.Windows.Controls.ContentControl && e.NewValue is int);
+            motion = new RouteMotion(host);
+            host.SetValue(RouteMotionProperty, motion);
+        }
+        motion.Schedule(e.OldValue);
     }
 
-    internal static void Arrive(FrameworkElement host, double distance = 6, bool vertical = false)
+    // 保留即时导航，只在绘制前过渡到最后一次选择。同帧来回切换时无需重新淡入。
+    private sealed class RouteMotion(FrameworkElement host)
+    {
+        private object? _from;
+        private long _lastStart;
+        private DispatcherOperation? _pending;
+
+        public void Schedule(object from)
+        {
+            if (_pending != null) return;
+            _from = from;
+            _pending = host.Dispatcher.InvokeAsync(Apply, DispatcherPriority.Render);
+        }
+
+        public void Cancel()
+        {
+            _pending?.Abort();
+            _pending = null;
+            _from = null;
+            _lastStart = 0;
+        }
+
+        private void Apply()
+        {
+            var from = _from;
+            _pending = null;
+            _from = null;
+            var to = GetRoute(host);
+            if (!host.IsLoaded || !host.IsVisible || to == null || Equals(from, to) || !Allowed(host)) return;
+            var direction = (from, to) switch
+            {
+                (int before, int after) => after.CompareTo(before),
+                (_, true) => -1,
+                _ => 1
+            };
+            var now = Environment.TickCount64;
+            bool interrupted = _lastStart != 0 && now - _lastStart < 205;
+            _lastStart = now;
+            Arrive(host, 8 * direction, vertical: host is ContentControl && to is int, interrupted: interrupted);
+        }
+    }
+
+    internal static void Arrive(FrameworkElement host, double distance = 6, bool vertical = false, bool interrupted = false)
     {
         if (!Allowed(host)) return;
         // 连续切页时保持当前亮度，避免反复闪白。位移仅作用于专用内容宿主。
-        var opacity = host.Opacity;
-        host.BeginAnimation(UIElement.OpacityProperty, Tween(opacity < 1 ? opacity : .55, 1, 155));
+        var target = (double)host.GetAnimationBaseValue(UIElement.OpacityProperty);
+        var opacity = interrupted || host.Opacity < target ? host.Opacity : target * .55;
+        host.BeginAnimation(UIElement.OpacityProperty, Math.Abs(opacity - target) < .001
+            ? null : Tween(opacity, target, interrupted ? 90 : 155));
         if (host.RenderTransform == Transform.Identity) host.RenderTransform = new TranslateTransform();
         if (host.RenderTransform is not TranslateTransform { IsFrozen: false } offset) return;
         var axis = vertical ? TranslateTransform.YProperty : TranslateTransform.XProperty;
         var current = (double)offset.GetValue(axis);
-        offset.BeginAnimation(axis, Tween(Math.Abs(current) > .1 ? current : distance, 0, 205));
+        var start = interrupted || Math.Abs(current) > .1 ? current : distance;
+        offset.BeginAnimation(axis, Math.Abs(start) < .1 ? null : Tween(start, 0, interrupted ? 125 : 205));
     }
 
     internal static void PrepareDialog(Window dialog)
@@ -107,7 +154,7 @@ public static class UiMotion
         };
         dialog.Loaded += (_, _) =>
         {
-            if (dialog.Content is FrameworkElement surface) ShowOverlay(surface);
+            if (dialog.Content is FrameworkElement surface) Arrive(surface, vertical: true);
         };
     }
 
@@ -231,6 +278,7 @@ public static class UiMotion
             Move(scale, ScaleTransform.ScaleYProperty, 1, 0);
         }
         if (target is System.Windows.Controls.ScrollViewer) ScrollMotion.Cancel(target);
+        if (target.GetValue(RouteMotionProperty) is RouteMotion motion) motion.Cancel();
         if (target is FrameworkElement host && (GetRoute(host) != null || GetReveal(host)))
         {
             host.BeginAnimation(UIElement.OpacityProperty, null);

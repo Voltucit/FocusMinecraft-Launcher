@@ -137,7 +137,10 @@ public static class RuntimeSupport
         {
             // 复用最后一次快速/全盘扫描结果；否则自动选择又会退回核心的有限探测范围。
             JavaInfo[] cached = JavaScanner.Cached.Where(java => File.Exists(java.Executable)).ToArray();
-            candidates = cached.Length > 0 ? cached : await JavaScanner.GetJavasAsync(cancellationToken: token);
+            // 旧缓存缺少目标版本时立即补扫，避免误弹下载或改用更高版本的提示。
+            bool needsScan = cached.Length == 0 || !JavaScanner.HasScanned && instance.RequiredJava is { } required
+                && !cached.Any(java => java.MajorVersion == required);
+            candidates = needsScan ? await JavaScanner.GetJavasAsync(cancellationToken: token) : cached;
         }
         else candidates = [await JavaReader.GetJavaInfoAsync(preferred, token)];
         // 手动指定时尊重用户选择；自动检测缺少目标版本时回退到更高版本，再把兼容性交给核心配置检查。

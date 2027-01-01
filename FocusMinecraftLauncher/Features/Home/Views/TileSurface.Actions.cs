@@ -68,10 +68,15 @@ internal sealed partial class TileSurface
                 break;
             case "放大": Scale(_zoom.ScaleX,enter ? 1.04 : 1); break;
             case "发光":
-                _highlight.SetResourceReference(Border.BorderBrushProperty,"FocusRing");
-                _highlight.BorderThickness = new Thickness(1.5);
-                _highlight.Effect = new DropShadowEffect { Color = (TryFindResource("FocusRing") as SolidColorBrush)?.Color ?? Colors.White,
-                    BlurRadius = 12, ShadowDepth = 0 };
+                var color = (TryFindResource("FocusRing") as SolidColorBrush)?.Color ?? Colors.White;
+                if (_highlight.Effect is not DropShadowEffect glow || glow.Color != color)
+                {
+                    _highlight.SetResourceReference(Border.BorderBrushProperty,"FocusRing");
+                    _highlight.BorderThickness = new Thickness(1.5);
+                    glow = new DropShadowEffect { Color = color, BlurRadius = 12, ShadowDepth = 0 };
+                    glow.Freeze();
+                    _highlight.Effect = glow;
+                }
                 goto case "高亮";
             case "高亮":
                 var alpha = _highlight.Opacity;
@@ -182,6 +187,8 @@ internal sealed partial class TileSurface
         _zoom.ScaleX = _zoom.ScaleY = 1;
         _highlight.BeginAnimation(OpacityProperty,null);
         _highlight.Opacity = 0;
+        _highlight.Effect = null;
+        _highlight.BorderThickness = new Thickness(0);
         _panel.BeginAnimation(OpacityProperty,null);
         foreach (var ripple in _clip.Children.OfType<Ellipse>().ToArray()) _clip.Children.Remove(ripple);
     }
@@ -194,7 +201,7 @@ internal sealed partial class TileSurface
         var session = Home.Session;
         try
         {
-            if (Tile.Flag("confirm") && !MessageDialog.Confirm(Tile.Title, "确认执行" + (action == "默认" ? "此操作" : action) + "？","执行","取消")) return;
+            if (Tile.Flag("confirm") && !MessageDialog.Confirm(Tile.Title, "确认执行" + (action == "默认" ? "此操作" : action) + "？", "执行", "取消", warning: false)) return;
             if (!Active || Context.Preview || !IsHitTestVisible) return;
             PlayClick();
             switch (action)

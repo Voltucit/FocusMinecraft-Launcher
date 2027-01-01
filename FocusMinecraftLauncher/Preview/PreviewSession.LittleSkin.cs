@@ -25,7 +25,7 @@ public sealed partial class PreviewSession
                     LoginHint = OpenVerification(uri)
                         ? "已打开 LittleSkin 授权页，若未自动填入，请复制下方代码。"
                         : "请点击「打开授权页面」，或手动访问下方网址。";
-                    Signal();
+                    SignalAccounts();
                 },
                 () =>
                 {
@@ -67,7 +67,7 @@ public sealed partial class PreviewSession
         finally
         {
             EndLogin();
-            Signal();
+            SignalAccounts();
         }
         return null;
     }

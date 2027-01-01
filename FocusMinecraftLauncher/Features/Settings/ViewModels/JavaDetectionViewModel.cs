@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.Windows.Input;
 using FocusMinecraftLauncher.Common;
+using FocusMinecraftLauncher.Infrastructure.Runtime;
 
 namespace FocusMinecraftLauncher.Features.Settings.ViewModels;
 
@@ -14,7 +15,17 @@ public sealed class JavaDetectionViewModel : ObservableObject
     private bool _expanded;
     private bool _filterExpanded;
     private bool _hideDuplicateVersions;
-    public bool IsExpanded { get => _expanded; set => Set(ref _expanded, value); }
+    public bool IsExpanded
+    {
+        get => _expanded;
+        set
+        {
+            if (!Set(ref _expanded, value) || !value || IsBusy || !_refreshPending || !JavaScanner.HasScanned) return;
+            // 游戏启动可能已按需补扫，直接显示这次的新结果。
+            _refreshPending = false;
+            ShowResults(JavaScanner.Cached);
+        }
+    }
     public bool IsFilterExpanded
     {
         get => _filterExpanded;
@@ -36,8 +47,10 @@ public sealed class JavaDetectionViewModel : ObservableObject
     public string SelectedPath => _selectedPath;
     private string _error = "", _selectedPath = "", _scanProgress = "";
     private CancellationTokenSource? _detection;
-    public ObservableCollection<JavaRuntimeOption> Results { get; } = [];
-    public ObservableCollection<JavaRuntimeOption> VisibleResults { get; } = [];
+    private readonly BatchCollection<JavaRuntimeOption> _results = [];
+    private readonly BatchCollection<JavaRuntimeOption> _visibleResults = [];
+    public ObservableCollection<JavaRuntimeOption> Results => _results;
+    public ObservableCollection<JavaRuntimeOption> VisibleResults => _visibleResults;
     public JavaDetectionState State
     {
         get => _state;
@@ -45,7 +58,7 @@ public sealed class JavaDetectionViewModel : ObservableObject
     }
     public string Error { get => _error; set { if (Set(ref _error, value)) Changed(nameof(StatusText)); } }
     public bool IsBusy => State == JavaDetectionState.Detecting;
-    public bool HasResults => State == JavaDetectionState.Succeeded && Results.Count > 0;
+    public bool HasResults => Results.Count > 0 && State is JavaDetectionState.Succeeded or JavaDetectionState.Detecting;
     public bool HasFailed => State == JavaDetectionState.Failed;
     public string StatusText => State switch
     {
@@ -89,7 +102,7 @@ public sealed class JavaDetectionViewModel : ObservableObject
             IsExpanded = true;
             if (!Presentation.Dialogs.MessageDialog.Confirm("全盘扫描 Java？",
                     "会遍历所有固定磁盘，可能需要几十秒到几分钟，也可能遇到无权限目录。扫描过程中可以取消。",
-                    "开始全盘扫描", "取消")) return;
+                    "开始全盘扫描", "取消", warning: false)) return;
             await RunAsync(true, manual: true);
         }, _ => !IsBusy);
         CancelDetect = new(_ => _detection?.Cancel(), _ => IsBusy);
@@ -147,30 +160,62 @@ public sealed class JavaDetectionViewModel : ObservableObject
         if (System.Windows.Application.Current is { } app && !app.Dispatcher.CheckAccess()) app.Dispatcher.Invoke(action);
         else action();
     }
-    /// <summary>启动器打开时预热一次检测，结果保留在选择列表中；已有检测进行时不重复执行。</summary>
-    public Task DetectOnceAsync() => IsBusy ? Task.CompletedTask : RunAsync(false);
-    private async Task RunAsync(bool deep, bool manual = false)
+    private bool _refreshPending;
+
+    /// <summary>缓存已经在后台核实过路径。有结果时先开放选择，没有才立即检测。</summary>
+    internal void Initialize(CancellationToken lifetime)
+    {
+        if (State != JavaDetectionState.NotStarted || IsInstalling || lifetime.IsCancellationRequested) return;
+        var cached = JavaScanner.Cached;
+        if (cached.Count == 0) { _ = RunAsync(false, lifetime: lifetime); return; }
+        ShowResults(cached);
+        _refreshPending = !JavaScanner.HasScanned;
+    }
+
+    internal Task RefreshCacheAsync(CancellationToken lifetime)
+    {
+        if (!_refreshPending || IsBusy || IsInstalling || lifetime.IsCancellationRequested) return Task.CompletedTask;
+        _refreshPending = false;
+        if (!JavaScanner.HasScanned) return RunAsync(false, lifetime: lifetime);
+        ShowResults(JavaScanner.Cached);
+        return Task.CompletedTask;
+    }
+
+    private void ShowResults(IReadOnlyList<FMCore.Java.JavaInfo> javas)
+    {
+        _results.Replace(javas.Select(java => new JavaRuntimeOption(java.MajorVersion, java.Version,
+            java.Executable, java.Architecture ?? "架构未提供")).ToArray());
+        State = Results.Count > 0 ? JavaDetectionState.Succeeded : JavaDetectionState.Empty;
+    }
+
+    private async Task RunAsync(bool deep, bool manual = false, CancellationToken lifetime = default)
     {
         if (IsBusy) return;
+        _refreshPending = false;
         _detection?.Dispose();
-        _detection = new();
+        _detection = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
         State = JavaDetectionState.Detecting; Error = ""; _scanProgress = deep ? "正在全盘扫描 Java…" : "正在检测本机 Java…";
         Changed(nameof(StatusText));
         try
         {
             var progress = new Progress<string>(text => OnUi(() => { _scanProgress = text; Changed(nameof(StatusText)); }));
-            var javas = await Infrastructure.Runtime.JavaScanner.GetJavasAsync(deep, progress, _detection.Token);
-            Results.Clear(); foreach (var java in javas) Results.Add(new(java.MajorVersion, java.Version, java.Executable, java.Architecture ?? "架构未提供"));
+            var javas = await JavaScanner.GetJavasAsync(deep, progress, _detection.Token);
+            if (lifetime.IsCancellationRequested) return;
+            ShowResults(javas);
             _saveCache?.Invoke(javas);
-            State = Results.Count > 0 ? JavaDetectionState.Succeeded : JavaDetectionState.Empty;
             if (manual) _notify(Results.Count == 0 ? "未检测到可用的 Java。" : $"检测完成，找到 {Results.Count} 个 Java。", false);
         }
         catch (OperationCanceledException)
         {
-            State = JavaDetectionState.Empty;
+            State = Results.Count > 0 ? JavaDetectionState.Succeeded : JavaDetectionState.Empty;
             Error = "已取消检测。";
         }
-        catch (Exception error) { Error = Infrastructure.Runtime.RuntimeSupport.Error(error); State = JavaDetectionState.Failed; if (manual) _notify(Error, true); }
+        catch (Exception error)
+        {
+            Error = RuntimeSupport.Error(error);
+            State = Results.Count > 0 ? JavaDetectionState.Succeeded : JavaDetectionState.Failed;
+            if (manual) _notify(Error, true);
+        }
         finally
         {
             _scanProgress = ""; _detection?.Dispose(); _detection = null;
@@ -189,11 +234,10 @@ public sealed class JavaDetectionViewModel : ObservableObject
     { RefreshVisibleResults(); UpdateSelection(_selectedPath); RefreshState(); CommandManager.InvalidateRequerySuggested(); }
     private void RefreshVisibleResults()
     {
-        VisibleResults.Clear();
         IEnumerable<JavaRuntimeOption> source = HideDuplicateVersions
             ? Results.GroupBy(java => java.Version, StringComparer.OrdinalIgnoreCase).Select(group => group.First())
             : Results;
-        foreach (JavaRuntimeOption java in source) VisibleResults.Add(java);
+        _visibleResults.Replace(source.ToArray());
     }
     private void RefreshState() { Changed(nameof(IsBusy)); Changed(nameof(HasResults)); Changed(nameof(HasFailed)); Changed(nameof(StatusText)); }
 }

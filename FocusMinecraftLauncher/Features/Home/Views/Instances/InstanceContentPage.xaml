@@ -19,7 +19,7 @@
 </UserControl.Resources>
 <Grid Background="Transparent" AllowDrop="True" DragOver="PageDragOver" DragLeave="PageDragLeave" Drop="PageDrop">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-    <fluent:TextBox Text="{Binding Query, UpdateSourceTrigger=PropertyChanged}" Tag="搜索名称、描述或文件名" AutomationProperties.Name="搜索当前游戏的内容" IsEnabled="{Binding SupportsKind}"/>
+    <fluent:TextBox Text="{Binding Query, UpdateSourceTrigger=PropertyChanged, Delay=140}" Tag="搜索名称、描述或文件名" AutomationProperties.Name="搜索当前游戏的内容" IsEnabled="{Binding SupportsKind}"/>
     <WrapPanel Grid.Row="1" Margin="0,12,0,0"><fluent:Button Content="重新读取" Command="{Binding Reload}" Style="{StaticResource QuietButton}" Margin="0,0,8,8"/>
         <fluent:Button Content="打开文件夹" Command="{Binding OpenFolder}" Margin="0,0,8,8"/>
         <fluent:Button Content="从文件安装" Command="{Binding InstallFiles}" Margin="0,0,8,8"/>
@@ -47,7 +47,8 @@
         </TextBlock>
         <TextBlock Text="{Binding DropNotice}" Style="{StaticResource Caption}" Margin="0,8,0,0" Visibility="{Binding DropNotice, Converter={StaticResource TextVisibility}}" AutomationProperties.LiveSetting="Polite"/>
     </StackPanel>
-    <ListBox Grid.Row="3" ItemsSource="{Binding FilteredItems}" Visibility="{Binding ShowList, Converter={StaticResource BoolVisibility}}" KeyboardNavigation.TabNavigation="Continue" AutomationProperties.Name="当前游戏的内容列表">
+    <ListBox Grid.Row="3" VirtualizingPanel.CacheLength="0.5,1" VirtualizingPanel.CacheLengthUnit="Page"
+             ItemsSource="{Binding FilteredItems}" Visibility="{Binding ShowList, Converter={StaticResource BoolVisibility}}" KeyboardNavigation.TabNavigation="Continue" AutomationProperties.Name="当前游戏的内容列表">
         <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}"><Setter Property="Padding" Value="0"/><Setter Property="Focusable" Value="False"/></Style></ListBox.ItemContainerStyle>
         <ListBox.ItemTemplate><DataTemplate>
             <Border BorderBrush="{DynamicResource SubtleBorder}" BorderThickness="0,0,0,1" Padding="4,12">

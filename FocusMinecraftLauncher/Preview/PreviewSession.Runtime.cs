@@ -48,7 +48,7 @@ public sealed partial class PreviewSession
 
     private void ShowCachedInstances(PreviewInstance[]? preview)
     {
-        if (preview == null && _cachedInstances == null) return;
+        if (preview == null && _cachedInstances == null && _cachedSelection == null) return;
         _cachedInstances = preview == null ? null : new(preview.Where(item => !_incomplete.Contains(InstanceStore.Key(item.Root, item.Id))));
         _cachedSelection = _cachedInstances?.FirstOrDefault(item => item.Id == _restoreId) ?? _cachedInstances?.FirstOrDefault();
         Changed(nameof(DisplayInstances));
@@ -62,7 +62,7 @@ public sealed partial class PreviewSession
     public void NotifyInstanceContentChanged(string root, string id)
     {
         InstanceContentChanged?.Invoke(root, id);
-        Signal();
+        SignalInstances();
     }
     private Features.Downloads.Models.DownloadNotification? _globalNotification;
     public Features.Downloads.Models.DownloadNotification? GlobalNotification { get=>_globalNotification;private set=>Set(ref _globalNotification,value); }
@@ -153,7 +153,7 @@ public sealed partial class PreviewSession
         });
         if (!await _configuration.FlushAsync()) throw new IOException("无法保存资源目录设置。");
         await EnsureResourceLinksAsync(root);
-        Signal();
+        Changed(nameof(ResourceAssetsDirectory)); Changed(nameof(ResourceLibrariesDirectory));
     }
 
     private static string ValidateResourceDirectory(string path, string kind)
@@ -251,7 +251,7 @@ public sealed partial class PreviewSession
     private async Task RefreshInstancesCoreAsync()
     {
         InstanceError = "";
-        if (!IsLoading) { IsLoading = true; Signal(); }
+        if (!IsLoading) { IsLoading = true; SignalInstances(); }
         try
         {
             while (_instanceRefreshPending && !_lifetime.IsCancellationRequested)
@@ -267,7 +267,15 @@ public sealed partial class PreviewSession
                         await RestoreVersionIndexAsync(root);
                     if (_lifetime.IsCancellationRequested) return;
                     if (Stale() || _versionIndex is not { } index) continue;
-                    var found = await Task.Run(() => index.ScanAsync(_lifetime.Token), _lifetime.Token);
+                    var preferred = _restoreId;
+                    IProgress<PreviewInstance>? preview = preferred.Length == 0 ? null : new Progress<PreviewInstance>(item =>
+                    {
+                        if (_lifetime.IsCancellationRequested || Stale() || !IsLoading || _restoreId != item.Id
+                            || _incomplete.Contains(InstanceStore.Key(root, item.Id))) return;
+                        _cachedSelection = item;
+                        Changed(nameof(DisplayInstance));
+                    });
+                    var found = await Task.Run(() => index.ScanAsync(_lifetime.Token, preferred, preview), _lifetime.Token);
                     if (_lifetime.IsCancellationRequested) return;
                     if (Stale()) continue;
                     ApplyScannedInstances(root, found);
@@ -281,7 +289,7 @@ public sealed partial class PreviewSession
                 }
             }
         }
-        finally { ShowCachedInstances(null); IsLoading = false; Signal(); }
+        finally { ShowCachedInstances(null); IsLoading = false; SignalInstances(); }
     }
 
     private void ApplyScannedInstances(string root, IReadOnlyList<PreviewInstance> found)
@@ -321,17 +329,37 @@ public sealed partial class PreviewSession
         _restoreId = "";
     }
 
-    public async Task InitializeRuntimeAsync()
+    public async Task<string> InitializeRuntimeAsync(string requestedId = "", string requestedRoot = "")
     {
         IsLoading = true;
-        Signal();
+        SignalInstances();
         try
         {
             var java = Task.Run(LoadJavaScanCache, _lifetime.Token);
-            await ResolveStartupDirectoriesAsync();
+            string startupRoot;
+            if (requestedId.Length > 0) _restoreId = requestedId;
+            if (requestedId.Length > 0 && requestedRoot.Length > 0)
+            {
+                // 快捷方式直接核对目标目录，避免先扫上次的目录再切换、重复建立监听。
+                var original = SelectedRoot;
+                startupRoot = await Task.Run(() => InstanceStore.NormalizeRoot(requestedRoot), _lifetime.Token);
+                _lifetime.Token.ThrowIfCancellationRequested();
+                if (SelectedRoot == original)
+                {
+                    _selectedRoot = startupRoot;
+                    Changed(nameof(SelectedRoot));
+                    await Task.Run(() => EnsureResourceLinksAsync(startupRoot), _lifetime.Token);
+                }
+            }
+            else
+            {
+                await ResolveStartupDirectoriesAsync();
+                startupRoot = SelectedRoot;
+            }
             _lifetime.Token.ThrowIfCancellationRequested();
             StartInstanceWatcher();
             await Task.WhenAll(RefreshInstancesAsync(), java);
+            return startupRoot;
         }
         finally
         {
@@ -339,7 +367,7 @@ public sealed partial class PreviewSession
             {
                 ShowCachedInstances(null);
                 IsLoading = false;
-                Signal();
+                SignalInstances();
             }
         }
     }
@@ -351,8 +379,9 @@ public sealed partial class PreviewSession
         List<FMCore.Java.JavaInfo> javas = [];
         foreach (JsonNode? item in values)
         {
-            string path = LauncherConfiguration.Text(item?["path"]);
-            int major = (int)LauncherConfiguration.Number(item?["major"], 0);
+            if (item is not JsonObject) continue;
+            string path = LauncherConfiguration.Text(item["path"]);
+            int major = (int)LauncherConfiguration.Number(item["major"], 0);
             if (path.Length == 0 || major <= 0) continue;
             javas.Add(new(path, LauncherConfiguration.Text(item?["version"]), major, LauncherConfiguration.Text(item?["architecture"])));
         }
@@ -364,15 +393,23 @@ public sealed partial class PreviewSession
     {
         try
         {
-            JsonArray values = [];
-            foreach (var java in javas.Where(java => File.Exists(java.Executable)).DistinctBy(java => java.Executable).Take(256))
-                values.Add(new JsonObject
-                {
-                    ["path"] = java.Executable,
-                    ["version"] = java.Version,
-                    ["major"] = java.MajorVersion,
-                    ["architecture"] = java.Architecture
-                });
+            // 磁盘探测不阻塞界面，较早的检测结果不能覆盖用户刚安装的 Java。
+            var values = await Task.Run(() =>
+            {
+                JsonArray snapshot = [];
+                foreach (var java in javas.DistinctBy(java => java.Executable, StringComparer.OrdinalIgnoreCase)
+                             .Where(java => File.Exists(java.Executable)).Take(256))
+                    snapshot.Add(new JsonObject
+                    {
+                        ["path"] = java.Executable,
+                        ["version"] = java.Version,
+                        ["major"] = java.MajorVersion,
+                        ["architecture"] = java.Architecture
+                    });
+                return snapshot;
+            });
+            if (!ReferenceEquals(javas, JavaScanner.Cached) || _lifetime.IsCancellationRequested
+                || JsonNode.DeepEquals(values, _configuration.ReadNode("global", "javaScanCache"))) return;
             _configuration.ChangeLauncher(root => LauncherConfiguration.Object(root, "global")["javaScanCache"] = values);
             if (!await _configuration.FlushAsync()) Log("Java 扫描结果未能保存。");
         }
@@ -445,7 +482,7 @@ public sealed partial class PreviewSession
         _retryOperations[item] = run; Tasks.Insert(0, item); _active = item;
         if (kind is PreviewTaskKind.Install or PreviewTaskKind.Resource or PreviewTaskKind.Import)
             NotifyTaskState(item, $"「{name}」已加入下载列表。");
-        _executions[item] = ExecuteAsync(item, run); Signal(); return item;
+        _executions[item] = ExecuteAsync(item, run); SignalTasks(); return item;
     }
     /// <summary>等待共享任务的执行和清理结束；调用方读取任务终态，不把进度事件当作完成。</summary>
     public Task WaitForTaskAsync(PreviewTask task) => _executions.TryGetValue(task,out var execution) ? execution : Task.CompletedTask;
@@ -458,7 +495,7 @@ public sealed partial class PreviewSession
         var previousStage = task.Stage;
         task.ResetDownloadDetails();
         if (previousFailure is { Reason.Length: > 0 }) task.RecordDownloadNote("上次未能完成：" + previousFailure.Reason);
-        task.State = "进行中"; task.Error = ""; task.Failure = null; task.Stage = "正在准备"; _taskStages[task] = task.Stage; task.Bytes = task.Total = 0;task.CompletedFiles=task.TotalFiles=0; task.Refresh(); Signal();
+        task.State = "进行中"; task.Error = ""; task.Failure = null; task.Stage = "正在准备"; _taskStages[task] = task.Stage; task.Bytes = task.Total = 0;task.CompletedFiles=task.TotalFiles=0; task.Refresh(); SignalTasks();
         var retryAfterJavaGuide = false;
         using var recovery = task.ShowDownloadDetails ? new DownloadRecovery.Observation(update => PostUi(() =>
         {
@@ -535,7 +572,7 @@ public sealed partial class PreviewSession
             _progressTimes.TryRemove(task, out _);
             _taskStages.TryRemove(task, out _);
             task.IsRunningGame = false;
-            task.Refresh(); Log(task.Name + "：" + task.State); Signal();
+            task.Refresh(); Log(task.Name + "：" + task.State); SignalTasks();
             if (task.Kind is PreviewTaskKind.Resource or PreviewTaskKind.Repair or PreviewTaskKind.Import or PreviewTaskKind.Install)
                 NotifyInstanceContentChanged(task.Root, task.InstanceId);
             if (retryAfterJavaGuide && task.Kind == PreviewTaskKind.Launch)
@@ -1010,7 +1047,7 @@ public sealed partial class PreviewSession
         if (!CanLaunch || CurrentInstance is not { } instance || CurrentAccount is not { } account) return Task.CompletedTask;
         _launch = Enqueue(PreviewTaskKind.Launch, instance.Name, instance.Version, instance.Root, instance.Id,
             (task,token)=>RunLaunchAsync(instance,account,task,token));
-        Signal();return Task.CompletedTask;
+        SignalTasks();return Task.CompletedTask;
     }
     private sealed record LaunchInputs(InstanceOptions Settings, IReadOnlyList<FMCore.Java.JavaInfo> Java,
         System.Runtime.InteropServices.Architecture Architecture, int? ModCount);
@@ -1135,12 +1172,17 @@ public sealed partial class PreviewSession
         return new(settings, javaCandidates, architecture, modCount);
     }
 
-    private static async Task<IReadOnlyList<FMCore.Java.JavaInfo>> ReadLaunchJavaAsync(
+    private async Task<IReadOnlyList<FMCore.Java.JavaInfo>> ReadLaunchJavaAsync(
         PreviewInstance instance, InstanceOptions settings, PreviewSettings global, CancellationToken token)
     {
         try
         {
-            return await Task.Run(() => RuntimeSupport.ReadLaunchJavaCandidatesAsync(instance, settings, global, token), token);
+            var previous = JavaScanner.Cached;
+            var result = await Task.Run(() => RuntimeSupport.ReadLaunchJavaCandidatesAsync(instance, settings, global, token), token);
+            // 快捷启动可能先于后台补扫找到新版本，异步保存供下次冷启动使用。
+            var current = JavaScanner.Cached;
+            if (!ReferenceEquals(previous, current) && JavaScanner.HasScanned) _ = SaveJavaScanCacheAsync(current);
+            return result;
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
@@ -1244,7 +1286,7 @@ public sealed partial class PreviewSession
                     NotifyTaskState(task, $"已启动「{instance.Name}」游戏进程。", final: true);
                 task.IsRunningGame = p.Stage == LaunchStage.JavaStarted || task.IsRunningGame;
                 task.Total = task.Bytes = 0; task.BytesPerSecond = 0; task.CompletedFiles = task.TotalFiles = 0;
-                task.Refresh(); Signal();
+                task.Refresh(); SignalTasks();
             });
             }, CaptureOutput, CaptureOutput, token);
             play.Stop();
@@ -1263,7 +1305,7 @@ public sealed partial class PreviewSession
                 string names = string.Join("、", unknownPlaceholders);
                 bool openFolder = Presentation.Dialogs.MessageDialog.Confirm("启动失败：未解析占位符",
                     $"版本包含未解析的启动参数占位符：\n\n{names}\n\n可在当前实例的“启动设置 → 高级参数 → 占位符覆盖”中填写，或直接修改版本 JSON。\n\n{RuntimeSupport.Error(error)}",
-                    "打开版本目录", "关闭");
+                    "打开版本目录", "关闭", warning: false);
                 if (openFolder)
                 {
                     try { RuntimeSupport.OpenFolder(instance.Folder); }

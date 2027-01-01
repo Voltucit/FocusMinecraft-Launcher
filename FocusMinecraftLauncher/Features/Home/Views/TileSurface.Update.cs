@@ -87,7 +87,11 @@ internal sealed partial class TileSurface
         _rotation.Angle = Tile.Num("angle",0,-180,180);
         _layer.Opacity = Tile.Num("opacity",100,0,100) / 100 * (Tile.Flag("visible",true) ? 1 : .4);
         _content.Opacity = Tile.Num("contentAlpha",100,0,100) / 100;
-        double blur = SystemParameters.HighContrast ? 0 : Tile.Num("blur",0,0,40);
+        PaintPlate();
+        // 完全不透明的自定义纯色底会遮住整个取样层，跳过对动态壁纸的额外绘制。
+        var covered = Tile.Get("bg") == "纯色" && _plate.Opacity == 1 &&
+            _plate.Background is SolidColorBrush { Color.A: 255, Opacity: 1 };
+        double blur = SystemParameters.HighContrast || covered ? 0 : Tile.Num("blur",0,0,40);
         if (blur > 0)
         {
             if (_backdrop == null)
@@ -96,7 +100,7 @@ internal sealed partial class TileSurface
                 _clip.Children.Insert(0,_backdrop);
                 if (Active) WatchBackdrop();
             }
-            ((BlurEffect)_backdrop.Effect).Radius = blur;
+            if (_backdrop.Effect is BlurEffect effect && effect.Radius != blur) effect.Radius = blur;
         }
         else if (_backdrop != null)
         {
@@ -104,7 +108,6 @@ internal sealed partial class TileSurface
             _clip.Children.Remove(_backdrop);
             _backdrop = null;
         }
-        PaintPlate();
         ClipCorners();
         FitPadding();
     }

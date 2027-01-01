@@ -8,9 +8,7 @@
         AllowsTransparency="True" Background="Transparent" UseLayoutRounding="True"
         FontFamily="Segoe UI Variable Text, Microsoft YaHei UI" FontSize="14" Foreground="{DynamicResource AppText}"
         ui:ThemeVisuals.IsSoft="{DynamicResource SoftEnabled}" ui:ThemeVisuals.IsFlat="{DynamicResource FlatEnabled}">
-    <Border Margin="20" Padding="22" Background="{DynamicResource AppBackground}" CornerRadius="{DynamicResource CardCornerRadius}"
-            BorderBrush="{DynamicResource SubtleBorder}" BorderThickness="{DynamicResource OutlineThickness}"
-            Style="{StaticResource ThemePopupSurface}">
+    <Border Style="{StaticResource DialogSurface}">
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
@@ -20,7 +18,10 @@
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
-            <TextBlock Text="主页组件性能" FontSize="20" FontWeight="SemiBold" MouseLeftButtonDown="MoveWindow" Margin="0,0,0,16"/>
+            <DockPanel Margin="0,0,0,16" MouseLeftButtonDown="MoveWindow" Background="Transparent">
+                <fluent:SymbolIcon Symbol="Gauge24" Style="{StaticResource DialogSymbol}"/>
+                <TextBlock Text="主页组件性能" Style="{StaticResource DialogTitleText}"/>
+            </DockPanel>
             <Grid Grid.Row="1" Margin="0,0,0,16">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
@@ -74,7 +75,11 @@
                 <TextBlock x:Name="Empty" Text="当前布局没有组件" Foreground="{DynamicResource MutedText}"
                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
             </Grid>
-            <fluent:Button Grid.Row="5" Content="关闭" Click="CloseWindow" MinWidth="80" HorizontalAlignment="Right" Margin="0,14,0,0"/>
+            <Border Grid.Row="5" Style="{StaticResource DialogFooter}">
+                <ui:DialogActionsPanel>
+                    <fluent:Button Content="关闭" Click="CloseWindow" Style="{StaticResource DialogPrimaryButton}"/>
+                </ui:DialogActionsPanel>
+            </Border>
         </Grid>
     </Border>
 </Window>

@@ -7,7 +7,7 @@ public sealed partial class PreviewSession
     public bool TryBeginLauncherUpdate()
     {
         if (IsBusy || IsLoading || IsAuthenticating) return false;
-        IsInstallingLauncherUpdate = true; Signal(); return true;
+        IsInstallingLauncherUpdate = true; Changed(nameof(IsInstallingLauncherUpdate)); QueueChanges(PendingChanges.Availability); return true;
     }
-    public void EndLauncherUpdate() { IsInstallingLauncherUpdate = false; Signal(); }
+    public void EndLauncherUpdate() { IsInstallingLauncherUpdate = false; Changed(nameof(IsInstallingLauncherUpdate)); QueueChanges(PendingChanges.Availability); }
 }

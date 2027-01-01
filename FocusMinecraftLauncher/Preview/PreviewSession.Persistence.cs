@@ -32,13 +32,13 @@ public sealed partial class PreviewSession
     internal bool ShowModDependencyPrompt => _configuration.ShowModDependencyPrompt;
     public string ConfigurationMessage => _configuration.Status;
     public bool HasConfigurationMessage => ConfigurationMessage.Length > 0;
-    public bool IsAuthenticating { get => _authenticating; private set => Set(ref _authenticating, value); }
-    public string LoginCode { get => _loginCode; private set => Set(ref _loginCode, value); }
+    public bool IsAuthenticating { get => _authenticating; private set { if (Set(ref _authenticating, value)) QueueChanges(PendingChanges.Availability); } }
+    public string LoginCode { get => _loginCode; private set { if (Set(ref _loginCode, value)) QueueChanges(PendingChanges.Availability); } }
     public string LoginProgress { get => _loginProgress; private set => Set(ref _loginProgress, value); }
     public string LoginError { get => _loginError; private set => Set(ref _loginError, value); }
     /// <summary>授权码展示行的说明文字，随复制与打开浏览器的结果变化。</summary>
     public string LoginHint { get => _loginHint; private set => Set(ref _loginHint, value); }
-    public Uri? LoginUri { get => _loginUri; private set => Set(ref _loginUri, value); }
+    public Uri? LoginUri { get => _loginUri; private set { if (Set(ref _loginUri, value)) QueueChanges(PendingChanges.Availability); } }
     public HomeLayout HomeLayout
     {
         get => _homeLayout;
@@ -278,7 +278,7 @@ public sealed partial class PreviewSession
             root["lastOfflineAccountId"] = _lastOfflineAccount?.Id.ToString("D");
         });
     }
-    private void AccountChanged(object? sender, PropertyChangedEventArgs e) => Signal();
+    private void AccountChanged(object? sender, PropertyChangedEventArgs e) => SignalAccounts();
     private void PersistentAccountsChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         if (e.OldItems != null) foreach (PreviewAccount account in e.OldItems)
@@ -292,7 +292,7 @@ public sealed partial class PreviewSession
         if (_lastOfflineAccount != null && !Accounts.Contains(_lastOfflineAccount)) _lastOfflineAccount = null;
         if (_defaultAccount != null && !Accounts.Contains(_defaultAccount)) _defaultAccount = null;
         if (_account != null && !Accounts.Contains(_account)) CurrentAccount = Accounts.FirstOrDefault(account => account.IsOnline == MicrosoftMode);
-        SaveAccountSelection(); Signal();
+        SaveAccountSelection(); SignalAccounts();
     }
     private void ConfigurationChanged() => PostUi(() => { Changed(nameof(ConfigurationMessage)); Changed(nameof(HasConfigurationMessage)); });
     private void PostUi(Action action)
@@ -308,7 +308,7 @@ public sealed partial class PreviewSession
         var changingRoot = !string.Equals(settings.GameDirectory, SavedSettings.GameDirectory, StringComparison.OrdinalIgnoreCase);
         if (changingIsolation && (IsBusy || Instances.Any(instance => instance.IsEditingContent)))
             throw new InvalidOperationException("请等待游戏和文件操作结束后再更改版本隔离。");
-        if (changingIsolation) { _applyingIsolation = true; Signal(); }
+        if (changingIsolation) { _applyingIsolation = true; Changed(nameof(IsApplyingIsolation)); QueueChanges(PendingChanges.Availability); }
         try
         {
             _configuration.ChangeLauncher(root =>
@@ -327,9 +327,9 @@ public sealed partial class PreviewSession
             if (changingRoot) await SelectRootAsync(settings.GameDirectory);
             if (changingIsolation)
                 foreach (var instance in Instances) NotifyInstanceContentChanged(instance.Root, instance.Id);
-            Signal(); return true;
+            QueueChanges(PendingChanges.Settings | PendingChanges.Instances); return true;
         }
-        finally { if (changingIsolation) { _applyingIsolation = false; Signal(); } }
+        finally { if (changingIsolation) { _applyingIsolation = false; Changed(nameof(IsApplyingIsolation)); QueueChanges(PendingChanges.Availability); } }
     }
 
     internal string ValidateOfflineProfile(string name, string uuidText, out Guid uuid, PreviewAccount? editing = null)
@@ -370,13 +370,17 @@ public sealed partial class PreviewSession
         var previousUuid = account.Uuid;
         account.UpdateOffline(name, uuid);
         SaveAccountSelection();
-        Signal();
+        SignalAccounts();
         if (await _configuration.FlushAsync()) return true;
         account.UpdateOffline(previousName, previousUuid);
         SaveAccountSelection();
-        Signal();
+        SignalAccounts();
         return false;
     }
+
+    // 首屏只恢复当前角色。用户进入账号页时无需等待后台调度。
+    private readonly TaskCompletionSource _otherAccountsReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal void ResumeOtherAccounts() => _otherAccountsReady.TrySetResult();
 
     internal async Task RestoreAccountsAsync()
     {
@@ -390,6 +394,8 @@ public sealed partial class PreviewSession
         // 当前账号优先。切换到排队中的账号并点击启动时，启动任务也能直接发起或复用恢复请求。
         foreach (var account in Accounts.Where(a => a.IsOnline).OrderByDescending(a => a == CurrentAccount).ToArray())
         {
+            if (account != CurrentAccount && !_otherAccountsReady.Task.IsCompleted)
+                await _otherAccountsReady.Task.WaitAsync(_lifetime.Token);
             if (_lifetime.IsCancellationRequested) break;
             if (!Accounts.Contains(account) || account.IsValid) continue;
             var saved = account.IsMicrosoft ? account.Stored.ProtectedSession : account.Stored.ProtectedYggdrasil;
@@ -410,6 +416,7 @@ public sealed partial class PreviewSession
     /// <summary>进入账号页时静默校验一次：只处理超过半小时未验证的正版账号，不进入交互式设备码流程。</summary>
     public async Task ValidateAccountsAsync()
     {
+        ResumeOtherAccounts();
         if (_validatingAccounts || IsAuthenticating || IsBusy) return;
         _validatingAccounts = true;
         try
@@ -471,7 +478,7 @@ public sealed partial class PreviewSession
                 _accountAttempts.Remove(account.Id);
             account.SetRestoring(false);
             completion.TrySetResult();
-            Signal();
+            SignalAccounts();
         }
     }
 
@@ -489,13 +496,13 @@ public sealed partial class PreviewSession
             var target = Accounts.FirstOrDefault(account => account.IsYggdrasil && !account.IsLittleSkin && account.Uuid == runtime.Uuid && account.Stored.YggdrasilServer == runtime.ApiRoot.ToString().TrimEnd('/'));
             if (target == null) { target = new PreviewAccount(new StoredAccount { Type = "Yggdrasil", Name = runtime.Username, Uuid = runtime.Uuid }); Accounts.Add(target); }
             target.ApplyYggdrasil(runtime, result.Protected);
-            CurrentAccount = target; SaveAccountSelection(); Signal();
+            CurrentAccount = target; SaveAccountSelection(); SignalAccounts();
             _ = RefreshSkinAsync(target, true);
             return target;
         }
         finally
         {
-            EndLogin(); Signal();
+            EndLogin(); SignalAccounts();
         }
     }
 
@@ -605,7 +612,7 @@ public sealed partial class PreviewSession
             completion.TrySetResult();
             existing?.SetRestoring(false);
             if (interactive) EndLogin();
-            Signal();
+            SignalAccounts();
         }
     }
 

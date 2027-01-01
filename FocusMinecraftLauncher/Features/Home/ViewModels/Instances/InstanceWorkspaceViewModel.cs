@@ -61,7 +61,8 @@ public sealed class InstanceWorkspaceViewModel : ObservableObject, IDisposable
     }
     private void SessionChanged(object? sender,PropertyChangedEventArgs e)
     {
-        Changed(nameof(IsAvailable));Changed(nameof(Metadata));
+        if (e.PropertyName != nameof(PreviewSession.DisplayInstance)) return;
+        Changed(nameof(IsAvailable)); Changed(nameof(Metadata));
         if (!_gameDirectory.Equals(Instance.GameDirectory, StringComparison.OrdinalIgnoreCase))
         {
             _gameDirectory = Instance.GameDirectory;

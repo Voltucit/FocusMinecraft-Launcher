@@ -60,9 +60,13 @@
 
     <ControlTemplate x:Key="SoftButtonTemplate" TargetType="fluent:Button">
         <Grid x:Name="PART_SoftRoot" SnapsToDevicePixels="True">
-            <Border x:Name="PART_SoftShadow" Background="{TemplateBinding Background}" CornerRadius="16" IsHitTestVisible="False" Opacity="0.65">
-                <Border.Effect><DropShadowEffect Color="{DynamicResource SoftShadowColor}" BlurRadius="18" ShadowDepth="3" Direction="270" Opacity="0.24"/></Border.Effect>
-            </Border>
+            <!-- 悬停和按压只改变阴影层透明度，文字和图标始终由原控件绘制。 -->
+            <Grid x:Name="PART_SoftShadow" IsHitTestVisible="False" Opacity="0.65">
+                <Grid.CacheMode><BitmapCache RenderAtScale="0.5"/></Grid.CacheMode>
+                <Border x:Name="ShadowShape" Background="{TemplateBinding Background}" CornerRadius="16">
+                    <Border.Effect><DropShadowEffect Color="{DynamicResource SoftShadowColor}" BlurRadius="18" ShadowDepth="3" Direction="270" Opacity="0.24"/></Border.Effect>
+                </Border>
+            </Grid>
             <visual:StateBorder x:Name="Frame" Fill="{TemplateBinding Background}" CornerRadius="16" Padding="{TemplateBinding Padding}">
                 <Grid HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -74,7 +78,7 @@
         </Grid>
         <ControlTemplate.Triggers>
             <Trigger Property="Icon" Value="{x:Null}"><Setter TargetName="Icon" Property="Visibility" Value="Collapsed"/><Setter TargetName="Icon" Property="Margin" Value="0"/></Trigger>
-            <Trigger Property="Appearance" Value="Primary"><Setter TargetName="Frame" Property="Fill" Value="{DynamicResource PrimaryBackground}"/><Setter TargetName="PART_SoftShadow" Property="Background" Value="{DynamicResource PrimaryBackground}"/><Setter Property="Foreground" Value="{DynamicResource PrimaryForeground}"/></Trigger>
+            <Trigger Property="Appearance" Value="Primary"><Setter TargetName="Frame" Property="Fill" Value="{DynamicResource PrimaryBackground}"/><Setter TargetName="ShadowShape" Property="Background" Value="{DynamicResource PrimaryBackground}"/><Setter Property="Foreground" Value="{DynamicResource PrimaryForeground}"/></Trigger>
             <Trigger Property="Appearance" Value="Transparent"><Setter TargetName="Frame" Property="Fill" Value="Transparent"/><Setter TargetName="PART_SoftShadow" Property="Visibility" Value="Collapsed"/></Trigger>
             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="Fill" Value="{DynamicResource ControlHover}"/></Trigger>
             <MultiTrigger><MultiTrigger.Conditions><Condition Property="Appearance" Value="Primary"/><Condition Property="IsMouseOver" Value="True"/></MultiTrigger.Conditions><Setter TargetName="Frame" Property="Fill" Value="{DynamicResource PrimaryHover}"/></MultiTrigger>
@@ -128,7 +132,12 @@
 
     <ControlTemplate x:Key="SoftLayoutOptionTemplate" TargetType="ListBoxItem">
         <Grid x:Name="PART_SoftRoot">
-            <Border x:Name="PART_SoftShadow" Background="{DynamicResource Surface}" CornerRadius="24" IsHitTestVisible="False" Opacity="0.65"><Border.Effect><DropShadowEffect Color="{DynamicResource SoftShadowColor}" BlurRadius="18" ShadowDepth="3" Direction="270" Opacity="0.18"/></Border.Effect></Border>
+            <Grid x:Name="PART_SoftShadow" IsHitTestVisible="False" Opacity="0.65">
+                <Grid.CacheMode><BitmapCache RenderAtScale="0.5"/></Grid.CacheMode>
+                <Border Background="{DynamicResource Surface}" CornerRadius="24">
+                    <Border.Effect><DropShadowEffect Color="{DynamicResource SoftShadowColor}" BlurRadius="18" ShadowDepth="3" Direction="270" Opacity="0.18"/></Border.Effect>
+                </Border>
+            </Grid>
             <visual:StateBorder x:Name="Frame" Fill="{DynamicResource Surface}" CornerRadius="24" Padding="12" BorderBrush="Transparent" BorderThickness="1"><ContentPresenter/></visual:StateBorder>
         </Grid>
         <ControlTemplate.Triggers>

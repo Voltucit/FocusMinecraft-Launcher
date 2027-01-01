@@ -103,7 +103,7 @@ public sealed partial class PreviewSession
     private void RuleClockTick(object? sender,EventArgs args) => EvaluateHomeRules();
     private void OnRuleInput(object? sender, PropertyChangedEventArgs e)
     {
-        if (HomeRulesEnabled && e.PropertyName is null or "" or nameof(CurrentInstance) or nameof(LaunchTask))
+        if (HomeRulesEnabled && e.PropertyName is null or "" or nameof(CurrentInstance) or nameof(GameRunning))
             EvaluateHomeRules();
     }
 

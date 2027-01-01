@@ -135,7 +135,8 @@ internal sealed class SkinApplication : ObservableObject, IDisposable
 
     private async void InstanceChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (_disposed || Account?.IsOnline != false || e.PropertyName is { Length: > 0 } and not nameof(PreviewSession.CurrentInstance)) return;
+        if (_disposed || Account?.IsOnline != false || e.PropertyName is { Length: > 0 } and not (nameof(PreviewSession.CurrentInstance) or nameof(PreviewSession.DisplayInstance)
+            or nameof(PreviewSession.ActiveTask))) return;
         var instance = _session.CurrentInstance;
         var dir = instance?.GameDirectory;
         var installing = instance != null && _session.InstallingSkinLoader(instance);

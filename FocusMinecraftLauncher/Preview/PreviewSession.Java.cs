@@ -40,7 +40,7 @@ public sealed partial class PreviewSession
 
             int? major = required ?? Presentation.Dialogs.JavaDownloadDialog.Ask(null);
             if (major == null) return false;
-            task.State = "进行中"; task.Stage = $"下载 Java {major}"; _taskStages[task] = task.Stage; task.Error = ""; task.Refresh(); Signal();
+            task.State = "进行中"; task.Stage = $"下载 Java {major}"; _taskStages[task] = task.Stage; task.Error = ""; task.Refresh(); SignalTasks();
             var installed = await JavaBootstrap.InstallAsync(major.Value, FileSource == FMCore.Downloads.DownloadSource.BmclApi,
                 progress => ReportJavaInstall(task, progress), token);
             JavaScanner.Remember(installed);

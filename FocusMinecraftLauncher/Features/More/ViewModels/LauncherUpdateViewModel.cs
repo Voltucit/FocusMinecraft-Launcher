@@ -87,14 +87,17 @@ public sealed class LauncherUpdateViewModel : ObservableObject, IDisposable
         _session = session; session.PropertyChanged += SessionChanged;
         if (UpdateBootstrap.StartupJob.Length > 0) { session.TryBeginLauncherUpdate(); _working = true; _status = "正在完成启动器更新"; }
     }
-    private void SessionChanged(object? sender, PropertyChangedEventArgs e) { Changed(nameof(CanInstall)); Changed(nameof(InstallHint)); CommandManager.InvalidateRequerySuggested(); }
+    private void SessionChanged(object? sender, PropertyChangedEventArgs e) {
+        if (e.PropertyName is not (nameof(PreviewSession.IsBusy) or nameof(PreviewSession.IsLoading) or nameof(PreviewSession.IsAuthenticating))) return;
+        Changed(nameof(CanInstall)); Changed(nameof(InstallHint));
+    }
     private void Publish() { Refresh(); CommandManager.InvalidateRequerySuggested(); }
     private void StartOperation()
     { _operation?.Dispose(); _operation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token); _working = true; _error = ""; _transfer = ""; _percent = 0; Publish(); }
     private void FinishOperation() { _working = _downloading = false; Publish(); }
     private void SavePrepared(string id) => _configuration.ChangeLauncher(root => LauncherConfiguration.Object(root, "updates")["preparedJob"] = id);
     /// <summary>主窗口绘制后才进行恢复与自动检查，不阻塞启动动画或配置加载。</summary>
-    public async Task OnMainWindowReadyAsync()
+    public async Task OnMainWindowReadyAsync(Task checkSlot)
     {
         try
         {
@@ -114,6 +117,10 @@ public sealed class LauncherUpdateViewModel : ObservableObject, IDisposable
                 catch (Exception error) when (error is not OperationCanceledException) { SavePrepared(""); _session?.Log("恢复更新缓存：" + error.Message); }
                 finally { _working = false; Publish(); }
             }
+            if (!AutoCheck) return;
+            await checkSlot.WaitAsync(_lifetime.Token);
+            // 等待期间用户可能已经检查、下载更新或关闭了自动检查。
+            if (_working || _ready || _operation != null || _lifetime.IsCancellationRequested) return;
             var last = _configuration.ReadText("updates", "lastCheckUtc");
             if (AutoCheck && (!DateTimeOffset.TryParse(last, out var checkedAt) || DateTimeOffset.UtcNow - checkedAt > TimeSpan.FromHours(7))) await CheckAsync(true);
         }

@@ -217,7 +217,7 @@ public partial class CustomHomeView
     private void PaintSelection(bool all)
     {
         if (_copiedStyle is not { } source) return;
-        if (all && !MessageDialog.Confirm("统一外观","应用已复制的外观到全部组件，包括容器中的组件？","应用","取消")) return;
+        if (all && !MessageDialog.Confirm("统一外观","应用已复制的外观到全部组件，包括容器中的组件？","应用", "取消", warning: false)) return;
         var fields = TileRegistry.Fields(source).Where(TileRegistry.IsStyle).DistinctBy(f=>f.Key).ToDictionary(f=>f.Key);
         HomeTile Paint(HomeTile tile)
         {

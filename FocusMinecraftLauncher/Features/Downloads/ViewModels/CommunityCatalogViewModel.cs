@@ -139,7 +139,7 @@ public sealed class CommunityCatalogViewModel : ObservableObject, IDisposable
         return load;
     }
     /// <summary>两个平台各自低并发预热，避免一边的慢请求阻塞另一边。分类标签放到列表之后。</summary>
-    public static async Task PrefetchAsync(CancellationToken token)
+    public static async Task PrefetchAsync(CancellationToken token, Func<Task<bool>> allowNext)
     {
         using var catalog = new ResourceCatalog();
         _ = Quiet(VersionsAsync());
@@ -148,6 +148,7 @@ public sealed class CommunityCatalogViewModel : ObservableObject, IDisposable
             foreach (var section in WarmSections)
             {
                 token.ThrowIfCancellationRequested();
+                if (!await allowNext()) return;
                 await Quiet(SourcePageAsync(catalog, section, source, "", null, null, [], null, 0, PageSize / 2, true));
             }
         }
@@ -155,6 +156,7 @@ public sealed class CommunityCatalogViewModel : ObservableObject, IDisposable
         foreach (var section in WarmSections)
         {
             token.ThrowIfCancellationRequested();
+            if (!await allowNext()) return;
             await Quiet(TagsAsync(catalog.Client, section));
         }
     }

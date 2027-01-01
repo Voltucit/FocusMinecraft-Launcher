@@ -19,7 +19,7 @@ public partial class DownloadsPage : UserControl
         if (e.NewValue is true)
         {
             _returnFocus = Keyboard.FocusedElement;
-            if (sender is Border surface) UiMotion.ShowOverlay(surface);
+            if (sender is Border surface) UiMotion.Arrive(surface, vertical: true);
             Dispatcher.BeginInvoke(DispatcherPriority.Input,new Action(() =>
             { if(DataContext is DownloadsViewModel vm && vm.IsOverlayOpen) { if(vm.IsImageOpen) CloseImageButton.Focus(); else ClosePreviewButton.Focus(); } }));
         }
@@ -32,7 +32,7 @@ public partial class DownloadsPage : UserControl
         if (e.NewValue is true)
         {
             _returnFocus = Keyboard.FocusedElement;
-            if (sender is Border surface) UiMotion.ShowOverlay(surface);
+            if (sender is Border surface) UiMotion.Arrive(surface, vertical: true);
             Dispatcher.BeginInvoke(DispatcherPriority.Input,new Action(() =>
             {
                 if(DataContext is DownloadsViewModel vm && vm.IsTargetPickerOpen)

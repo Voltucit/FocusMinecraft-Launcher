@@ -18,7 +18,7 @@ public sealed partial class PreviewSession
             throw new InvalidOperationException("当前无法删除游戏，请等待正在执行的操作完成后重试。");
         _removingInstance = true;
         _instanceRemoval = RecycleInstanceAsync(instance);
-        Signal();
+        Changed(nameof(IsRemovingInstance)); SignalInstances();
         return _instanceRemoval;
     }
 
@@ -51,7 +51,7 @@ public sealed partial class PreviewSession
         finally
         {
             _removingInstance = false;
-            Signal();
+            Changed(nameof(IsRemovingInstance)); SignalInstances();
         }
     }
 }

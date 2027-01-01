@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 namespace FocusMinecraftLauncher.Common;
@@ -11,4 +12,18 @@ public abstract class ObservableObject : INotifyPropertyChanged
     }
     protected void Changed([CallerMemberName] string? name = null) => PropertyChanged?.Invoke(this, new(name));
     public void Refresh() => Changed(null);
+}
+
+internal sealed class BatchCollection<T> : ObservableCollection<T>
+{
+    public void Replace(IReadOnlyList<T> items)
+    {
+        if (Items.SequenceEqual(items)) return;
+        CheckReentrancy();
+        Items.Clear();
+        foreach (var item in items) Items.Add(item);
+        OnPropertyChanged(new(nameof(Count)));
+        OnPropertyChanged(new("Item[]"));
+        OnCollectionChanged(new(System.Collections.Specialized.NotifyCollectionChangedAction.Reset));
+    }
 }

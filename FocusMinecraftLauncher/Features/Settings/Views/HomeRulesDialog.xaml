@@ -8,9 +8,7 @@
         FontFamily="Segoe UI Variable Text, Microsoft YaHei UI" FontSize="14" Foreground="{DynamicResource AppText}"
         UseLayoutRounding="True" SnapsToDevicePixels="True" KeyboardNavigation.TabNavigation="Cycle"
         ui:ThemeVisuals.IsSoft="{DynamicResource SoftEnabled}" ui:ThemeVisuals.IsFlat="{DynamicResource FlatEnabled}">
-    <Border Margin="20" Padding="22" Background="{DynamicResource AppBackground}" CornerRadius="{DynamicResource CardCornerRadius}"
-            BorderBrush="{DynamicResource SubtleBorder}" BorderThickness="{DynamicResource OutlineThickness}"
-            Style="{StaticResource ThemePopupSurface}">
+    <Border Style="{StaticResource DialogSurface}">
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
@@ -22,8 +20,10 @@
                 <fluent:ToggleSwitch x:Name="EnabledSwitch" DockPanel.Dock="Right" OnContent="已开启" OffContent="已关闭"
                                      Foreground="{DynamicResource AppText}" FocusVisualStyle="{StaticResource FocusVisual}"
                                      AutomationProperties.Name="自动切换主页方案"/>
-                <TextBlock x:Name="Heading" FontSize="20" FontWeight="SemiBold" Text="自动切换主页方案"
-                           MouseLeftButtonDown="MoveDialog" VerticalAlignment="Center"/>
+                <DockPanel VerticalAlignment="Center" MouseLeftButtonDown="MoveDialog" Background="Transparent">
+                    <fluent:SymbolIcon Symbol="ArrowSwap24" Style="{StaticResource DialogSymbol}"/>
+                    <TextBlock x:Name="Heading" Text="自动切换主页方案" Style="{StaticResource DialogTitleText}"/>
+                </DockPanel>
             </DockPanel>
             <DockPanel ui:UiMotion.Reveal="True" x:Name="Overview" Grid.Row="1">
                 <TextBlock DockPanel.Dock="Top" Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,10"
@@ -110,11 +110,13 @@
             </ScrollViewer>
             <TextBlock x:Name="Status" Grid.Row="2" TextWrapping="Wrap" Margin="0,8,0,0"
                        Foreground="{DynamicResource MutedText}" AutomationProperties.LiveSetting="Polite"/>
-            <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
-                <fluent:Button x:Name="Back" Content="取消" MinWidth="72" Click="BackOrCancel"/>
-                <fluent:Button x:Name="Accept" Style="{StaticResource PrimaryButton}" Content="保存" IsDefault="True"
-                               IsEnabled="False" MinWidth="88" Margin="8,0,0,0" Click="AcceptChanges"/>
-            </StackPanel>
+            <Border Grid.Row="3" Style="{StaticResource DialogFooter}">
+                <ui:DialogActionsPanel>
+                    <fluent:Button x:Name="Back" Content="取消" Style="{StaticResource DialogSecondaryButton}" Click="BackOrCancel"/>
+                    <fluent:Button x:Name="Accept" Style="{StaticResource DialogPrimaryButton}" Content="保存" IsDefault="True"
+                                   IsEnabled="False" Click="AcceptChanges"/>
+                </ui:DialogActionsPanel>
+            </Border>
         </Grid>
     </Border>
 </Window>

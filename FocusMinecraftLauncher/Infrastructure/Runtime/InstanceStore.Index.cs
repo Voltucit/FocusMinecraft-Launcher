@@ -72,7 +72,8 @@ public static partial class InstanceStore
             }
         }
 
-        public async Task<IReadOnlyList<PreviewInstance>> ScanAsync(CancellationToken token)
+        public async Task<IReadOnlyList<PreviewInstance>> ScanAsync(CancellationToken token,
+            string preferredId, IProgress<PreviewInstance>? preview)
         {
             token.ThrowIfCancellationRequested();
             var directories = new MinecraftVersionReader().GetVersionDirectories(Root);
@@ -100,7 +101,18 @@ public static partial class InstanceStore
             // 版本集合未变时复用已核对的继承链。增删或改动时由核心重新解析父子关系。
             var loaded = new Dictionary<string, Loaded>(versions.Count);
             var loaderGames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var version in versions)
+            // 继承关系依赖完整版本表。先读目标实例的设置和图标，列表仍按原目录顺序生成。
+            var preferred = preview == null ? -1 : versions.FindIndex(version => version.Id == preferredId);
+            if (preferred >= 0)
+            {
+                var first = Load(versions[preferred]);
+                if (first.Settings != default || !File.Exists(Path.Combine(first.Instance.DirectoryPath, DependencyMarker)))
+                    preview!.Report(first.Instance);
+            }
+            for (int i = 0; i < versions.Count; i++)
+                if (i != preferred) Load(versions[i]);
+
+            Loaded Load(MinecraftVersion version)
             {
                 token.ThrowIfCancellationRequested();
                 var directory = version.Directory;
@@ -126,11 +138,14 @@ public static partial class InstanceStore
                 }
                 loaded.Add(folder, row);
                 if (row.Card.Loader != "原版") loaderGames.Add(row.Card.Version);
+                return row;
             }
 
             var result = new List<PreviewInstance>(versions.Count);
-            foreach (var (folder, row) in loaded)
+            foreach (var version in versions)
             {
+                var folder = Path.GetFileName(version.Directory);
+                var row = loaded[folder];
                 var entry = entries[folder];
                 // 自动补装的父版本隐藏，用户有独立配置的原版仍可选择。
                 if (row.Settings == default && (File.Exists(Path.Combine(row.Instance.DirectoryPath, DependencyMarker))

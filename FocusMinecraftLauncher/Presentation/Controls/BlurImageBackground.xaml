@@ -43,7 +43,9 @@
             <Grid.RenderTransform>
                 <ScaleTransform ScaleX="{Binding Session.BackgroundImageScale}" ScaleY="{Binding Session.BackgroundImageScale}"/>
             </Grid.RenderTransform>
-            <Image x:Name="Picture" Style="{StaticResource StillImageLayer}"/>
+            <Border x:Name="StillHost">
+                <Image x:Name="Picture" Style="{StaticResource StillImageLayer}"/>
+            </Border>
             <Grid x:Name="DynamicLayers" Visibility="Collapsed">
                 <Border x:Name="LowCacheHost">
                     <Image x:Name="LowPicture" Style="{StaticResource BackgroundImageLayer}"/>

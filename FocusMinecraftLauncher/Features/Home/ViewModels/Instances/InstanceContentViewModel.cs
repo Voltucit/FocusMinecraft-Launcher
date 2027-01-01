@@ -35,7 +35,10 @@ public sealed class InstanceContentViewModel : ObservableObject, IDisposable
     /// <summary>当前页面管理的内容类型；决定目录、扩展名与可用的操作。</summary>
     public InstanceContentKind Kind=>_kind;
     public string Label=>_kind switch{InstanceContentKind.ResourcePack=>"资源包",InstanceContentKind.Shader=>"光影包",_=>"Mod"};
-    public ObservableCollection<PreviewModRow> Items { get; }=[];
+    private readonly BatchCollection<PreviewModRow> _items = [];
+    public ObservableCollection<PreviewModRow> Items => _items;
+    private int _selectedCount, _checkableCount;
+    private bool _bulkSelection;
     public ICollectionView FilteredItems { get; }
     public bool SupportsMods=>Instance.SupportsMods;
     /// <summary>资源包与光影包不依赖加载器，任何游戏都能管理。</summary>
@@ -47,18 +50,56 @@ public sealed class InstanceContentViewModel : ObservableObject, IDisposable
     private string FileExtension=>SupportsToggle?".jar":".zip";
     private int ManualUpdateCheckThreshold => _kind == InstanceContentKind.Mod ? 50 : 10;
     private bool RequiresManualUpdateCheck =>
-        Items.Count(item => item.Enabled && item.CanCheckUpdate) >= ManualUpdateCheckThreshold;
+        _checkableCount >= ManualUpdateCheckThreshold;
     public bool IsLoading=>_busy;
     public bool ShowList=>!IsLoading&&!FilteredItems.IsEmpty;
     public bool HasSelection=>SelectedCount>0;
-    public int SelectedCount=>Items.Count(m=>m.IsSelected);
+    public int SelectedCount => _selectedCount;
     public string SelectionText=>$"已选 {SelectedCount} 项";
     public string Notice {get=>_notice;private set=>Set(ref _notice,value); }
     /// <summary>提示拖放安装入口；管理员身份运行时 Windows 会拦截来自资源管理器的拖放。</summary>
     public string DropNotice=>!SupportsKind?"":RuntimeSupport.IsElevated?"管理员身份运行时系统会拦截拖放，请改用「从文件安装」。":"也可以把 "+FileExtension+" 文件直接拖到本页安装。";
     public string StateText=>!SupportsKind?"当前游戏未配置 Mod 加载器。":_busy?"正在读取 "+Label:_error.Length>0?_error:FilteredItems.IsEmpty?Items.Count==0?"尚未安装 "+Label:"没有匹配的 "+Label:"";
-    public string Query {get=>_query;set {if(Set(ref _query,value)){FilteredItems.Refresh();Refresh();}} }
-    public bool AllVisibleSelected {get=>!FilteredItems.IsEmpty&&FilteredItems.Cast<PreviewModRow>().All(m=>m.IsSelected);set {foreach(var m in FilteredItems.Cast<PreviewModRow>().ToArray())m.IsSelected=value;Refresh();}}
+    public string Query
+    {
+        get => _query;
+        set
+        {
+            if (!Set(ref _query, value)) return;
+            FilteredItems.Refresh();
+            Changed(nameof(ShowList)); Changed(nameof(StateText)); Changed(nameof(AllVisibleSelected));
+        }
+    }
+    public bool AllVisibleSelected
+    {
+        get => HasSelection && !FilteredItems.IsEmpty && (SelectedCount == Items.Count ||
+            FilteredItems.Cast<PreviewModRow>().All(item => item.IsSelected));
+        set => SetSelection(FilteredItems.Cast<PreviewModRow>(), value);
+    }
+
+    private void SetSelection(IEnumerable<PreviewModRow> rows, bool selected)
+    {
+        _bulkSelection = true;
+        try { foreach (var row in rows) row.IsSelected = selected; }
+        finally { _bulkSelection = false; SelectionChanged(); }
+    }
+
+    private void SelectionChanged()
+    {
+        ConfirmRemove = false;
+        Changed(nameof(HasSelection)); Changed(nameof(SelectedCount)); Changed(nameof(SelectionText));
+        Changed(nameof(AllVisibleSelected));
+        CommandManager.InvalidateRequerySuggested();
+    }
+
+    private bool MatchesFilter(object value) => value is PreviewModRow row &&
+        (_query.Length == 0 || row.Name.Contains(_query, StringComparison.OrdinalIgnoreCase)
+        || row.FileName.Contains(_query, StringComparison.OrdinalIgnoreCase)
+        || row.Tags.Contains(_query, StringComparison.OrdinalIgnoreCase)
+        || row.Description.Contains(_query, StringComparison.OrdinalIgnoreCase));
+
+    private bool IsCurrentRow(PreviewModRow row) =>
+        _cachedRows.TryGetValue(row.FullPath, out var cached) && ReferenceEquals(cached.Row, row);
     public bool ConfirmRemove {get=>_confirm;set=>Set(ref _confirm,value);}
     public UiCommand EnableSelected {get;}
     public UiCommand DisableSelected {get;}
@@ -99,16 +140,16 @@ public sealed class InstanceContentViewModel : ObservableObject, IDisposable
     public InstanceContentViewModel(PreviewSession session,PreviewInstance instance,InstanceContentKind kind)
     {
         _session=session;Instance=instance;_kind=kind;FilteredItems=new ListCollectionView(Items);
-        FilteredItems.Filter=o=>o is PreviewModRow m&&new[]{m.Name,m.Description,m.FileName,m.Tags}.Any(s=>s.Contains(Query,StringComparison.OrdinalIgnoreCase));
+        FilteredItems.Filter = MatchesFilter;
         EnableSelected=new(async _=>await ChangeAsync(true),_=>CanEdit&&HasSelection);
         DisableSelected=new(async _=>await ChangeAsync(false),_=>CanEdit&&HasSelection);
-        ClearSelection=new(_=>{foreach(var item in Items)item.IsSelected=false;});
+        ClearSelection = new(_ => SetSelection(Items, false));
         RequestRemove=new(_=>ConfirmRemove=true,_=>CanEdit&&HasSelection);CancelRemove=new(_=>ConfirmRemove=false);
         RemoveSelected=new(async _=>await RemoveAsync(),_=>CanEdit&&HasSelection&&ConfirmRemove);
         OpenFolder=new(_=>{try {var directory=Path.Combine(instance.GameDirectory,FolderName);Directory.CreateDirectory(directory);RuntimeSupport.OpenFolder(directory);}catch(Exception error){Notice=_session.NotifyResult(RuntimeSupport.Error(error), true);}},_=>SupportsKind);
         InstallFiles=new(async _=>await InstallAsync(),_=>CanEdit&&SupportsKind);
         OpenModDetails=new(async value=>{if(value is PreviewModRow row)await OpenDetailsAsync(row);},
-            value=>!_disposed&&!_busy&&!_editing&&!IsOpeningDetails&&value is PreviewModRow row&&Items.Contains(row));
+            value=>!_disposed&&!_busy&&!_editing&&!IsOpeningDetails&&value is PreviewModRow row&&IsCurrentRow(row));
 
         // 带上本实例的游戏版本与加载器，下载页据此自动筛选：直接把“找 Mod”落在兼容范围内。
         DownloadMods=new(_=>{
@@ -117,7 +158,7 @@ public sealed class InstanceContentViewModel : ObservableObject, IDisposable
         },_=>CanDownload&&SupportsMods);
         Reload=new(async _=>await LoadAsync(forceReload: true),_=>!_busy);
         CheckUpdates=new(async _=>await CheckUpdatesAsync(manual: true),_=>SupportsKind&&IsIdle&&Items.Any(item=>item.CanCheckUpdate));
-        UpdateSelected=new(async _=>await UpdateAsync(),_=>SupportsKind&&IsIdle&&Items.Any(item=>item.IsSelected&&item.Update?.HasUpdate==true));
+        UpdateSelected=new(async _=>await UpdateAsync(),_=>SupportsKind&&IsIdle&&HasSelection&&Items.Any(item=>item.IsSelected&&item.Update?.HasUpdate==true));
         session.InstanceContentChanged += ContentChanged;
     }
     /// <summary>按已记录来源或文件内容查找项目，在现有下载页打开详情。只有“下载新 Mod”会带入当前实例的筛选条件。</summary>
@@ -130,7 +171,7 @@ public sealed class InstanceContentViewModel : ObservableObject, IDisposable
             var projectId=row.ProjectId.Length>0?row.ProjectId:row.Update?.ProjectId;
             if(string.IsNullOrWhiteSpace(projectId))projectId=await ModUpdateService.FindProjectAsync(row.FullPath,lookup.Token);
             lookup.Token.ThrowIfCancellationRequested();
-            if(_disposed||!Items.Contains(row))return;
+            if(_disposed||!IsCurrentRow(row))return;
             if(string.IsNullOrWhiteSpace(projectId)){Notice=_session.NotifyResult("未找到这个 "+Label+" 的在线资源记录，无法打开详情。", true);return;}
             row.ProjectId=projectId;Notice="";
             _session.PendingResourceDetail=new(projectId,row.Name);
@@ -156,7 +197,7 @@ public sealed class InstanceContentViewModel : ObservableObject, IDisposable
         CancelOpenDetails();
         _busy = true;
         _error = "";
-        Refresh();
+        NotifyLoadState();
         try
         {
             var configuration = ((App)System.Windows.Application.Current).Configuration;
@@ -234,7 +275,7 @@ public sealed class InstanceContentViewModel : ObservableObject, IDisposable
             }
             if (ReferenceEquals(Instance.Options, initialOptions)) Instance.Options = options;
             Instance.RefreshOptiFineState();
-            _session.Signal();
+            _session.SignalInstances();
             if (changed)
             {
                 _iconLookup?.Cancel();
@@ -245,8 +286,9 @@ public sealed class InstanceContentViewModel : ObservableObject, IDisposable
         finally
         {
             _busy = false;
-            Refresh();
-            CommandManager.InvalidateRequerySuggested();
+            NotifyLoadState();
+            Changed(nameof(SelectedCount)); Changed(nameof(HasSelection)); Changed(nameof(SelectionText));
+            Changed(nameof(AllVisibleSelected));
             if (_reloadRequested && !_disposed)
             {
                 var force = _forceReloadRequested;
@@ -261,58 +303,76 @@ public sealed class InstanceContentViewModel : ObservableObject, IDisposable
 
     private ContentContext GetContentContext() => new(Instance.GameDirectory, Instance.Version, Instance.Loader);
 
+    private void NotifyLoadState()
+    {
+        Changed(nameof(IsLoading)); Changed(nameof(IsIdle)); Changed(nameof(StateText));
+        Changed(nameof(ShowList)); Changed(nameof(UpdateSummary));
+        Changed(nameof(SupportsMods)); Changed(nameof(SupportsKind)); Changed(nameof(DropNotice));
+        CommandManager.InvalidateRequerySuggested();
+    }
+
     private bool ApplyRows(Dictionary<string, CachedRow> rows, bool keepUpdates)
     {
-        var selected = Items.Where(item => item.IsSelected).Select(item => item.FileName)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var changed = false;
-        for (var index = Items.Count - 1; index >= 0; index--)
-        {
-            var item = Items[index];
-            if (rows.ContainsKey(item.FullPath)) continue;
-            item.PropertyChanged -= RowChanged;
-            Items.RemoveAt(index);
-            changed = true;
-        }
-
-        var position = 0;
+        var selectedNames = HasSelection ? Items.Where(item => item.IsSelected).Select(item => item.FileName)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase) : null;
+        var next = new List<PreviewModRow>(rows.Count);
+        var addedOrReplaced = 0;
+        var firstDifference = -1;
+        _checkableCount = _selectedCount = 0;
         foreach (var cached in rows.Values)
         {
             var row = cached.Row;
-            if (_cachedRows.TryGetValue(row.FullPath, out var previous))
+            _cachedRows.TryGetValue(row.FullPath, out var previous);
+            if (!ReferenceEquals(previous?.Row, row))
             {
-                var old = previous.Row;
-                if (!ReferenceEquals(Items[position], old))
+                addedOrReplaced++;
+                row.IsSelected = previous?.Row.IsSelected ?? (selectedNames?.Contains(row.FileName) == true);
+                if (keepUpdates && previous != null && previous.Input.Stamp == cached.Input.Stamp)
                 {
-                    Items.Move(Items.IndexOf(old), position);
-                    changed = true;
+                    row.Update = previous.Row.Update;
+                    row.UpdateText = previous.Row.UpdateText;
                 }
-                if (!ReferenceEquals(old, row))
-                {
-                    old.PropertyChanged -= RowChanged;
-                    row.IsSelected = old.IsSelected;
-                    if (keepUpdates && previous.Input.Stamp == cached.Input.Stamp)
-                    {
-                        row.Update = old.Update;
-                        row.UpdateText = old.UpdateText;
-                    }
-                    Items[position] = row;
-                    row.PropertyChanged += RowChanged;
-                    changed = true;
-                }
-            }
-            else
-            {
-                row.IsSelected = selected.Contains(row.FileName);
-                Items.Insert(position, row);
                 row.PropertyChanged += RowChanged;
-                changed = true;
             }
-            position++;
+            if (row.Enabled && row.CanCheckUpdate) _checkableCount++;
+            if (row.IsSelected) _selectedCount++;
+            if (firstDifference < 0 && next.Count < Items.Count && !ReferenceEquals(row, Items[next.Count]))
+                firstDifference = next.Count;
+            next.Add(row);
         }
-        return changed;
-    }
+        if (firstDifference < 0 && next.Count == Items.Count) return false;
+        var removed = 0;
+        foreach (var old in Items)
+        {
+            if (!rows.TryGetValue(old.FullPath, out var current)) removed++;
+            if (!ReferenceEquals(old, current?.Row)) old.PropertyChanged -= RowChanged;
+        }
 
+        // 首次加载和大批变更只通知一次。少量增删保留列表容器、滚动位置和键盘焦点。
+        if (Items.Count == 0 || addedOrReplaced + removed > 32)
+            _items.Replace(next);
+        else
+        {
+            for (var i = Items.Count - 1; i >= 0; i--)
+                if (!rows.ContainsKey(Items[i].FullPath)) Items.RemoveAt(i);
+            var moves = 0;
+            for (var i = 0; i < next.Count; i++)
+            {
+                var row = next[i];
+                if (!_cachedRows.TryGetValue(row.FullPath, out var previous)) Items.Insert(i, row);
+                else
+                {
+                    if (!ReferenceEquals(Items[i], previous.Row))
+                    {
+                        if (++moves > 32) { _items.Replace(next); break; }
+                        Items.Move(Items.IndexOf(previous.Row), i);
+                    }
+                    if (!ReferenceEquals(Items[i], row)) Items[i] = row;
+                }
+            }
+        }
+        return true;
+    }
     private static PreviewModRow ReadRow(string path, bool enabled, RowInput input, InstanceContentKind kind)
     {
         var file = Path.GetFileName(path);
@@ -453,7 +513,9 @@ public sealed class InstanceContentViewModel : ObservableObject, IDisposable
             var missing = new List<string>();
             foreach (var item in pending)
             {
-                if (PackIconCache.Get(item.FullPath) is { } cached) item.Icon = cached;
+                var stamp = _cachedRows[item.FullPath].Input.Stamp;
+                if (DecodedImages.Get<BitmapSource>(ImageArea.PackIcon, (item.FullPath, stamp.LastWriteUtc.Ticks, stamp.Length)) is { } cached)
+                    item.Icon = cached;
                 else missing.Add(item.FullPath);
             }
             if (missing.Count == 0) return;
@@ -462,12 +524,14 @@ public sealed class InstanceContentViewModel : ObservableObject, IDisposable
             lookup.Token.ThrowIfCancellationRequested();
             foreach (var item in pending)
             {
-                if (_disposed || !Items.Contains(item) || item.Icon is not null) continue;
+                if (_disposed || !IsCurrentRow(item) || item.Icon is not null) continue;
                 if (!addresses.TryGetValue(item.FileName, out var address)) continue;
                 var image = await RemoteArtwork.LoadAsync(address, 64, lookup.Token);
                 lookup.Token.ThrowIfCancellationRequested();
-                if (image is null || _disposed || !Items.Contains(item)) continue;
-                PackIconCache.Set(item.FullPath, image);
+                if (image is null || _disposed || !IsCurrentRow(item)) continue;
+                var stamp = _cachedRows[item.FullPath].Input.Stamp;
+                if (image is BitmapSource bitmap)
+                    DecodedImages.Put(ImageArea.PackIcon, (item.FullPath, stamp.LastWriteUtc.Ticks, stamp.Length), bitmap);
                 item.Icon = image;
             }
         }
@@ -479,7 +543,13 @@ public sealed class InstanceContentViewModel : ObservableObject, IDisposable
             lookup.Dispose();
         }
     }
-    private void RowChanged(object? sender,PropertyChangedEventArgs e){if(e.PropertyName==nameof(PreviewModRow.IsSelected))ConfirmRemove=false;Refresh();CommandManager.InvalidateRequerySuggested();}
+    private void RowChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        // 图标与更新信息由行绑定直接处理，不触发页面重算。
+        if (e.PropertyName != nameof(PreviewModRow.IsSelected) || sender is not PreviewModRow row) return;
+        _selectedCount += row.IsSelected ? 1 : -1;
+        if (!_bulkSelection) SelectionChanged();
+    }
     /// <summary>把实例的加载器名映射成下载页筛选用的键；原版等未知加载器返回空串（不筛加载器）。</summary>
     private static string LoaderKey(string loader)=>loader switch{"Fabric"=>"fabric","Forge"=>"forge","NeoForge"=>"neoforge","Quilt"=>"quilt",_=>""};
     private void ContentChanged(string root,string id)
@@ -570,30 +640,6 @@ public sealed class InstanceContentViewModel : ObservableObject, IDisposable
 /// <summary>实例内可管理的内容类型；目录、扩展名与操作范围都由它决定。</summary>
 public enum InstanceContentKind{Mod,ResourcePack,Shader}
 
-/// <summary>按文件路径缓存资源包与光影包的封面，文件改动后自动失效。</summary>
-internal static class PackIconCache
-{
-
-    public static ImageSource? Get(string path)
-    {
-        try
-        {
-            var info=new FileInfo(path);
-            return DecodedImages.Get<BitmapSource>(ImageArea.PackIcon, (path, info.LastWriteTimeUtc.Ticks, info.Length));
-        }
-        catch(Exception error) when(error is IOException or UnauthorizedAccessException){return null;}
-    }
-    public static void Set(string path,ImageSource image)
-    {
-        try
-        {
-            var info=new FileInfo(path);
-            if (image is BitmapSource bitmap)
-                DecodedImages.Put(ImageArea.PackIcon, (path, info.LastWriteTimeUtc.Ticks, info.Length), bitmap);
-        }
-        catch(Exception error) when(error is IOException or UnauthorizedAccessException){}
-    }
-}
 public sealed class PreviewModRow(string name,string file,string description,string tags,string origin):ObservableObject
 {
     private bool _selected,_enabled=true;

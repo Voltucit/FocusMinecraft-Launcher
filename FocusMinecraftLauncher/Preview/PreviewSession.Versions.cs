@@ -71,7 +71,7 @@ public sealed partial class PreviewSession
                 instance.Version = updated.Version; instance.RequiredJava = updated.RequiredJava; instance.LoaderVersion = updated.LoaderVersion;
                 instance.PrefersLegacyJava8 = updated.PrefersLegacyJava8;
                 instance.MetadataIssue = updated.MetadataIssue; instance.Options = updated.Options;
-                Signal();
+                SignalInstances();
             }
             Report(task, "检查完整性完成");
         }

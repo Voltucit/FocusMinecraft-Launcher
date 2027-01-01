@@ -124,8 +124,10 @@ internal abstract class TileWidget : Grid, IDisposable, ISampleFaultTarget
     private void SessionChanged(object? sender, PropertyChangedEventArgs args)
     {
         if (!InViewport) return;
-        RefreshState(string.IsNullOrEmpty(args.PropertyName) ||
-            args.PropertyName is nameof(Home.Session.LaunchTask) or nameof(Home.Session.LowPowerMode));
+        if (args.PropertyName is nameof(Home.Session.GameRunning) or nameof(Home.Session.LowPowerMode))
+            RefreshState(true);
+        else if (args.PropertyName is nameof(Home.Session.Accounts) or nameof(Home.Session.DisplayInstance))
+            RefreshState(false);
     }
 
     private void RefreshState(bool sync)

@@ -124,6 +124,139 @@
         <Setter Property="BorderBrush" Value="{DynamicResource ErrorText}"/>
         <Setter Property="BorderThickness" Value="1"/>
     </Style>
+    <!-- 正文和操作栏共用一个外框。操作栏抵消正文的左右留白，内容仍与标题对齐。 -->
+    <SolidColorBrush x:Key="DialogBackground" Color="#FDFDFF"/>
+    <SolidColorBrush x:Key="DialogFooterBackground" Color="#F3F3F7"/>
+    <Style x:Key="DialogSurface" TargetType="Border" BasedOn="{StaticResource ThemePopupSurface}">
+        <Setter Property="Background" Value="{DynamicResource DialogBackground}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
+        <Setter Property="BorderThickness" Value="{DynamicResource OutlineThickness}"/>
+        <Setter Property="CornerRadius" Value="{DynamicResource Radius10}"/>
+        <Setter Property="TextElement.Foreground" Value="{DynamicResource AppText}"/>
+        <Setter Property="Margin" Value="20"/>
+        <Setter Property="Padding" Value="24,23,24,0"/>
+    </Style>
+    <Style x:Key="DialogFooter" TargetType="Border">
+        <Setter Property="Background" Value="{DynamicResource DialogFooterBackground}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource SubtleBorder}"/>
+        <Setter Property="BorderThickness" Value="0,1,0,0"/>
+        <Setter Property="CornerRadius" Value="0,0,9,9"/>
+        <Setter Property="Margin" Value="-24,22,-24,0"/>
+        <Setter Property="Padding" Value="24,16"/>
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding Path=(visual:ThemeVisuals.IsSoft), RelativeSource={RelativeSource Self}}" Value="True">
+                <Setter Property="CornerRadius" Value="0,0,18,18"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding Path=(visual:ThemeVisuals.IsFlat), RelativeSource={RelativeSource Self}}" Value="True">
+                <Setter Property="CornerRadius" Value="0"/>
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+    <Style x:Key="DialogSymbol" TargetType="fluent:SymbolIcon">
+        <Setter Property="FontSize" Value="22"/>
+        <Setter Property="Foreground" Value="{DynamicResource AccentText}"/>
+        <Setter Property="Margin" Value="0,2,10,0"/>
+        <Setter Property="VerticalAlignment" Value="Top"/>
+        <Setter Property="Width" Value="22"/>
+        <Setter Property="IsHitTestVisible" Value="False"/>
+        <Style.Triggers>
+            <Trigger Property="Symbol" Value="Warning24">
+                <Setter Property="Foreground" Value="{DynamicResource ErrorText}"/>
+            </Trigger>
+            <Trigger Property="Symbol" Value="ErrorCircle24">
+                <Setter Property="Foreground" Value="{DynamicResource ErrorText}"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+    <Style x:Key="DialogTitleText" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="20"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="Foreground" Value="{DynamicResource AppText}"/>
+        <Setter Property="LineHeight" Value="27"/>
+        <Setter Property="TextWrapping" Value="Wrap"/>
+    </Style>
+    <Style x:Key="DialogBody" TargetType="TextBlock" BasedOn="{StaticResource Muted}">
+        <Setter Property="FontSize" Value="14"/>
+        <Setter Property="LineHeight" Value="22"/>
+    </Style>
+    <Style x:Key="DialogSecondaryButton" TargetType="fluent:Button" BasedOn="{StaticResource {x:Type fluent:Button}}">
+        <Setter Property="MinWidth" Value="76"/>
+        <Setter Property="MinHeight" Value="38"/>
+        <Setter Property="Padding" Value="12,6"/>
+        <Setter Property="CornerRadius" Value="{DynamicResource Radius6}"/>
+        <Setter Property="Background" Value="{DynamicResource DialogBackground}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+    </Style>
+    <Style x:Key="DialogPrimaryButton" TargetType="fluent:Button" BasedOn="{StaticResource PrimaryButton}">
+        <Setter Property="MinWidth" Value="88"/>
+        <Setter Property="MinHeight" Value="38"/>
+        <Setter Property="Padding" Value="16,6"/>
+        <Setter Property="CornerRadius" Value="{DynamicResource Radius6}"/>
+    </Style>
+    <Style x:Key="DialogDangerButton" TargetType="fluent:Button" BasedOn="{StaticResource DialogSecondaryButton}">
+        <Setter Property="Foreground" Value="{DynamicResource ErrorText}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource ErrorText}"/>
+    </Style>
+
+    <!-- 列表与单选组共用选中标记，不在原控件中嵌入额外的可聚焦控件。 -->
+    <Style x:Key="DialogChoice" TargetType="ContentControl">
+        <Setter Property="Foreground" Value="{DynamicResource AppText}"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource MutedText}"/>
+        <Setter Property="BorderThickness" Value="1.5"/>
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        <Setter Property="Padding" Value="10,11,12,11"/>
+        <Setter Property="Margin" Value="0,0,0,4"/>
+        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ContentControl">
+                    <Grid>
+                        <visual:StateBorder CornerRadius="{DynamicResource Radius6}" Fill="{TemplateBinding Background}" Opacity="0.18"/>
+                        <Border x:Name="Row" Background="Transparent" CornerRadius="{DynamicResource Radius6}"
+                                BorderBrush="Transparent" BorderThickness="1" Padding="{TemplateBinding Padding}">
+                            <DockPanel>
+                                <Border Width="18" Height="18" CornerRadius="9" VerticalAlignment="Center" Margin="0,0,13,0"
+                                        Background="{DynamicResource DialogBackground}" BorderBrush="{TemplateBinding BorderBrush}"
+                                        BorderThickness="{TemplateBinding BorderThickness}"/>
+                                <ContentPresenter ContentSource="Content" VerticalAlignment="Center"/>
+                            </DockPanel>
+                        </Border>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                            <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource FocusRing}"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.55"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="DialogChoiceItem" TargetType="ListBoxItem" BasedOn="{StaticResource DialogChoice}">
+        <Style.Triggers>
+            <Trigger Property="IsSelected" Value="True">
+                <Setter Property="Background" Value="{DynamicResource PrimaryBackground}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource PrimaryBackground}"/>
+                <Setter Property="BorderThickness" Value="5"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+    <Style x:Key="DialogRadioOption" TargetType="RadioButton" BasedOn="{StaticResource DialogChoice}">
+        <Style.Triggers>
+            <Trigger Property="IsChecked" Value="True">
+                <Setter Property="Background" Value="{DynamicResource PrimaryBackground}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource PrimaryBackground}"/>
+                <Setter Property="BorderThickness" Value="5"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
     <Style TargetType="TextBox" BasedOn="{StaticResource DefaultTextBoxStyle}">
         <Setter Property="SelectionBrush" Value="{DynamicResource SelectionBackground}"/>
         <Setter Property="Border.CornerRadius" Value="{DynamicResource Radius12}"/>

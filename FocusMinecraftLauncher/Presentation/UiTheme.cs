@@ -86,6 +86,13 @@ public static partial class UiTheme
         Application.Current.Resources["SoftEnabled"] = theme == SoftThemeName && !SystemParameters.HighContrast;
         if (theme == FlatThemeName && !SystemParameters.HighContrast) ApplyFlatPreset();
         Application.Current.Resources["FlatEnabled"] = theme == FlatThemeName && !SystemParameters.HighContrast;
+        // 壁纸和桌面可能很亮，独立对话框始终使用不透明的阅读背景。
+        Application.Current.Resources["DialogBackground"] = _glassApplied
+            ? FrozenBrush(Color.FromRgb(0x1B, 0x1C, 0x24))
+            : Application.Current.Resources["PopupSurface"];
+        Application.Current.Resources["DialogFooterBackground"] = _glassApplied
+            ? FrozenBrush(Color.FromRgb(0x15, 0x16, 0x1D))
+            : Application.Current.Resources["AppBackground"];
         if (theme != FlatThemeName || SystemParameters.HighContrast)
         {
             Application.Current.Resources["NavigationSelectedBackground"] = Application.Current.Resources["SelectionBackground"];

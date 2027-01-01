@@ -30,53 +30,80 @@ public static class JavaScanner
 
     /// <summary>从配置恢复上次扫描结果；只接受仍存在的可执行文件，避免启动时马上执行所有旧路径。</summary>
     public static void LoadCached(IEnumerable<JavaInfo> values)
-        => Volatile.Write(ref _cached, values.Where(java => File.Exists(java.Executable)).ToArray());
+    {
+        var previous = Cached;
+        if (previous.Count != 0 || HasScanned) return;
+        var valid = values.Where(java => File.Exists(java.Executable)).ToArray();
+        // 手动检测或安装可能在慢盘读取旧缓存期间完成。
+        Interlocked.CompareExchange(ref _cached, valid, previous);
+    }
+
+    private static volatile bool _hasScanned;
+    internal static bool HasScanned => _hasScanned;
 
     /// <summary>新安装或刚验证的 Java 立即进入缓存，避免下一次启动仍使用旧扫描结果。</summary>
     public static void Remember(JavaInfo java)
     {
         if (!File.Exists(java.Executable)) return;
-        List<JavaInfo> values = [.. Cached.Where(item => !string.Equals(item.Executable, java.Executable, StringComparison.OrdinalIgnoreCase)), java];
-        Volatile.Write(ref _cached, [.. values
+        lock (ScanGate)
+        {
+            var values = Cached.Where(item => !string.Equals(item.Executable, java.Executable, StringComparison.OrdinalIgnoreCase));
+            Publish(values.Append(java));
+        }
+    }
+
+    private static IReadOnlyList<JavaInfo> Publish(IEnumerable<JavaInfo> values)
+    {
+        IReadOnlyList<JavaInfo> result = [.. values
             .OrderByDescending(item => item.MajorVersion)
             .ThenByDescending(item => item.Version, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(item => item.Executable, StringComparer.OrdinalIgnoreCase)]);
+            .ThenBy(item => item.Executable, StringComparer.OrdinalIgnoreCase)];
+        Volatile.Write(ref _cached, result);
+        return result;
     }
 
+    private static readonly object ScanGate = new();
     private static Task<IReadOnlyList<JavaInfo>>? _quickScan;
 
-    /// <summary>启动时优先等正在运行的快速扫描。取消启动只结束等待，不打断设置页的扫描。</summary>
-    public static async Task<IReadOnlyList<JavaInfo>> GetJavasAsync(CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        if (Volatile.Read(ref _quickScan) is { IsCompleted: false } scan)
-        {
-            try { return await scan.WaitAsync(cancellationToken).ConfigureAwait(false); }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-            {
-                // 用户只取消了设置页的检测，启动任务仍需要自己的结果。
-            }
-        }
-        return await ScanAsync(false, null, cancellationToken).ConfigureAwait(false);
-    }
+    public static Task<IReadOnlyList<JavaInfo>> GetJavasAsync(CancellationToken cancellationToken = default)
+        => GetJavasAsync(false, null, cancellationToken);
 
-    /// <summary>只共享快速扫描，手动全盘扫描可能耗时较长，不让启动任务排在它后面。</summary>
+    /// <summary>设置、预热和启动共享快速扫描。全盘扫描始终单独运行，不阻塞启动。</summary>
     public static async Task<IReadOnlyList<JavaInfo>> GetJavasAsync(bool deep, IProgress<string>? progress, CancellationToken cancellationToken = default)
     {
-        var scan = ScanAsync(deep, progress, cancellationToken);
-        if (deep) return await scan.ConfigureAwait(false);
-        Volatile.Write(ref _quickScan, scan);
-        try { return await scan.ConfigureAwait(false); }
-        finally { _ = Interlocked.CompareExchange(ref _quickScan, null, scan); }
+        if (deep) return await Task.Run(() => ScanAsync(true, progress, cancellationToken), cancellationToken).ConfigureAwait(false);
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Task<IReadOnlyList<JavaInfo>> scan;
+            bool owner;
+            lock (ScanGate)
+            {
+                owner = _quickScan is not { IsCompleted: false };
+                if (owner) _quickScan = Task.Run(() => ScanAsync(false, progress, cancellationToken), cancellationToken);
+                scan = _quickScan!;
+            }
+            if (owner)
+            {
+                try { return await scan.ConfigureAwait(false); }
+                finally { lock (ScanGate) if (ReferenceEquals(_quickScan, scan)) _quickScan = null; }
+            }
+            try { return await scan.WaitAsync(cancellationToken).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (scan.IsCanceled && !cancellationToken.IsCancellationRequested)
+            {
+                // 发起方取消后，仍需要结果的一方重新发起或加入下一次扫描。
+            }
+        }
     }
 
     private static async Task<IReadOnlyList<JavaInfo>> ScanAsync(bool deep, IProgress<string>? progress, CancellationToken cancellationToken)
     {
+        var initial = Cached;
         Dictionary<string, JavaInfo> found = new(StringComparer.OrdinalIgnoreCase);
         try
         {
             // 先沿用上次扫描结果，再补充核心探测；自动选择不应因为重启而退回有限范围。
-            foreach (JavaInfo java in Cached) if (File.Exists(java.Executable)) found[java.Executable] = java;
+            foreach (JavaInfo java in initial) if (File.Exists(java.Executable)) found[java.Executable] = java;
             // 核心覆盖 JAVA_HOME、PATH、注册表与 ~/.jdks；它探测失败的项交给下面的补扫重试。
             foreach (JavaInfo java in await JavaReader.GetJavasAsync(null, null, cancellationToken).ConfigureAwait(false))
                 found[java.Executable] = java;
@@ -110,12 +137,17 @@ public static class JavaScanner
         })];
         await Task.WhenAll(probes).ConfigureAwait(false);
 
-        IReadOnlyList<JavaInfo> result = [.. found.Values
-            .OrderByDescending(java => java.MajorVersion)
-            .ThenByDescending(java => java.Version, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(java => java.Executable, StringComparer.OrdinalIgnoreCase)];
-        Volatile.Write(ref _cached, result);
-        return result;
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (ScanGate)
+        {
+            // 补扫期间可能刚刚安装了 Java，保留新条目，避免旧任务覆盖它。
+            var current = Cached;
+            if (!ReferenceEquals(initial, current))
+                foreach (var added in current.Except(initial)) found[added.Executable] = added;
+            var result = Publish(found.Values);
+            _hasScanned = true;
+            return result;
+        }
     }
 
     /// <summary>所有候选可执行文件；只做路径筛选，真正可用性由探测决定。</summary>

@@ -119,7 +119,10 @@ public sealed class InstanceLaunchSettingsViewModel : ObservableObject, IDisposa
     }
     /// <summary>全局设置变化只更新继承展示，不覆盖实例独立编辑草稿。</summary>
     private void GlobalChanged(object? sender,PropertyChangedEventArgs e)
-    { RefreshJavaDisplay();Changed(nameof(GlobalMemory));Changed(nameof(Directory)); Changed(nameof(IsolationText)); }
+    {
+        if (e.PropertyName != nameof(PreviewSession.SavedSettings)) return;
+        RefreshJavaDisplay(); Changed(nameof(GlobalMemory)); Changed(nameof(Directory)); Changed(nameof(IsolationText));
+    }
     private void RefreshJavaDisplay()
     {
         Changed(nameof(IsUsingGlobalJavaSettings)); Changed(nameof(SelectedJavaPath)); Changed(nameof(IsJavaAutoSelected));
